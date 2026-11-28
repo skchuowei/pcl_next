@@ -29,7 +29,7 @@ namespace PCL
         #region 声明
 
         // 下列版本信息由更新器自动修改
-        public const string VersionBaseName = "2.100.0.7"; // 显示用版本名
+        public const string VersionBaseName = "2.101.0.1"; // 显示用版本名
         public const string CommitHash = ""; // Commit Hash，由 GitHub Workflow 自动替换
                                              // 版本号按《分支与发布规范》§5.2 的号段表分配，必须全局单调递增，否则会误触发降级：
                                              // 周期基址 base = 5000 + 100 × 周期序号（周期 1 = 2.100 → 5000）
@@ -41,7 +41,7 @@ namespace PCL
         // 2026-11-13 渠道拆分：本目录（PCL_NEXT_Windows）= dev 渠道，版本名保持 2.100.0.7 不动，
         // 仅把号段从 slush 的 5010 移回 dev 区间（5000–5009），取 5007（2.100.0.7 周期的 dev 序号 7）。
         // slush 渠道（5010）已独立到目录 PCL_NEXT_Windows_slush，两条渠道不再共用号段。
-        public const int VersionCode = 5007;
+        public const int VersionCode = 5100;
 
         // 版本信息
         /// <summary>
@@ -1084,8 +1084,39 @@ namespace PCL
             StartInfo.FileName = PathUtils.ToShortPath(StartInfo.FileName);
             if (!string.IsNullOrEmpty(StartInfo.WorkingDirectory))
                 StartInfo.WorkingDirectory = PathUtils.ToShortPath(StartInfo.WorkingDirectory);
+            // .NET Core 起 ProcessStartInfo.UseShellExecute 默认为 false（.NET Framework 默认为 true），
+            // 原版所有「靠 shell 解析目标」的调用在 .NET 10 下全部失效：
+            //   · StartProcess("https://…")：系统找不到指定的文件（打开网页、反馈链接一律失败）；
+            //   · 打开目录或用默认程序打开 .txt 日志：拒绝访问 / 找不到文件；
+            //   · Verb = "runas"：UseShellExecute 为 false 时被忽略，等于没有提权。
+            // 按目标类型在这里统一判定，避免每个调用点各写一遍。
+            if (!StartInfo.UseShellExecute)
+            {
+                string Target = StartInfo.FileName ?? "";
+                string Extension = Path.GetExtension(Target).ToLowerInvariant();
+                bool IsUrl = Target.StartsWithF("http://", true)
+                    || Target.StartsWithF("https://", true)
+                    || Target.StartsWithF("minecraft:", true)
+                    || Target.StartsWithF("minecraft-preview:", true);
+                // .exe / .com 可以由 CreateProcess 直接启动；其余（.txt、.jar……）必须交给 shell 找关联程序。
+                bool IsDirectlyExecutable = Extension == ".exe" || Extension == ".com";
+                if (!string.IsNullOrEmpty(StartInfo.Verb) || IsUrl || Directory.Exists(Target) || File.Exists(Target) && !IsDirectlyExecutable)
+                    StartInfo.UseShellExecute = true;
+            }
             Logger.Info($"启动进程：{StartInfo.FileName} {StartInfo.Arguments}");
             return Process.Start(StartInfo);
+        }
+
+        /// <summary>
+        /// 用系统默认程序打开本地文件（按文件关联）。
+        /// 与 StartProcess 不同：UseShellExecute = true，适用于 .log / .txt 等非可执行文件；
+        /// 避免 UseShellExecute=false 时把文本文件当作 exe 启动，抛
+        /// 「The specified executable is not a valid application for this OS platform」。
+        /// </summary>
+        public static Process OpenFile(string FilePath)
+        {
+            Logger.Info($"打开文件：{FilePath}");
+            return Process.Start(new ProcessStartInfo() { FileName = FilePath, UseShellExecute = true });
         }
 
         /// <summary>

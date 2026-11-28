@@ -98,7 +98,7 @@ namespace PCL
     /// 版本号段的周期基址（《分支与发布规范》§5.2：base = 5000 + 100 × 周期序号）。
     /// 周期 1（2.100）为 5000，周期 2（2.101）为 5100。
     /// </summary>
-        public const int ChannelVersionCodeBase = 5000;
+        public const int ChannelVersionCodeBase = 5100;
 
         /// <summary>
     /// 当前构建所属的渠道。
