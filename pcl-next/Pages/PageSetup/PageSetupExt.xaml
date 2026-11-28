@@ -1,0 +1,103 @@
+<local:MyPageRight
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:PCL" xmlns:d="http://schemas.microsoft.com/expression/blend/2008" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d" x:Class="PCL.PageSetupExt"
+    PanScroll="PanBack">
+    <local:MyScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" x:Name="PanBack">
+        <StackPanel Margin="16,10" x:Name="PanMain">
+            <local:MyCard x:Name="CardExtInfo" Margin="0,15" Title="扩展">
+                <StackPanel Margin="25,40,25,20">
+                    <TextBlock TextWrapping="Wrap" LineHeight="20" Opacity="0.85"
+                        Text="扩展（Extension）用来给启动器补充能力：L0 是声明式（镜像源、启动参数模板、外部工具），不执行任何代码；L1 是代码级（Harmony 补丁），默认关闭，需要在本页下方显式开启。&#xa;扩展包后缀为 .pclnx（本质是 zip 容器，也兼容 .zip）。&#xa;扩展能改变下载镜像、启动参数乃至启动器自身的行为，请只安装来源可信的扩展包。" />
+                    <TextBlock x:Name="LabExtSummary" TextWrapping="Wrap" LineHeight="20" Margin="0,10,0,0" FontSize="12" Opacity="0.6" Text="正在读取扩展目录…" />
+                    <TextBlock x:Name="LabExtMirror" TextWrapping="Wrap" LineHeight="20" Margin="0,2,0,0" FontSize="12" Opacity="0.6" Text="镜像源：使用内置 BMCLAPI" />
+                    <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                        <local:MyButton x:Name="BtnExtInstall" Text="安装扩展包…" ColorType="Highlight" MinWidth="120" Padding="13,5" Margin="0,0,12,0" HorizontalAlignment="Left"
+                            ToolTip="选择 .pclnx 扩展包进行安装（兼容 .zip）。" Click="BtnExtInstall_Click" />
+                        <local:MyButton x:Name="BtnExtInstallFolder" Text="从文件夹安装…" MinWidth="120" Padding="13,5" Margin="0,0,12,0" HorizontalAlignment="Left"
+                            ToolTip="选择一个已解压的扩展文件夹（内含 plugin.json）进行安装。" Click="BtnExtInstallFolder_Click" />
+                        <local:MyButton x:Name="BtnExtRefresh" Text="刷新" MinWidth="90" Padding="13,5" Margin="0,0,12,0" HorizontalAlignment="Left"
+                            ToolTip="重新扫描扩展目录，让手动放进目录的扩展显示出来。" Click="BtnExtRefresh_Click" />
+                        <local:MyButton x:Name="BtnExtFolder" Text="打开扩展目录" MinWidth="120" Padding="13,5" HorizontalAlignment="Left"
+                            ToolTip="打开 PCL\Extensions 目录。" Click="BtnExtFolder_Click" />
+                    </StackPanel>
+                </StackPanel>
+            </local:MyCard>
+
+            <local:MyCard x:Name="CardGitHub" Margin="0,0,0,15" Title="GitHub 访问">
+                <StackPanel Margin="25,40,25,20">
+                    <TextBlock TextWrapping="Wrap" LineHeight="20" Opacity="0.85"
+                        Text="扩展市场索引、扩展包与 GitHub 上的清单都走 api.github.com / raw.githubusercontent.com。匿名访问限 60 次/小时（搜索 10 次/分钟），多人同时用或短时间内反复刷新就会撞限流，表现为「索引加载失败、只列出 Topic 兜底结果」。&#xa;国内直连 GitHub 往往很慢，所以默认先直连、失败后再换加速镜像。" />
+
+                    <Grid Height="35" Margin="0,16,0,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="96" />
+                            <ColumnDefinition Width="1*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock VerticalAlignment="Center" Text="访问令牌" Opacity="0.85"
+                                   ToolTip="GitHub 个人访问令牌（classic 或 fine-grained 均可，不需要任何权限勾选），只用于提升限流额度" />
+                        <local:MyTextBox x:Name="TextGitHubToken" Grid.Column="1" VerticalAlignment="Center" MaxHeight="28"
+                                         local:SettingService.Key="ToolGitHubToken"
+                                         HintText="留空则匿名访问（60 次/小时）"
+                                         ToolTip="粘贴 GitHub → Settings → Developer settings → Personal access tokens 生成的令牌。&#xa;令牌只保存在本机设置里，不上传；配置令牌后所有 GitHub 请求都会直连，不再经过第三方加速站。" />
+                    </Grid>
+
+                    <Grid Height="35" Margin="0,0,0,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="96" />
+                            <ColumnDefinition Width="1*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock VerticalAlignment="Center" Text="自定义镜像" Opacity="0.85"
+                                   ToolTip="自定义 GitHub 加速站前缀，分号分隔；留空使用内置三个（gh-proxy / ghfast / ghproxy）" />
+                        <local:MyTextBox x:Name="TextGitHubMirror" Grid.Column="1" VerticalAlignment="Center" MaxHeight="28"
+                                         FontFamily="Consolas"
+                                         local:SettingService.Key="ToolGitHubMirror"
+                                         HintText="留空使用内置镜像；多个用英文分号分隔"
+                                         ToolTip="格式：https://加速站/（末尾斜杠会自动补）。填写后会替换内置镜像列表，按顺序尝试。&#xa;配置访问令牌时镜像会被自动跳过（避免令牌被第三方看到）。" />
+                    </Grid>
+                    <TextBlock Margin="96,0,0,8" FontSize="11" Opacity="0.6" TextWrapping="Wrap"
+                               Text="镜像只对 raw.githubusercontent.com / github.com / objects.githubusercontent.com / codeload.github.com 生效；API 主机永不走镜像。" />
+
+                    <local:MyCheckBox x:Name="CheckGitHubDirect" Height="22" Margin="-1,0,0,8"
+                                      Text="直连 GitHub（不使用任何加速镜像）"
+                                      local:SettingService.Key="ToolGitHubDirect"
+                                      ToolTip="勾选后候选列表只有原始地址。镜像失效、返回被篡改的内容或出现证书问题时，勾上它可排除镜像因素。" />
+
+                    <Grid Height="35" Margin="0,4,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="96" />
+                            <ColumnDefinition Width="220" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock VerticalAlignment="Center" Text="单次超时" Opacity="0.85"
+                                   ToolTip="每个候选地址各自的超时；候选之间串行，超时会线性叠加" />
+                        <local:MyComboBox x:Name="ComboGitHubTimeout" Grid.Column="1" VerticalAlignment="Center" MaxHeight="28"
+                                          local:SettingService.Key="ToolGitHubTimeout">
+                            <local:MyComboBoxItem local:SettingService.Value="10" Content="10 秒" />
+                            <local:MyComboBoxItem local:SettingService.Value="15" Content="15 秒（默认）" IsSelected="True" />
+                            <local:MyComboBoxItem local:SettingService.Value="30" Content="30 秒" />
+                            <local:MyComboBoxItem local:SettingService.Value="60" Content="60 秒" />
+                        </local:MyComboBox>
+                    </Grid>
+                </StackPanel>
+            </local:MyCard>
+
+            <local:MyCard x:Name="CardExtCode" Margin="0,0,0,15" Title="代码级扩展（Mixin）">
+                <StackPanel Margin="25,40,25,20">
+                    <TextBlock TextWrapping="Wrap" LineHeight="20" Opacity="0.85"
+                        Text="level=L1 的扩展可以在运行时给启动器打 Harmony 补丁（Mixin），从而修改启动器自身的行为。&#xa;这是一项信任决定：默认关闭；开启后，已安装的 L1 扩展里的代码会被加载并执行，拥有与你相同的权限。&#xa;只安装你能确认来源与代码的扩展。启动时加 --safe-ext 参数可跳过全部代码扩展（不改设置）。" />
+                    <local:MyCheckBox x:Name="CheckExtAllowCode" Margin="0,14,0,0" Text="允许扩展执行代码（Harmony 补丁）" />
+                    <TextBlock x:Name="LabExtCodeStatus" TextWrapping="Wrap" LineHeight="20" Margin="0,8,0,0" FontSize="12" Opacity="0.6" Text="代码扩展状态：未启用" />
+                </StackPanel>
+            </local:MyCard>
+
+            <local:MyCard x:Name="CardExtList" Margin="0,0,0,15" Title="已安装的扩展">
+                <StackPanel Margin="25,40,25,15" x:Name="PanExtList" />
+            </local:MyCard>
+
+            <local:MyCard x:Name="CardExtTools" Margin="0,0,0,15" Title="扩展提供的工具">
+                <StackPanel Margin="25,40,25,15" x:Name="PanToolList" />
+            </local:MyCard>
+        </StackPanel>
+    </local:MyScrollViewer>
+</local:MyPageRight>

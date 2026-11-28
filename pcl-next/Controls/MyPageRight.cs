@@ -591,8 +591,7 @@ namespace PCL
             var RealElements = Elements.Where(e => e is not null);
             foreach (var Element in RealElements)
                 Element.Visibility = Visibility.Visible; // 页面均处于默认的隐藏状态
-            var AniList = new List<ModAnimation.AniData>();
-            int Delay = 0;
+            var AnimatedControls = new List<FrameworkElement>();
             // 基础动画
             foreach (var Element in RealElements)
             {
@@ -611,14 +610,27 @@ namespace PCL
                     }
                     else
                     {
-                        Control.Opacity = 0d;
-                        Control.RenderTransform = new TranslateTransform(0d, -16);
-                        AniList.Add(ModAnimation.AaOpacity(Control, 1d, 100, Delay, new ModAnimation.AniEaseOutFluent(ModAnimation.AniEasePower.Weak)));
-                        AniList.Add(ModAnimation.AaTranslateY(Control, 5d, 250, Delay, new ModAnimation.AniEaseOutFluent()));
-                        AniList.Add(ModAnimation.AaTranslateY(Control, 11d, 350, Delay, new ModAnimation.AniEaseOutBack()));
-                        Delay += 25;
+                        AnimatedControls.Add(Control);
                     }
                 }
+            }
+            // 错峰间隔按控件数量均摊并封顶：控件越多级联越短。
+            // 原先每项固定 +25ms，大页面（20+ 控件）要接近一秒才全部落定，观感上像"排队进场"；
+            // 单控件的曲线（100ms 淡入 + 250/350ms 位移）保持不变。
+            int Stagger = GetStagger(AnimatedControls.Count, 220, 25, 4);
+            var AniList = new List<ModAnimation.AniData>();
+            int Delay = 0;
+            foreach (var Control in AnimatedControls)
+            {
+                Control.Opacity = 0d;
+                Control.RenderTransform = new TranslateTransform(0d, -16);
+                // 右侧卡片列表的进场：原先淡入只有 100ms、位移曲线又偏急停，视觉上是"啪"地弹出来。
+                // 这里把淡入放到 180ms，位移拆成 6px/320ms + 10px/480ms 两段弱缓动（总位移仍是 16px），
+                // 起手更缓、落定更轻，曲线族仍沿用原来的（OutFluent + OutBack）。
+                AniList.Add(ModAnimation.AaOpacity(Control, 1d, 180, Delay, new ModAnimation.AniEaseOutFluent(ModAnimation.AniEasePower.Weak)));
+                AniList.Add(ModAnimation.AaTranslateY(Control, 6d, 320, Delay, new ModAnimation.AniEaseOutFluent(ModAnimation.AniEasePower.Weak)));
+                AniList.Add(ModAnimation.AaTranslateY(Control, 10d, 480, Delay, new ModAnimation.AniEaseOutBack(ModAnimation.AniEasePower.Weak)));
+                Delay += Stagger;
             }
             // 滚动条动画
             var Scroll = GetFirstScrollViewer(RealElements);
@@ -637,8 +649,7 @@ namespace PCL
         public void TriggerExitAnimation(params FrameworkElement[] Elements)
         {
             var RealElements = Elements.Where(e => e is not null);
-            var AniList = new List<ModAnimation.AniData>();
-            int Delay = 0;
+            var AnimatedControls = new List<FrameworkElement>();
             foreach (var Element in RealElements)
             {
                 foreach (FrameworkElement Control in GetAllAnimControls(Element))
@@ -650,11 +661,21 @@ namespace PCL
                     else
                     {
                         Control.IsHitTestVisible = false;
-                        AniList.Add(ModAnimation.AaOpacity(Control, -1, 70, Delay));
-                        AniList.Add(ModAnimation.AaTranslateY(Control, -6, 70, Delay));
-                        Delay += 15;
+                        AnimatedControls.Add(Control);
                     }
                 }
+            }
+            // 退出错峰的硬约束：FormMain.PageChangeAnim 在 110ms 就会强制换页，
+            // 原先每项固定 +15ms，控件一多后排在后面的项还没淡完就被切走，看起来就是"突然消失"。
+            // 这里把错峰总量压到 40ms（70ms 动画 + 40ms 错峰 = 110ms），数量再多也整体同时收。
+            int Stagger = GetStagger(AnimatedControls.Count, 40, 15, 0);
+            var AniList = new List<ModAnimation.AniData>();
+            int Delay = 0;
+            foreach (var Control in AnimatedControls)
+            {
+                AniList.Add(ModAnimation.AaOpacity(Control, -1, 70, Delay));
+                AniList.Add(ModAnimation.AaTranslateY(Control, -6, 70, Delay));
+                Delay += Stagger;
             }
             // 滚动条动画
             var Scroll = GetFirstScrollViewer(RealElements);
@@ -672,6 +693,18 @@ namespace PCL
             PageOnExitAnimationFinished();
         }, After: true));
             ModAnimation.AniStart(AniList, "PageRight PageChange " + PageUuid);
+        }
+
+        /// <summary>
+    /// 计算逐项动画的错峰间隔：错峰总量不超过 Budget，单项不超过 MaxStagger、不小于 MinStagger。
+    /// 控件越多间隔越小，保证整段级联时长有上限，不会因为控件数量而无限拉长。
+    /// </summary>
+        private static int GetStagger(int Count, int Budget, int MaxStagger, int MinStagger)
+        {
+            if (Count <= 1)
+                return 0;
+            int Even = Budget / (Count - 1);
+            return Math.Max(MinStagger, Math.Min(MaxStagger, Even));
         }
 
         /// <summary>

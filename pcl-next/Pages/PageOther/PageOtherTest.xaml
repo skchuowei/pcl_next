@@ -7,7 +7,16 @@
     PanScroll="PanBack">
     <local:MyScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" x:Name="PanBack">
         <StackPanel Margin="25,10,25,30" x:Name="PanMain">
-            <local:MyHint Margin="0,15,0,0" Theme="Yellow" Text="百宝箱功能处于测试阶段，目前仅提供自定义文件下载。请只下载你信任的来源，下载内容的完整性与安全性由你自行确认。" />
+            <local:MyHint Margin="0,15,0,0" Theme="Yellow" Text="百宝箱功能处于测试阶段，目前提供内存优化与自定义文件下载。下载请只选择你信任的来源，下载内容的完整性与安全性由你自行确认。" />
+            <local:MyCard Margin="0,15,0,0" Title="内存优化">
+                <StackPanel Margin="25,39,23,20">
+                    <TextBlock TextWrapping="Wrap" LineHeight="18" Foreground="{DynamicResource ColorBrushGray1}"
+                               Text="清理系统中各进程的工作集与内存缓存，可将当前物理内存占用降低约 1/3，不仅限于 MC！如果使用机械硬盘，这还可能会导致一小段时间的严重卡顿。&#xa;&#xa;执行时需要管理员权限，会弹出 UAC 授权提示；也可以使用 --memory 参数启动 PCL Next 静默执行内存优化。" />
+                    <StackPanel Orientation="Horizontal" Margin="0,18,0,0">
+                        <local:MyButton x:Name="BtnMemoryOptimize" Text="开始优化" Width="140" Height="32" Padding="13,0" Click="BtnMemoryOptimize_Click" />
+                    </StackPanel>
+                </StackPanel>
+            </local:MyCard>
             <local:MyCard Margin="0,15,0,0" Title="自定义文件下载">
                 <StackPanel Margin="25,39,23,20">
                     <TextBlock TextWrapping="Wrap" LineHeight="18" Foreground="{DynamicResource ColorBrushGray1}"

@@ -1714,6 +1714,39 @@ namespace PCL
 
             // 状态改变接口
             /// <summary>
+        /// 将已完成的文件复位为「待校验」，供整合包末尾校验等需要重新复核本地文件的场景复用。
+        /// <para/>复位会清空下载进度、缓存与各下载源的失败标记，
+        /// 使文件重新经历 Hash 校验 → 命中本地直接完成 → 校验失败再下载的完整流程。
+        /// </summary>
+            public void ResetForRedownload()
+            {
+                Reset();
+                Retried = false;
+                FirstThreadSource = 0;
+                // 必须摘掉上一轮在 NetManager 里的登记：否则 NetManager.Start 看到同一路径仍挂在
+                // AllFiles 中且状态已不是 Finished，会误判为「正由其它任务下载」而不重新登记，
+                // 文件从此既不被校验也不会被补全，加载器依旧会卡死。
+                NetManager.AllFiles.TryRemove(LocalPath, out _);
+                lock (LockState)
+                {
+                    State = NetState.WaitingToCheck;
+                    IsCopy = false;
+                    CSharpDownloadStarted = 0; // 允许 C# 下载引擎重新接管
+                }
+                Ex.Clear();
+                lock (LockSource)
+                {
+                    foreach (var Source in Sources)
+                    {
+                        Source.IsFailed = false;
+                        Source.Ex = null;
+                        Source.FailCount = 0;
+                        Source.SingleThread = null; // 上一次下载的单线程记录不能带到新一轮
+                    }
+                    SourcesOnce.Clear();
+                }
+            }
+            /// <summary>
         /// 将该文件设置为已下载完成。
         /// </summary>
             public void Finish(bool PrintLog = true)
@@ -1893,6 +1926,32 @@ namespace PCL
                     Files = new ConcurrentQueue<NetFile>((IEnumerable<NetFile>)Input);
                 // 去重
                 Files = new ConcurrentQueue<NetFile>(Files.DistinctBy(a => PathUtils.ForCompare(a.LocalPath).Lower()));
+                // 复用已完成文件时必须先复位（整合包安装末尾的完整校验会复用上一阶段下载好的 FileList）：
+                // 原样交给 NetManager 会重新登记并递增全局 FileRemain，但 Finished 状态不会再触发
+                // Finish/OnFileFinish，加载器会永远停在 Loading，真机表现为总进度卡在 96.20%、
+                // 「剩余文件」恒为 129、下载速度 0 B/s。复位后文件会重新走一遭
+                // Hash 校验 → 命中本地直接完成 → 校验失败再下载的完整流程。
+                if (Files.Any(f => f.State == NetState.Finished))
+                {
+                    var PendingFiles = new List<NetFile>();
+                    foreach (var File in Files)
+                    {
+                        if (File.State != NetState.Finished)
+                        {
+                            PendingFiles.Add(File);
+                            continue;
+                        }
+                        if (File.Check is null)
+                        {
+                            // 没有校验规则的文件无法复核，按已完成处理，避免无谓重下
+                            Logger.Trace(() => $"{File.LocalName}：无校验规则，跳过重复下载");
+                            continue;
+                        }
+                        File.ResetForRedownload();
+                        PendingFiles.Add(File);
+                    }
+                    Files = new ConcurrentQueue<NetFile>(PendingFiles);
+                }
                 // 设置剩余文件数
                 lock (FileRemainLock)
                     FileRemain += Files.Where(f => f.State != NetState.Finished).Count();

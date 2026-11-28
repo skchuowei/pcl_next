@@ -25,6 +25,35 @@ namespace PCL
 
         #region 基础
 
+        /// <summary>
+        /// 联机悬浮入口的显示判定（与「任务管理」按钮同一套机制）：
+        /// 房间有效时显示，已经在联机大厅里就不用再显示。
+        /// </summary>
+        private bool BtnExtraLink_ShowCheck()
+        {
+            // 联机设置里可以关掉这个悬浮入口（右下角只留任务管理按钮）
+            return Settings.Get<bool>("LinkShowEntry")
+                && ModLinkSession.IsActive && !(PageCurrent == (PageStackData)PageType.LinkLobby);
+        }
+
+        /// <summary>联机悬浮入口点击：回到联机大厅。</summary>
+        private void BtnExtraLink_Click()
+        {
+            if (!ModLinkSession.IsActive)
+            {
+                ModMain.Hint("当前没有进行中的联机", ModMain.HintType.Blue);
+                return;
+            }
+            try
+            {
+                ModMain.FrmMain?.PageChange((FormMain.PageStackData)FormMain.PageType.LinkLobby);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "联机：从悬浮入口跳转联机大厅失败");
+            }
+        }
+
         // 更新日志
         private void ShowUpdateLog(int LastVersion)
         {
@@ -532,6 +561,11 @@ namespace PCL
             this.BtnExtraApril.ShowCheck = this.BtnExtraApril_ShowCheck;
             this.BtnExtraShutdown.ShowCheck = this.BtnExtraShutdown_ShowCheck;
             this.BtnExtraApril.ShowRefresh();
+            // 联机悬浮入口：与「任务管理」按钮同一套 MyExtraButton 机制，只显示图标
+            this.BtnExtraLink.Click += (_, __) => BtnExtraLink_Click();
+            this.BtnExtraLink.ShowCheck = this.BtnExtraLink_ShowCheck;
+            ModLinkSession.Changed += () => this.BtnExtraLink?.ShowRefresh();
+            this.BtnExtraLink.ShowRefresh();
             // 初始化尺寸改变
             var Resizer = new MyResizer(this);
             Resizer.addResizerDown(this.ResizerB);
@@ -1182,33 +1216,43 @@ namespace PCL
             bool hasImage = this.ImgBack.Visibility == Visibility.Visible && this.ImgBack.Background is not null;
             if (!hasImage)
             {
+                // 无背景图：侧栏与卡片各自回到主题基线。
+                // 深色按 CE 是「alpha 同档、底色不同」（侧栏更深、卡片略亮），亮色两者同色，视觉与原来一致。
                 this.RectLeftBackground.Fill = (Brush)Application.Current.Resources["ColorBrushSidebarGlass"];
+                if (ModSecret.ThemeCardGlassBrush is not null)
+                    Application.Current.Resources["ColorBrushCardGlass"] = ModSecret.ThemeCardGlassBrush;
                 return;
             }
             bool isDark = ModSecret.ThemeNow == ModSecret.ThemeDarkId;
             int style = Settings.Get<int>("UiBackgroundBlurStyle");
+            // 蒙层厚度与 ColorSidebarGlass 同档（浅 115 / 深 140），并且卡片同步使用同一块画刷：
+            // 背景图模式下侧栏不能再落到 alpha≈70，卡片也不能再单叠「上亮下白」的渐变，否则左右厚度对不上。
             Color tint;
             switch (style)
             {
                 case 1: // 通透柔化：更淡的蒙层，背景更多透出
-                    tint = isDark ? Color.FromArgb(28, 255, 255, 255) : Color.FromArgb(38, 255, 255, 255);
+                    tint = isDark ? Color.FromArgb(112, 255, 255, 255) : Color.FromArgb(108, 255, 255, 255);
                     break;
                 case 2: // 深色磨砂：压暗的黑色蒙层
-                    tint = Color.FromArgb(95, 0, 0, 0);
+                    tint = Color.FromArgb(142, 0, 0, 0);
                     break;
                 case 3: // 主题亚克力：主题强调色低透明度
                     {
                         Color accent = Application.Current.Resources.Contains("ColorObject3")
                             ? (Color)Application.Current.Resources["ColorObject3"]
                             : Colors.Gray;
-                        tint = Color.FromArgb(55, accent.R, accent.G, accent.B);
+                        tint = Color.FromArgb((byte)(isDark ? 112 : 108), accent.R, accent.G, accent.B);
                         break;
                     }
-                default: // 0 经典磨砂：薄半透明白，背景与全局模糊仍可透出
-                    tint = isDark ? Color.FromArgb(80, 24, 24, 28) : Color.FromArgb(70, 255, 255, 255);
+                default: // 0 经典磨砂：比「通透柔化」再厚一档，背景与全局模糊仍可透出
+                    // 深色按 CE 面板档（≈82% 不透明的中性灰），否则背景图会把深色面板洗成脏灰
+                    tint = isDark ? Color.FromArgb(206, 43, 44, 50) : Color.FromArgb(150, 255, 255, 255);
                     break;
             }
-            this.RectLeftBackground.Fill = new SolidColorBrush(tint);
+            var tintBrush = new SolidColorBrush(tint);
+            tintBrush.Freeze();
+            this.RectLeftBackground.Fill = tintBrush;
+            Application.Current.Resources["ColorBrushCardGlass"] = tintBrush;
         }
 
 
@@ -1748,7 +1792,15 @@ namespace PCL
             /// <summary>
         /// 帮助详情。这是一个副页面。
         /// </summary>
-            HelpDetail = 9
+            HelpDetail = 9,
+            /// <summary>
+        /// 扩展市场详情。这是一个副页面。
+        /// </summary>
+            ExtDetail = 10,
+            /// <summary>
+        /// 联机大厅。这是一个副页面。
+        /// </summary>
+            LinkLobby = 11
         }
         /// <summary>
     /// 次要页面种类。其数值必须与 StackPanel 中的下标一致。
@@ -1763,6 +1815,7 @@ namespace PCL
             DownloadDataPack = 4,
             DownloadResourcePack = 5,
             DownloadShader = 6,
+            DownloadExt = 7,
             SetupLaunch = 0,
             SetupLink = 1,
             SetupUI = 2,
@@ -1773,6 +1826,7 @@ namespace PCL
             SetupAccount = 7,
             SetupSystem = 8,
             SetupUIAdv = 9,
+            SetupExt = 10,
             LinkMain = 0,
             OtherHelp = 0,
             OtherAbout = 1,
@@ -1811,6 +1865,15 @@ namespace PCL
                 case PageType.HelpDetail:
                     {
                         return ((ModMain.HelpEntry)((dynamic)Stack.Additional)[0]).Title;
+                    }
+                case PageType.ExtDetail:
+                    {
+                        var entry = (Stack.Additional as object[])?[0] as ExtMarketEntry;
+                        return entry is null ? "扩展详情" : entry.Name;
+                    }
+                case PageType.LinkLobby:
+                    {
+                        return "联机大厅";
                     }
 
                 default:
@@ -2164,12 +2227,27 @@ namespace PCL
                             PageChangeAnim(new MyPageLeft(), (FrameworkElement)((dynamic)Stack.Additional)[1]);
                             break;
                         }
+                    case PageType.ExtDetail: // 扩展市场详情
+                        {
+                            if (ModMain.FrmExtMarketDetail is null)
+                                ModMain.FrmExtMarketDetail = new PageDownloadExtDetail();
+                            this.PageChangeAnim(new MyPageLeft(), ModMain.FrmExtMarketDetail);
+                            break;
+                        }
+                    case PageType.LinkLobby: // 联机大厅
+                        {
+                            if (ModMain.FrmLinkLobby is null)
+                                ModMain.FrmLinkLobby = new PageLinkLobby();
+                            this.PageChangeAnim(new MyPageLeft(), ModMain.FrmLinkLobby);
+                            break;
+                        }
                 }
                 #endregion
 
                 #region 设置为最新状态
                 this.BtnExtraDownload.ShowRefresh();
                 this.BtnExtraApril.ShowRefresh();
+                this.BtnExtraLink.ShowRefresh();
                 #endregion
 
                 Logger.Info($"切换主要页面：{Stack.Page}, {SubType}");

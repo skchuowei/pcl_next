@@ -193,8 +193,23 @@ namespace PCL
                 {
                     ServicePointManager.SecurityProtocol = SecurityProtocolType.Ssl3 | SecurityProtocolType.Tls | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls12;
                 }
+                // 自检入口（--gh-test / --ext-install-test / --link-mod-test）跑完即退出，不进界面。
+                // 它们必须先于此处的「启动动画」判定生效：动画是置顶窗口，自检若跑上一两分钟
+                // （联机模块要下 30 MB 级发行包），用户会一直看到一个关不掉的 PCL 图标。
+                bool isSelfTestRun = Environment.GetCommandLineArgs().Any(arg =>
+                    string.Equals(arg, "--gh-test", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(arg, "--ext-install-test", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(arg, "--link-mod-test", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(arg, "--link-code-test", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(arg, "--link-sync-test", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(arg, "--link-transfer-test", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(arg, "--link-resolve-test", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(arg, "--link-probe-test", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(arg, "--link-diag-test", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(arg, "--link-owner-test", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(arg, "--link-close-test", StringComparison.OrdinalIgnoreCase));
                 // 设置初始窗口
-                if (Settings.Get<bool>("UiLauncherLogo"))
+                if (Settings.Get<bool>("UiLauncherLogo") && !isSelfTestRun)
                 {
                     ModMain.FrmStart = new SplashScreen(@"Images\icon.ico");
                     ModMain.FrmStart.Show(false, true);
@@ -222,6 +237,113 @@ namespace PCL
                 {
                     ModMain.MyMsgBox("PCL Next 和新版 Minecraft 均不再支持 32 位系统，请重装为 64 位系统后再进行游戏！", "环境警告", "我知道了", IsWarn: true, ForceWait: true);
                     FormMain.EndProgramForce(ModBase.ProcessReturnValues.Cancel);
+                }
+                // 声明式扩展（E1）与代码级扩展（L1）：
+                // 扫描 PCL\Extensions，L0 只登记数据；L1 只有在「扩展页开关开启 + 非安全模式」时才加载程序集。
+                // 失败一律降级为「本次不启用扩展」，不允许影响启动器启动。
+                try
+                {
+                    // --safe-ext：本次启动跳过并卸载全部代码扩展（排障用，不写任何设置）
+                    if (Environment.GetCommandLineArgs().Any(arg =>
+                            string.Equals(arg, "--safe-ext", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        MixinHost.SafeMode = true;
+                        Logger.Info("已进入扩展安全模式（--safe-ext），本次不加载任何代码级扩展");
+                    }
+                    ExtStore.Initialize();
+
+                    // --gh-test：GitHub 请求层自检（E4 阶段 1 调试入口，跑完即退出，不进入界面）
+                    if (Environment.GetCommandLineArgs().Any(arg =>
+                            string.Equals(arg, "--gh-test", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        Logger.Info("开始 GitHub 请求层自检（--gh-test）");
+                        ModGitHubSelfTest.Run();
+                        Environment.Exit(0);
+                    }
+                    // --ext-install-test：扩展市场安装链路自检（E4 阶段 3 调试入口）
+                    if (Environment.GetCommandLineArgs().Any(arg =>
+                            string.Equals(arg, "--ext-install-test", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        Logger.Info("开始扩展市场安装链路自检（--ext-install-test）");
+                        ExtMarketSelfTest.Run();
+                        Environment.Exit(0);
+                    }
+                    // --link-mod-test：联机模块下载自检（E4 阶段 4 调试入口，会真的下载几十 MB）
+                    if (Environment.GetCommandLineArgs().Any(arg =>
+                            string.Equals(arg, "--link-mod-test", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        Logger.Info("开始联机模块下载自检（--link-mod-test）");
+                        ModLinkSelfTest.Run();
+                        Environment.Exit(0);
+                    }
+                    // --link-code-test：邀请码格式自检（纯离线，验证新旧格式与批量唯一性）
+                    if (Environment.GetCommandLineArgs().Any(arg =>
+                            string.Equals(arg, "--link-code-test", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        Logger.Info("开始邀请码格式自检（--link-code-test）");
+                        ModLinkCodecSelfTest.Run();
+                        Environment.Exit(0);
+                    }
+                    // --link-sync-test：联机资源对比自检（纯离线，临时目录里造两个实例比对）
+                    if (Environment.GetCommandLineArgs().Any(arg =>
+                            string.Equals(arg, "--link-sync-test", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        Logger.Info("开始联机资源对比自检（--link-sync-test）");
+                        ModLinkSyncSelfTest.Run();
+                        Environment.Exit(0);
+                    }
+                    // --link-transfer-test：联机资源传输自检（本机回环，验证校验/续传/白名单/越界）
+                    if (Environment.GetCommandLineArgs().Any(arg =>
+                            string.Equals(arg, "--link-transfer-test", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        Logger.Info("开始联机资源传输自检（--link-transfer-test）");
+                        ModLinkTransferSelfTest.Run();
+                        Environment.Exit(0);
+                    }
+                    // --link-resolve-test：官方渠道反查自检（离线，验指纹与响应解析）
+                    if (Environment.GetCommandLineArgs().Any(arg =>
+                            string.Equals(arg, "--link-resolve-test", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        Logger.Info("开始官方渠道反查自检（--link-resolve-test）");
+                        ModLinkResolveSelfTest.Run();
+                        Environment.Exit(0);
+                    }
+                    // --link-probe-test：局域网端口探测自检（离线，验日志措辞与进程端口枚举）
+                    if (Environment.GetCommandLineArgs().Any(arg =>
+                            string.Equals(arg, "--link-probe-test", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        Logger.Info("开始联机端口探测自检（--link-probe-test）");
+                        ModLinkProbeSelfTest.Run();
+                        Environment.Exit(0);
+                    }
+                    // --link-diag-test：进服失败分析自检（离线，验规则分类与「是否真的建连」判据）
+                    if (Environment.GetCommandLineArgs().Any(arg =>
+                            string.Equals(arg, "--link-diag-test", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        Logger.Info("开始联机进服分析自检（--link-diag-test）");
+                        ModLinkDiagSelfTest.Run();
+                        Environment.Exit(0);
+                    }
+                    // --link-owner-test：联机模块残留清理归属自检（离线，验父子关系判据）
+                    if (Environment.GetCommandLineArgs().Any(arg =>
+                            string.Equals(arg, "--link-owner-test", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        Logger.Info("开始联机模块残留清理归属自检（--link-owner-test）");
+                        ModLinkOwnerSelfTest.Run();
+                        Environment.Exit(0);
+                    }
+                    // --link-close-test：房主解散房间通知自检（本机回环，起真服务 + 真客户端）
+                    if (Environment.GetCommandLineArgs().Any(arg =>
+                            string.Equals(arg, "--link-close-test", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        Logger.Info("开始房主解散房间通知自检（--link-close-test）");
+                        ModLinkCloseSelfTest.Run();
+                        Environment.Exit(0);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn(ex, "初始化扩展目录失败，本次不加载任何扩展");
                 }
                 // 计时
                 Logger.Info($"第一阶段加载用时：{ModBase.GetTimeMs() - ModBase.ApplicationStartTick} ms");

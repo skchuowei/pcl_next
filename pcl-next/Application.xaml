@@ -73,13 +73,16 @@
             <!-- 语义颜色（随主题切换，深色主题下由 ModSecret.ThemeRefresh 覆盖） -->
             <SolidColorBrush x:Key="ColorBrushOnAccent" Color="#F5F9FF" />
             <SolidColorBrush x:Key="ColorBrushCard" Color="#F5FFFFFF" />
-            <!-- 卡片透光材质：上缘 60% → 中部 84% → 底部 96%，让窗口背景从卡片上缘渗进来；
-                 正文落在 ≥84% 的下半区，对比度不靠背景图吃饭。主题切换时由 ModSecret.ThemeRefresh 重算。 -->
-            <LinearGradientBrush x:Key="ColorBrushCardGlass" StartPoint="0,0" EndPoint="0,1">
-                <GradientStop Color="#99FFFFFF" Offset="0" />
-                <GradientStop Color="#D6FFFFFF" Offset="0.45" />
-                <GradientStop Color="#F5FFFFFF" Offset="1" />
-            </LinearGradientBrush>
+            <!-- 卡片面板玻璃：与侧栏 ColorBrushSidebarGlass 同档、同色，一块均匀半透明面板；
+                 不叠白色渐变（渐变会变成 Vista/Aero 的玻璃高光味）。主题切换由 ModSecret 重算，
+                 背景图模式下由 FormMain.ApplyBackdropTint 按「磨砂风格」统一改写。 -->
+            <SolidColorBrush x:Key="ColorBrushCardGlass" Color="#73FFFFFF" />
+            <!-- 卡片 1px 描边：深色取 CE 的蓝灰（Color5），亮色透明保持原外观 -->
+            <SolidColorBrush x:Key="ColorBrushCardBorder" Color="Transparent" />
+            <!-- 卡片标题：深色用 CE 的亮蓝，亮色维持原主文字色 -->
+            <SolidColorBrush x:Key="ColorBrushCardTitle" Color="#343d4a" />
+            <!-- 输入框底：深色比卡片暗一档，亮色沿用原半透明白 -->
+            <SolidColorBrush x:Key="ColorBrushInput" Color="#55ffffff" />
             <SolidColorBrush x:Key="ColorBrushPopup" Color="#FFFFFF" />
             <SolidColorBrush x:Key="ColorBrushTooltip" Color="#FBFBFB" />
             <SolidColorBrush x:Key="ColorBrushOverlay" Color="#DDDDDDDD" />
@@ -264,7 +267,7 @@
             <!-- TextBox -->
             <Style TargetType="local:MyTextBox">
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="Background" Value="{DynamicResource ColorBrushHalfWhite}" />
+                <Setter Property="Background" Value="{DynamicResource ColorBrushInput}" />
                 <Setter Property="FontSize" Value="13" />
                 <Setter Property="SelectionBrush" Value="{DynamicResource ColorBrush3}" />
                 <Setter Property="Foreground" Value="{DynamicResource ColorBrush1}" />
@@ -309,7 +312,7 @@
                 <Setter Property="VerticalContentAlignment" Value="Top" />
                 <Setter Property="SelectionBrush" Value="{DynamicResource ColorBrush3}" />
                 <Setter Property="Foreground" Value="{DynamicResource ColorBrush1}" />
-                <Setter Property="Background" Value="{DynamicResource ColorBrushHalfWhite}" />
+                <Setter Property="Background" Value="{DynamicResource ColorBrushInput}" />
                 <Setter Property="BorderBrush" Value="{DynamicResource ColorBrushBg0}" />
                 <Setter Property="KeyboardNavigation.TabNavigation" Value="None"/>
                 <Setter Property="HorizontalContentAlignment" Value="Left"/>
@@ -361,7 +364,7 @@
                 <Setter Property="OverridesDefaultStyle" Value="True" />
                 <Setter Property="SnapsToDevicePixels" Value="True" />
                 <Setter Property="Foreground" Value="{DynamicResource ColorBrushBg0}" />
-                <Setter Property="Background" Value="{DynamicResource ColorBrushHalfWhite}" />
+                <Setter Property="Background" Value="{DynamicResource ColorBrushInput}" />
                 <Setter Property="FocusVisualStyle" Value="{x:Null}" />
                 <Setter Property="FontSize" Value="13" />
                 <Setter Property="MaxDropDownHeight" Value="320" />

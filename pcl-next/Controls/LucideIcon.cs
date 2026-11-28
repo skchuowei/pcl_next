@@ -4,7 +4,6 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Shapes;
-using System.Windows.Shapes;
 
 namespace PCL
 {
@@ -103,6 +102,105 @@ namespace PCL
                 new Element { Kind = Kind.Path, Data = "M2 14h4" },
                 new Element { Kind = Kind.Path, Data = "M10 8h4" },
                 new Element { Kind = Kind.Path, Data = "M18 16h4" }
+            },
+            // 联机大厅：连接状态 / 延迟 / 邀请码 / 身份 / 时长
+            ["globe"] = new List<Element>
+            {
+                new Element { Kind = Kind.Circle, Cx = 12, Cy = 12, R = 10 },
+                new Element { Kind = Kind.Path, Data = "M2 12h20" },
+                new Element { Kind = Kind.Path, Data = "M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" }
+            },
+            ["gauge"] = new List<Element>
+            {
+                new Element { Kind = Kind.Path, Data = "M12 14l4-4" },
+                new Element { Kind = Kind.Path, Data = "M3.34 19a10 10 0 1 1 17.32 0" }
+            },
+            ["send"] = new List<Element>
+            {
+                new Element { Kind = Kind.Path, Data = "M22 2L11 13" },
+                new Element { Kind = Kind.Path, Data = "M22 2l-7 20-4-9-9-4z" }
+            },
+            ["arrow-up-down"] = new List<Element>
+            {
+                new Element { Kind = Kind.Path, Data = "m21 16-4 4-4-4" },
+                new Element { Kind = Kind.Path, Data = "M17 20V4" },
+                new Element { Kind = Kind.Path, Data = "m3 8 4-4 4 4" },
+                new Element { Kind = Kind.Path, Data = "M7 4v16" }
+            },
+            ["clock"] = new List<Element>
+            {
+                new Element { Kind = Kind.Circle, Cx = 12, Cy = 12, R = 10 },
+                new Element { Kind = Kind.Path, Data = "M12 6v6l4 2" }
+            },
+            ["copy"] = new List<Element>
+            {
+                new Element { Kind = Kind.Rect, X = 8, Y = 8, Width = 14, Height = 14, Radius = 2 },
+                new Element { Kind = Kind.Path, Data = "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" }
+            },
+            ["power"] = new List<Element>
+            {
+                new Element { Kind = Kind.Path, Data = "M12 2v10" },
+                new Element { Kind = Kind.Path, Data = "M18.36 6.64a9 9 0 1 1-12.73 0" }
+            },
+            // lucide: bell —— 通知铃铛，用于「通知与更新」
+            ["bell"] = new List<Element>
+            {
+                new Element { Kind = Kind.Path, Data = "M10.268 21a2 2 0 0 0 3.464 0" },
+                new Element { Kind = Kind.Path, Data = "M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" }
+            },
+            // lucide: puzzle —— 拼图，用于「扩展」
+            ["puzzle"] = new List<Element>
+            {
+                new Element { Kind = Kind.Path, Data = "M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z" }
+            },
+            // lucide: users —— 多人，用于联机大厅
+            ["users"] = new List<Element>
+            {
+                new Element { Kind = Kind.Path, Data = "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" },
+                new Element { Kind = Kind.Path, Data = "M16 3.128a4 4 0 0 1 0 7.744" },
+                new Element { Kind = Kind.Path, Data = "M22 21v-2a4 4 0 0 0-3-3.87" },
+                new Element { Kind = Kind.Circle, Cx = 9, Cy = 7, R = 4 }
+            },
+            // lucide: contrast —— 对半圆，用于「外观」
+            ["contrast"] = new List<Element>
+            {
+                new Element { Kind = Kind.Circle, Cx = 12, Cy = 12, R = 10 },
+                new Element { Kind = Kind.Path, Data = "M12 18a6 6 0 0 0 0-12v12z" }
+            },
+            // lucide: layers —— 层叠，用于「背景与音乐」
+            ["layers"] = new List<Element>
+            {
+                new Element { Kind = Kind.Path, Data = "M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" },
+                new Element { Kind = Kind.Path, Data = "M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" },
+                new Element { Kind = Kind.Path, Data = "M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" }
+            },
+            // lucide: home —— 房子，用于「主页与入口」
+            ["home"] = new List<Element>
+            {
+                new Element { Kind = Kind.Path, Data = "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" },
+                new Element { Kind = Kind.Path, Data = "M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" }
+            },
+            // lucide: package —— 包裹，用于「下载与资源」
+            ["package"] = new List<Element>
+            {
+                new Element { Kind = Kind.Path, Data = "M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z" },
+                new Element { Kind = Kind.Path, Data = "M12 22V12" },
+                new Element { Kind = Kind.Path, Data = "M3.29 7 L12 12 L20.71 7" },
+                new Element { Kind = Kind.Path, Data = "m7.5 4.27 9 5.15" }
+            },
+            // lucide: user-round —— 圆角头肩，用于「账号与皮肤」
+            ["user-round"] = new List<Element>
+            {
+                new Element { Kind = Kind.Circle, Cx = 12, Cy = 8, R = 5 },
+                new Element { Kind = Kind.Path, Data = "M20 21a8 8 0 0 0-16 0" }
+            },
+            // lucide: swatch-book —— 色板册，用于「外观」
+            ["swatch-book"] = new List<Element>
+            {
+                new Element { Kind = Kind.Path, Data = "M11 17a4 4 0 0 1-8 0V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2Z" },
+                new Element { Kind = Kind.Path, Data = "M16.7 13H19a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H7" },
+                new Element { Kind = Kind.Path, Data = "M 7 17h.01" },
+                new Element { Kind = Kind.Path, Data = "m11 8 2.3-2.3a2.4 2.4 0 0 1 3.404.004L18.6 7.6a2.4 2.4 0 0 1 .026 3.434L9.9 19.8" }
             }
         };
 

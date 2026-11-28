@@ -20,6 +20,16 @@
                             <RowDefinition Height="7" />
                             <RowDefinition Height="27" />
                             <RowDefinition Height="27" />
+                            <RowDefinition Height="7" />
+                            <RowDefinition Height="27" />
+                            <RowDefinition Height="27" />
+                            <RowDefinition Height="27" />
+                            <RowDefinition Height="7" />
+                            <RowDefinition Height="27" />
+                            <RowDefinition Height="7" />
+                            <RowDefinition Height="22" />
+                            <RowDefinition Height="7" />
+                            <RowDefinition Height="27" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <TextBlock VerticalAlignment="Center" HorizontalAlignment="Left" Text="文件下载源" Margin="0,0,25,0" />
@@ -36,12 +46,30 @@
                         </local:MyComboBox>
                         <TextBlock Grid.Row="4" VerticalAlignment="Center" HorizontalAlignment="Left" Text="最大线程数" Margin="0,0,25,0" />
                         <local:MySlider x:Name="SliderDownloadThread" Grid.Row="4" local:SettingService.Key="ToolDownloadThread" MaxValue="255" Value="63" Grid.Column="1"
-                                        ToolTip="线程数越多，限速的文件下载越快，但过高的线程数会造成下载时非常严重的卡顿。&#xa;一般而言，64 线程已可以保证足够的下载速度。" />
+                                        ToolTip="全局同时运行的下载线程上限（实际可用线程 = 该值 + 1）。线程数越多，限速的文件下载越快，但过高的线程数会造成下载时非常严重的卡顿。&#xa;一般而言，64 线程已可以保证足够的下载速度。" />
                         <TextBlock VerticalAlignment="Center" Grid.Row="5" HorizontalAlignment="Left" Text="速度限制" Margin="0,0,25,0" />
                         <local:MySlider x:Name="SliderDownloadSpeed" Grid.Row="5" local:SettingService.Key="ToolDownloadSpeed" MaxValue="42" Value="42" Grid.Column="1"
                                         ToolTip="设置下载的速度上限，以避免在下载时导致其他需要联网的程序卡死" />
-                        <TextBlock VerticalAlignment="Top" Grid.Row="6" HorizontalAlignment="Left" Text="目标文件夹" Margin="0,5,25,5" />
-                        <TextBlock Margin="0,5" HorizontalAlignment="Left" Text="请在 启动 → 版本选择 → 文件夹列表 中更改下载目标文件夹。&#xa;在某个文件夹或游戏版本上右键，即可选择打开对应文件夹。" Grid.Row="6" Grid.Column="1" VerticalAlignment="Center" Opacity="0.5" />
+                        <TextBlock Grid.Row="7" VerticalAlignment="Center" HorizontalAlignment="Left" Text="镜像源单主机线程" Margin="0,0,25,0" />
+                        <local:MySlider x:Name="SliderDownloadChunkPerHost" Grid.Row="7" local:SettingService.Key="ToolDownloadChunkPerHost" MaxValue="16" Value="4" Grid.Column="1"
+                                        ToolTip="BMCLAPI 等按请求频率限速的镜像源，同一主机同时允许的下载连接数。&#xa;这类镜像并发过高会被直接限速（429）并导致大面积失败，建议保持 4；0 表示不限制。" />
+                        <TextBlock Grid.Row="8" VerticalAlignment="Center" HorizontalAlignment="Left" Text="官方源单主机线程" Margin="0,0,25,0" />
+                        <local:MySlider x:Name="SliderDownloadChunkPerHostRelaxed" Grid.Row="8" local:SettingService.Key="ToolDownloadChunkPerHostRelaxed" MaxValue="32" Value="16" Grid.Column="1"
+                                        ToolTip="Modrinth / CurseForge 官方 CDN 等不限频率的主机，同时允许的下载连接数。&#xa;实测国内 4 连接约 1.5 MB/s、16 连接约 6.9 MB/s，是提速的主要开关；过高可能被 CDN 限流。&#xa;建议 16；0 表示不限制（仅受「最大线程数」约束）。" />
+                        <TextBlock Grid.Row="9" VerticalAlignment="Center" HorizontalAlignment="Left" Text="单文件线程上限" Margin="0,0,25,0" />
+                        <local:MySlider x:Name="SliderDownloadChunkPerFile" Grid.Row="9" local:SettingService.Key="ToolDownloadChunkPerFile" MaxValue="32" Value="12" Grid.Column="1"
+                                        ToolTip="单个文件最多拆成多少块同时下载。&#xa;设太大时，一个大文件会占满主机连接名额，把小文件挤成排队；设太小则单个大文件下不快。&#xa;建议 12；0 表示不限制。" />
+                        <TextBlock Grid.Row="11" VerticalAlignment="Center" HorizontalAlignment="Left" Text="追加线程阈值" Margin="0,0,25,0" />
+                        <local:MySlider x:Name="SliderDownloadSpeedLow" Grid.Row="11" local:SettingService.Key="ToolDownloadSpeedLow" MaxValue="40" Value="2" Grid.Column="1"
+                                        ToolTip="单个文件速度低于该阈值时，继续追加线程以提速（每档 128 KB/s）。&#xa;0 表示不主动追加，仅依靠速度下滑时自动补线程。建议 0.25 MB/s。" />
+                        <local:MyCheckBox x:Name="CheckDownloadMultiSource" Grid.Row="13" Grid.Column="1" Height="22" local:SettingService.Key="ToolDownloadMultiSource"
+                                          Text="同一文件从多个下载源同时下载（建议开启）"
+                                          ToolTip="开启后，同一文件的不同分块会分配给不同下载源（如官方 CDN 与 MCIM 镜像）同时下载，&#xa;由实测速度决定谁多拿分块；关闭则回到「首包竞速赢家独占」，只有单源在工作。" />
+                        <TextBlock Grid.Row="15" VerticalAlignment="Center" HorizontalAlignment="Left" Text="多源参与上限" Margin="0,0,25,0" />
+                        <local:MySlider x:Name="SliderDownloadMultiSourceMax" Grid.Row="15" local:SettingService.Key="ToolDownloadMultiSourceMax" MaxValue="8" Value="4" Grid.Column="1"
+                                        ToolTip="同一文件最多允许几个下载源同时参与。&#xa;源越多，单源分到的分块越少、越容易被镜像限流；建议 4；0 表示不限制。" />
+                        <TextBlock VerticalAlignment="Top" Grid.Row="16" HorizontalAlignment="Left" Text="目标文件夹" Margin="0,5,25,5" />
+                        <TextBlock Margin="0,5" HorizontalAlignment="Left" Text="请在 启动 → 版本选择 → 文件夹列表 中更改下载目标文件夹。&#xa;在某个文件夹或游戏版本上右键，即可选择打开对应文件夹。" Grid.Row="16" Grid.Column="1" VerticalAlignment="Center" Opacity="0.5" />
                     </Grid>
                 </StackPanel>
             </local:MyCard>
@@ -59,6 +87,8 @@
                             <RowDefinition Height="7" />
                             <RowDefinition Height="28" />
                             <RowDefinition Height="7" />
+                            <RowDefinition Height="7" />
+                            <RowDefinition Height="28" />
                         </Grid.RowDefinitions>
                         <TextBlock Grid.Row="0" VerticalAlignment="Center" HorizontalAlignment="Left" Text="来源" Margin="0,0,25,0" />
                         <local:MyComboBox x:Name="ComboDownloadMod" Grid.Row="0" Grid.ColumnSpan="2" local:SettingService.Key="ToolDownloadMod" Grid.Column="1">
@@ -81,6 +111,12 @@
                             <local:MyComboBoxItem Content="标题显示译名，详情显示文件名" IsSelected="True" />
                             <local:MyComboBoxItem Content="标题显示文件名，详情显示译名" />
                         </local:MyComboBox>
+                        <TextBlock Grid.Row="7" VerticalAlignment="Center" HorizontalAlignment="Left" Text="CurseForge 密钥" Margin="0,0,25,0" />
+                        <StackPanel Grid.Row="7" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <local:MyButton x:Name="BtnCurseForgeKey" Text="配置密钥" Padding="13,0" MinWidth="100" />
+                            <local:MyButton x:Name="BtnCurseForgeKeyClear" Text="清除" Padding="13,0" MinWidth="70" Margin="10,0,0,0" ColorType="Red" />
+                            <TextBlock x:Name="LabCurseForgeKey" Margin="14,0,0,0" VerticalAlignment="Center" Opacity="0.6" />
+                        </StackPanel>
                     </Grid>
                 </StackPanel>
             </local:MyCard>

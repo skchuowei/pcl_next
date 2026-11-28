@@ -64,17 +64,33 @@ namespace PCL
             if (IsFinished)
                 return;
             if (Stage is not null)
+            {
+                // 换阶段时进度归零，避免沿用上一阶段的 100%
                 PendingStage = Stage;
-            if (Percent >= 0d)
+                PendingPercent = Math.Min(1d, Math.Max(0d, Percent));
+            }
+            else if (Percent >= 0d)
+            {
                 PendingPercent = Math.Min(1d, Math.Max(PendingPercent, Percent));
-            ModBase.RunInUi(() =>
+            }
+            // 后台线程回报进度时不能用同步 Dispatcher.Invoke：阶段调度线程会被它拖住，
+            // 结果弹窗停在 0%、下一条阶段也永远起不来。这里改成异步投递（不阻塞调用方）。
+            var Action = new System.Action(() =>
             {
                 if (IsFinished)
                     return;
-                ApplyPercent(PendingPercent);
-                if (PendingStage is not null)
-                    this.LabStage.Text = PendingStage;
+                ApplyPercent(this.PendingPercent);
+                if (this.PendingStage is not null)
+                    this.LabStage.Text = this.PendingStage;
             });
+            if (Dispatcher.CheckAccess())
+            {
+                Action();
+            }
+            else
+            {
+                Dispatcher.BeginInvoke(Action, System.Windows.Threading.DispatcherPriority.Background);
+            }
         }
 
         private void ApplyPercent(double Percent)
@@ -94,7 +110,8 @@ namespace PCL
             if (IsFinished)
                 return;
             IsFinished = true;
-            ModBase.RunInUi(() =>
+            // 与 Report 同理：后台线程不能用同步 Dispatcher.Invoke，否则会卡住调度线程、弹窗关不掉。
+            var Action = new System.Action(() =>
             {
                 try
                 {
@@ -111,6 +128,14 @@ namespace PCL
                 }, "MyMsgProgressClose " + Uuid);
                 Logger.Info("进度弹窗已关闭");
             });
+            if (Dispatcher.CheckAccess())
+            {
+                Action();
+            }
+            else
+            {
+                Dispatcher.BeginInvoke(Action, System.Windows.Threading.DispatcherPriority.Background);
+            }
         }
     }
 }

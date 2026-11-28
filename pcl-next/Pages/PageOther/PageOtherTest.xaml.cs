@@ -308,16 +308,31 @@ namespace PCL
         {
             ModMain.Hint("为便于维护，开源内容中不包含百宝箱功能……");
         }
+        #region 内存优化
+
+        private void BtnMemoryOptimize_Click(object sender, MouseButtonEventArgs e)
+        {
+            ModBase.RunInThread(() => MemoryOptimize(true));
+        }
+
+        /// <summary>
+        /// 内存优化入口（自定义事件、启动游戏前优化、百宝箱按钮均由此进入）。
+        /// 非管理员时自动提权到 --memory 子进程执行。
+        /// </summary>
         public static void MemoryOptimize(bool ShowHint)
         {
-            if (ShowHint)
-                ModMain.Hint("为便于维护，开源内容中不包含百宝箱功能……");
+            ModMemoryOptimize.Optimize(ShowHint);
         }
+
+        /// <summary>
+        /// 内存优化的实际执行（供 --memory 提权子进程调用，退出码契约见 Application.xaml.cs）。
+        /// </summary>
         public static void MemoryOptimizeInternal(bool ShowHint)
         {
-            if (ShowHint)
-                ModMain.Hint("为便于维护，开源内容中不包含百宝箱功能……");
+            ModMemoryOptimize.OptimizeInternal(ShowHint);
         }
+
+        #endregion
         public static string GetRandomCave()
         {
             return "为便于维护，开源内容中不包含百宝箱功能……";

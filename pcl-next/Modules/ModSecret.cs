@@ -24,7 +24,22 @@ namespace PCL
         // 用于微软登录的 ClientId
         public static string OAuthClientId = Environment.GetEnvironmentVariable("PCL_MS_CLIENT_ID") ?? "";
         // CurseForge API Key
-        public static string CurseForgeAPIKey = Environment.GetEnvironmentVariable("PCL_CURSEFORGE_API_KEY") ?? "";
+        // 取值优先级：环境变量 PCL_CURSEFORGE_API_KEY → 本机注册表（首次使用 CF 源时由 UI 引导申请并写入）。
+        // 首次读取会缓存到 _CurseForgeAPIKey；写入新 Key 时由 ResourceSourceGate 同步赋值，避免重启才生效。
+        private static string _CurseForgeAPIKey;
+        public static string CurseForgeAPIKey
+        {
+            get
+            {
+                if (_CurseForgeAPIKey is null)
+                    _CurseForgeAPIKey = CurseForgeKeyStore.Resolve() ?? "";
+                return _CurseForgeAPIKey;
+            }
+            set
+            {
+                _CurseForgeAPIKey = value ?? "";
+            }
+        }
 
         #region 网络鉴权
 
@@ -60,7 +75,8 @@ namespace PCL
             }
             if (!SimulateBrowserHeaders)
                 Req.Headers.Add("Referer", $"http://{ModBase.VersionCode}.open.pcl2.server/");
-            if (Url.Contains("api.curseforge.com") || Url.Contains("forgecdn.net"))
+            // 仅在实际配置了 Key 时附加；空串头会被服务端判为鉴权失败（原实现无条件附加）
+            if ((Url.Contains("api.curseforge.com") || Url.Contains("forgecdn.net")) && !string.IsNullOrWhiteSpace(CurseForgeAPIKey))
                 Req.Headers.Add("x-api-key", CurseForgeAPIKey);
         }
 
@@ -100,6 +116,12 @@ namespace PCL
         /// </summary>
         public const int ThemeDarkId = 100;
 
+        /// <summary>
+        /// 主题基线里的卡片画刷（ColorBrushCardGlass 在无背景图时应有的值）。
+        /// FormMain.ApplyBackdropTint 在有背景图时会把该资源改写成 tint，移除背景图后用它还原。
+        /// </summary>
+        public static Brush ThemeCardGlassBrush;
+
         public static void ThemeRefresh(int NewTheme = -1)
         {
             try
@@ -112,24 +134,26 @@ namespace PCL
                 bool IsDark = ThemeNow == ThemeDarkId;
                 if (IsDark)
                 {
-                    // 深色主题：中性面亮度整体反转，强调色略提亮以补偿深底上的对比度
-                    Color1 = new ModBase.MyColor().FromHSL2(ColorHue, ColorSat * 0.15d, 88d);
-                    Color2 = new ModBase.MyColor().FromHSL2(ColorHue, ColorSat, 72d);
-                    Color3 = new ModBase.MyColor().FromHSL2(ColorHue, ColorSat, 62d);
-                    Color4 = new ModBase.MyColor().FromHSL2(ColorHue, ColorSat, 76d);
-                    Color5 = new ModBase.MyColor().FromHSL2(ColorHue, ColorSat * 0.6d, 45d);
-                    Color6 = new ModBase.MyColor().FromHSL2(ColorHue, ColorSat * 0.35d, 21d);
-                    Color7 = new ModBase.MyColor().FromHSL2(ColorHue, ColorSat * 0.3d, 17d);
-                    Color8 = new ModBase.MyColor().FromHSL2(ColorHue, ColorSat * 0.25d, 14d);
-                    ColorBg0 = new ModBase.MyColor().FromHSL2(ColorHue, ColorSat * 0.3d, 30d);
-                    ColorGray1 = new ModBase.MyColor(230d, 230d, 230d);
-                    ColorGray2 = new ModBase.MyColor(184d, 184d, 184d);
-                    ColorGray3 = new ModBase.MyColor(153d, 153d, 153d);
-                    ColorGray4 = new ModBase.MyColor(122d, 122d, 122d);
-                    ColorGray5 = new ModBase.MyColor(77d, 77d, 77d);
-                    ColorGray6 = new ModBase.MyColor(51d, 51d, 51d);
-                    ColorGray7 = new ModBase.MyColor(42d, 42d, 42d);
-                    ColorGray8 = new ModBase.MyColor(36d, 36d, 36d);
+                    // 深色主题改按 PCL2-CE 的 DefaultDark 调色板（OKLCH→sRGB 折算）：
+                    // 中性近白文字 + 强调蓝；不再由 HSL 拉出「深蓝灰」，也不再按色相饱和度派生。
+                    Color1 = new ModBase.MyColor("#FFE7F3FF");
+                    Color2 = new ModBase.MyColor("#FF68B0FF");
+                    Color3 = new ModBase.MyColor("#FF2A80E3");
+                    Color4 = new ModBase.MyColor("#FF5291DF");
+                    Color5 = new ModBase.MyColor("#FF38577E");
+                    Color6 = new ModBase.MyColor("#FF18222F");
+                    Color7 = new ModBase.MyColor("#FF151C26");
+                    Color8 = new ModBase.MyColor("#FF12161D");
+                    // CE 的 Bg0 直接等于 Color5（蓝灰），控件描边/滑条都取它
+                    ColorBg0 = new ModBase.MyColor("#FF38577E");
+                    ColorGray1 = new ModBase.MyColor(242d, 242d, 242d);
+                    ColorGray2 = new ModBase.MyColor(174d, 174d, 174d);
+                    ColorGray3 = new ModBase.MyColor(128d, 128d, 128d);
+                    ColorGray4 = new ModBase.MyColor(143d, 143d, 143d);
+                    ColorGray5 = new ModBase.MyColor(85d, 85d, 85d);
+                    ColorGray6 = new ModBase.MyColor(34d, 34d, 34d);
+                    ColorGray7 = new ModBase.MyColor(28d, 28d, 28d);
+                    ColorGray8 = new ModBase.MyColor(22d, 22d, 22d);
                 }
                 else
                 {
@@ -154,16 +178,19 @@ namespace PCL
                 ColorBg1 = new ModBase.MyColor(190d, Color7);
 
                 ColorSemiTransparent = new ModBase.MyColor(1d, Color8);
-                ModBase.MyColor ColorCard, ColorPopup, ColorTooltip, ColorOverlay, ColorSidebar, ColorSidebarGlass, ColorWindow;
+                ModBase.MyColor ColorCard, ColorPopup, ColorTooltip, ColorOverlay, ColorSidebar, ColorSidebarGlass, ColorCardGlass, ColorWindow;
                 if (IsDark)
                 {
-                    ColorCard = new ModBase.MyColor(242d, new ModBase.MyColor().FromHSL2(ColorHue, ColorSat * 0.3d, 20d));
-                    ColorPopup = new ModBase.MyColor().FromHSL2(ColorHue, ColorSat * 0.3d, 18d);
-                    ColorTooltip = new ModBase.MyColor().FromHSL2(ColorHue, ColorSat * 0.28d, 22d);
-                    ColorOverlay = new ModBase.MyColor(221d, new ModBase.MyColor().FromHSL2(ColorHue, ColorSat * 0.2d, 6d));
-                    ColorSidebar = new ModBase.MyColor(241d, new ModBase.MyColor().FromHSL2(ColorHue, ColorSat * 0.28d, 13d));
-                    ColorSidebarGlass = new ModBase.MyColor(150d, new ModBase.MyColor().FromHSL2(ColorHue, ColorSat * 0.28d, 13d));
-                    ColorWindow = new ModBase.MyColor().FromHSL2(ColorHue, ColorSat * 0.3d, 10d);
+                    // 对齐 CE：页面底是近黑蓝（见 ThemeRefreshMain 的 PanForm），侧栏与卡片是叠在其上的灰面板。
+                    // 侧栏比卡片深一档（CE 截图 侧栏 #27282E / 卡片 #2D323A），alpha 同档以保持「左右厚度一致」。
+                    ColorCard = new ModBase.MyColor(242d, new ModBase.MyColor("#FF2D323A"));
+                    ColorPopup = new ModBase.MyColor("#FF2C3037");
+                    ColorTooltip = new ModBase.MyColor("#FF343B45");
+                    ColorOverlay = new ModBase.MyColor("#EE0A0D12");
+                    ColorSidebar = new ModBase.MyColor(242d, new ModBase.MyColor("#FF27282E"));
+                    ColorSidebarGlass = new ModBase.MyColor(230d, new ModBase.MyColor("#FF2A2B32"));
+                    ColorCardGlass = new ModBase.MyColor(230d, new ModBase.MyColor("#FF30353E"));
+                    ColorWindow = new ModBase.MyColor("#FF161B24");
                 }
                 else
                 {
@@ -172,7 +199,9 @@ namespace PCL
                     ColorTooltip = new ModBase.MyColor(251d, 251d, 251d);
                     ColorOverlay = new ModBase.MyColor(221d, 221d, 221d);
                     ColorSidebar = new ModBase.MyColor(241d, 255d, 255d);
-                    ColorSidebarGlass = new ModBase.MyColor(150d, 255d, 255d, 255d);
+                    // 与卡片底色上缘同一档，左右两侧共用一套「面板玻璃」厚度
+                    ColorSidebarGlass = new ModBase.MyColor(115d, 255d, 255d, 255d);
+                    ColorCardGlass = ColorSidebarGlass;
                     ColorWindow = new ModBase.MyColor(245d, 245d, 245d);
                 }
 
@@ -195,19 +224,23 @@ namespace PCL
                 SetBrush("ColorBrushGray6", ColorGray6);
                 SetBrush("ColorBrushGray7", ColorGray7);
                 SetBrush("ColorBrushGray8", ColorGray8);
-                SetBrush("ColorBrushHalfWhite", IsDark ? Color.FromArgb(34, 255, 255, 255) : Color.FromArgb(85, 255, 255, 255));
+                // CE 深色的 HalfWhite 是「33% 不透明的深灰」而不是「33% 白」：
+                // 按钮、勾选框、单选框的底色因此比卡片略沉一点，只留描边和文字，不会糊成一块奶白玻璃。
+                SetBrush("ColorBrushHalfWhite", IsDark ? Color.FromArgb(85, 43, 43, 46) : Color.FromArgb(85, 255, 255, 255));
                 SetBrush("ColorBrushOnAccent", IsDark ? Color.FromArgb(255, 253, 254, 255) : (Color)Color8);
                 SetBrush("ColorBrushCard", ColorCard);
-                // 卡片透光材质：上缘透、底部实，与《流体云玻璃》的 L2 透光板同一条思路。
-                // 卡片底色半透明后，窗口背景（主题渐变 / 背景图 / 全局模糊层）会从上缘渗进卡片；
-                // 底部仍保持接近实色，正文只落在 ≥84% 的区域，不靠背景图赌对比度。
-                // 侧栏的 ColorSidebarGlass（alpha≈150）是同一族的更薄一层，卡片比它厚一档，保证正文可读。
-                var CardGlass = new LinearGradientBrush() { StartPoint = new Point(0d, 0d), EndPoint = new Point(0d, 1d) };
-                CardGlass.GradientStops.Add(new GradientStop((Color)new ModBase.MyColor(IsDark ? 148d : 153d, ColorCard), 0d));
-                CardGlass.GradientStops.Add(new GradientStop((Color)new ModBase.MyColor(IsDark ? 209d : 214d, ColorCard), 0.45d));
-                CardGlass.GradientStops.Add(new GradientStop((Color)new ModBase.MyColor(IsDark ? 240d : 245d, ColorCard), 1d));
-                CardGlass.Freeze();
-                Res["ColorBrushCardGlass"] = CardGlass;
+                // 深色按 CE：卡片与侧栏同为一层半透明面板、alpha 同档但底色不同（侧栏更深、卡片略亮），
+                // 页面底（近黑蓝）从面板边缘透出，形成「抬起的灰面板」层次；亮色两边仍同源同色。
+                // 背景图模式下由 FormMain.ApplyBackdropTint 按「磨砂风格」统一改写。
+                SetBrush("ColorBrushCardGlass", ColorCardGlass);
+                // 供 FormMain.ApplyBackdropTint 在「背景图被移除」时把卡片画刷还原回主题基线（背景图模式下资源会被 tint 覆盖）
+                ThemeCardGlassBrush = (Brush)Res["ColorBrushCardGlass"];
+                // 卡片 1px 描边：深色取 CE 的 Color5 蓝灰，亮色透明（不改变亮色外观）
+                SetBrush("ColorBrushCardBorder", IsDark ? Color.FromArgb(255, 0x38, 0x57, 0x7E) : Colors.Transparent);
+                // 卡片标题：深色用 CE 的亮蓝 Color2，亮色维持原主文字色
+                SetBrush("ColorBrushCardTitle", IsDark ? (Color)Color2 : (Color)Color1);
+                // 输入框底：深色比卡片暗一档（CE 的下拉/输入框在卡片上是下沉的），亮色沿用原半透明白
+                SetBrush("ColorBrushInput", IsDark ? Color.FromArgb(255, 0x26, 0x2B, 0x33) : Color.FromArgb(85, 255, 255, 255));
                 SetBrush("ColorBrushPopup", ColorPopup);
                 SetBrush("ColorBrushTooltip", ColorTooltip);
                 SetBrush("ColorBrushOverlay", ColorOverlay);
@@ -264,30 +297,35 @@ namespace PCL
             if (!ModMain.FrmMain.IsLoaded)
                 return;
             bool IsDark = ThemeNow == ThemeDarkId;
-            // 顶部条背景
-            var Brush = new LinearGradientBrush() { EndPoint = new Point(1d, 0d), StartPoint = new Point(0d, 0d) };
-            int[] Deltas = ColorHueTopbarDelta.Switch(d => new int[] { -d, 0, d }, d => d);
-            int TopLight = IsDark ? 22 : 48;
-            int TopLightMid = IsDark ? 26 : 54;
-            Brush.GradientStops.Add(new GradientStop() { Offset = 0d, Color = new ModBase.MyColor().FromHSL2(ColorHue + Deltas[0], IsDark ? ColorSat * 0.8d : ColorSat, TopLight + ColorLightAdjust) });
-            Brush.GradientStops.Add(new GradientStop() { Offset = 0.5d, Color = new ModBase.MyColor().FromHSL2(ColorHue + Deltas[1], IsDark ? ColorSat * 0.8d : ColorSat, TopLightMid + ColorLightAdjust) });
-            Brush.GradientStops.Add(new GradientStop() { Offset = 1d, Color = new ModBase.MyColor().FromHSL2(ColorHue + Deltas[2], IsDark ? ColorSat * 0.8d : ColorSat, TopLight + ColorLightAdjust) });
-            ModMain.FrmMain.PanTitle.Background = Brush;
+            // 顶部条背景：深色直接取强调蓝（对齐 PCL2-CE 深色的蓝色标题栏），亮色沿用原三段渐变
+            if (IsDark)
+            {
+                ModMain.FrmMain.PanTitle.Background = new SolidColorBrush((Color)Color3);
+            }
+            else
+            {
+                var TopBrush = new LinearGradientBrush() { EndPoint = new Point(1d, 0d), StartPoint = new Point(0d, 0d) };
+                int[] Deltas = ColorHueTopbarDelta.Switch(d => new int[] { -d, 0, d }, d => d);
+                TopBrush.GradientStops.Add(new GradientStop() { Offset = 0d, Color = new ModBase.MyColor().FromHSL2(ColorHue + Deltas[0], ColorSat, 48 + ColorLightAdjust) });
+                TopBrush.GradientStops.Add(new GradientStop() { Offset = 0.5d, Color = new ModBase.MyColor().FromHSL2(ColorHue + Deltas[1], ColorSat, 54 + ColorLightAdjust) });
+                TopBrush.GradientStops.Add(new GradientStop() { Offset = 1d, Color = new ModBase.MyColor().FromHSL2(ColorHue + Deltas[2], ColorSat, 48 + ColorLightAdjust) });
+                ModMain.FrmMain.PanTitle.Background = TopBrush;
+            }
             ModMain.FrmMain.PanTitle.Background.Freeze();
             // 主页面背景
             if (Settings.Get<bool>("UiBackgroundColorful"))
             {
-                Brush = new LinearGradientBrush() { EndPoint = new Point(0.1d, 1d), StartPoint = new Point(0.9d, 0d) };
+                var FormBrush = new LinearGradientBrush() { EndPoint = new Point(0.1d, 1d), StartPoint = new Point(0.9d, 0d) };
                 double FormLight = IsDark ? 15d : 91d;
-                Brush.GradientStops.Add(new GradientStop() { Offset = -0.1d, Color = new ModBase.MyColor().FromHSL2(ColorHue - 15, ColorSat * 0.8d, FormLight) });
-                Brush.GradientStops.Add(new GradientStop() { Offset = 0.4d, Color = new ModBase.MyColor().FromHSL2(ColorHue, ColorSat * 0.8d, FormLight) });
-                Brush.GradientStops.Add(new GradientStop() { Offset = 1.1d, Color = new ModBase.MyColor().FromHSL2(ColorHue + 15, ColorSat * 0.8d, FormLight) });
-                ModMain.FrmMain.PanForm.Background = Brush;
+                FormBrush.GradientStops.Add(new GradientStop() { Offset = -0.1d, Color = new ModBase.MyColor().FromHSL2(ColorHue - 15, ColorSat * 0.8d, FormLight) });
+                FormBrush.GradientStops.Add(new GradientStop() { Offset = 0.4d, Color = new ModBase.MyColor().FromHSL2(ColorHue, ColorSat * 0.8d, FormLight) });
+                FormBrush.GradientStops.Add(new GradientStop() { Offset = 1.1d, Color = new ModBase.MyColor().FromHSL2(ColorHue + 15, ColorSat * 0.8d, FormLight) });
+                ModMain.FrmMain.PanForm.Background = FormBrush;
             }
             else
             {
                 ModMain.FrmMain.PanForm.Background = IsDark
-                    ? (ModBase.MyColor)new ModBase.MyColor().FromHSL2(ColorHue, ColorSat * 0.3d, 10d)
+                    ? (ModBase.MyColor)new ModBase.MyColor("#FF161B24")
                     : new ModBase.MyColor(245d, 245d, 245d);
             }
             ModMain.FrmMain.PanForm.Background.Freeze();

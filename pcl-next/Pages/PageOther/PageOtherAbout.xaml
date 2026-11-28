@@ -47,13 +47,25 @@
                     </Image>
                 </Grid>
             </local:MyCard>
-            <local:MyCard Margin="0,0,0,15" Title="项目进度">
+            <local:MyCard Margin="0,0,0,15" Title="更新摘要">
                 <StackPanel Margin="25,39,23,20">
-                    <TextBlock TextWrapping="Wrap" LineHeight="18" Text="本项目以 C# 完整重写 PCL 为目标，按《PCL2 下载服务 C# 替换迁移计划》分阶段推进：" />
-                    <TextBlock TextWrapping="Wrap" LineHeight="18" Margin="0,8,0,0"
-                               Text="· Phase 0/1　下载服务契约与 C# 传输引擎（已完成）&#xa;· Phase 2　　C# 引擎接入 VB 编排层（已完成）&#xa;· Phase 3–6　资源子系统、UI 重指、下线 VB 下载模块（进行中）&#xa;· 运行时　　主程序迁移至 .NET 10，自包含单文件发布（已完成）" />
-                    <TextBlock TextWrapping="Wrap" LineHeight="18" Margin="0,10,0,0"
-                               Text="尚未完成的部分包括：资源子系统的 C# 化、下载相关 UI 的完全重指、VB 下载模块的下线，以及整合包、Mod 管理等模块的 C# 化。因此当前版本仍有较多 PCL2 的原有实现。&#xa;各模块的具体进度与已知问题，请见对应版本的发布说明。" />
+                    <TextBlock TextWrapping="Wrap" LineHeight="18" Text="当前为 dev 开发阶段（2.100.0.7），功能与行为都可能发生较大变化。以下为 PCL Next 已有的主要功能，完整内容见各版本发布说明。" />
+                    <TextBlock TextWrapping="Wrap" LineHeight="18" Margin="0,10,0,0" FontWeight="Bold"
+                               Text="游戏与实例" />
+                    <TextBlock TextWrapping="Wrap" LineHeight="18" Margin="0,3,0,0"
+                               Text="· 支持各版本 Minecraft 与 Forge / NeoForge / Fabric 等主流加载器的下载与安装，自动探测 Java 并组装启动参数。&#xa;· 多账号与本地皮肤、整合包导入、实例备份还原、崩溃分析与进程监视。" />
+                    <TextBlock TextWrapping="Wrap" LineHeight="18" Margin="0,10,0,0" FontWeight="Bold"
+                               Text="下载与资源" />
+                    <TextBlock TextWrapping="Wrap" LineHeight="18" Margin="0,3,0,0"
+                               Text="· 多源竞速与断点续传下载，接入 Modrinth / CurseForge 资源搜索、版本解析与本地 Mod 管理。" />
+                    <TextBlock TextWrapping="Wrap" LineHeight="18" Margin="0,10,0,0" FontWeight="Bold"
+                               Text="联机" />
+                    <TextBlock TextWrapping="Wrap" LineHeight="18" Margin="0,3,0,0"
+                               Text="· 内置跨平台联机内核（pclcli link），支持与 PCL2-CE / 陶瓦大厅互通；邀请码安全模式与房主准入网关避免端口直接暴露。&#xa;· 可生成 / 对比实例资源清单，通过内网直连或增量传输补齐文件。" />
+                    <TextBlock TextWrapping="Wrap" LineHeight="18" Margin="0,10,0,0" FontWeight="Bold"
+                               Text="扩展与命令行" />
+                    <TextBlock TextWrapping="Wrap" LineHeight="18" Margin="0,3,0,0"
+                               Text="· 声明式扩展提供镜像源、启动参数与外部工具；代码级 Mixin 默认关闭，可用 --safe-ext 整场跳过。&#xa;· 命令行 pclcli 提供 download / install / link / resource / selftest 等子命令。&#xa;· 本阶段为开发版，未经外部用户测试。" />
                 </StackPanel>
             </local:MyCard>
             <local:MyCard Margin="0,0,0,15" Title="作者与贡献">

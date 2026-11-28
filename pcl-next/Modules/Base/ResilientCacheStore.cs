@@ -10,10 +10,18 @@ namespace PCL
     /// <summary>
 /// 给 CacheCow 的缓存存储加两层保护，避免缓存问题直接变成请求失败。
 /// <para>
-/// 1. 写入前去掉 Transfer-Encoding 头：CacheCow 保存的是已解块（de-chunked）的实体，
-///    但响应头里仍带着 chunked，读回时解析器会按分块格式去解析正文，
-///    抛 <c>InvalidOperationException: Error parsing HTTP message header byte N</c>，
-///    使本来命中缓存的请求整体失败（表现为 BMCLAPI 兜底源等加载器 Failed）。
+/// 1. 写入前剥掉「逐跳（hop-by-hop）」与代理节点相关的响应头。
+///    这些头只对本次连接有意义，缓存表示里不需要；其中一部分还会让读回直接失败：
+///    实测 BMCLAPI（WAF 前置）会带 <c>Via: L1:147</c>，该值不符合 Via 头语法，
+///    CacheCow 读回时抛 <c>InvalidOperationException: Error parsing HTTP message header byte N</c>，
+///    于是每次启动都重复「读到坏条目 → 删除 → 重新请求 → 又写坏一条」，
+///    缓存对这类接口永久失效（2026-11-22 日志四个会话各报一次，字节位置 517/527 依次变化）。
+/// </para>
+/// <para>
+///     ~~旧结论：去掉 Transfer-Encoding 就能修好~~ 该判断经 2026-11-27 实测否定：
+///    用 CacheCow 2.13.1 直接存取，正文有/无 Content-Length 都能正常读回，
+///    唯一会失败的是带非法 <c>Via</c> 值的情形。Transfer-Encoding 仍然一并剥掉，
+///    因为缓存里存的是已解块实体，留着它反而与正文格式不符。
 /// </para>
 /// <para>
 /// 2. 读取缓存抛异常时，删除该条目并返回 Nothing（视为未命中），让请求改走网络重取。
@@ -67,12 +75,30 @@ namespace PCL
             return null;
         }
 
+        /// <summary>
+        /// 写入缓存前要剥掉的响应头：逐跳字段 + 代理节点字段。
+        /// 它们只描述「这一跳」，对缓存表示没有意义；其中 Via 的非法值还会让读回直接抛异常。
+        /// </summary>
+        private static readonly string[] CachedResponseDroppedHeaders =
+            ["Connection", "Keep-Alive", "Proxy-Connection", "Proxy-Authenticate", "Transfer-Encoding", "Trailer", "Upgrade", "TE", "Via"];
+
         public Task AddOrUpdateAsync(CacheKey Key, HttpResponseMessage Response)
         {
-            if (Response is not null && Response.Headers.TransferEncodingChunked.GetValueOrDefault())
+            if (Response is not null)
             {
-                // 正文已经被 HttpClient 解块，头里再留 chunked 会让读回时解析失败
+                // 正文已被 HttpClient 解块，头里再留 chunked 与实体格式不符（即便它本身不是读回失败的原因）
                 Response.Headers.TransferEncodingChunked = false;
+                foreach (string HeaderName in CachedResponseDroppedHeaders)
+                {
+                    try
+                    {
+                        Response.Headers.Remove(HeaderName);
+                    }
+                    catch
+                    {
+                        // 个别头的删除可能因解析状态抛异常，删不掉也不能让整次请求失败
+                    }
+                }
             }
             return Inner.AddOrUpdateAsync(Key, Response);
         }

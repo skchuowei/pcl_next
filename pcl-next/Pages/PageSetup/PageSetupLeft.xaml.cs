@@ -128,6 +128,7 @@ namespace PCL
             this.ItemAccount.Check += (p1, p2) => PageCheck((MyListItem)p1, (EventArgs)p2);
             this.ItemSystem.Check += (p1, p2) => PageCheck((MyListItem)p1, (EventArgs)p2);
             this.ItemUIAdv.Check += (p1, p2) => PageCheck((MyListItem)p1, (EventArgs)p2);
+            this.ItemExt.Check += (p1, p2) => PageCheck((MyListItem)p1, (EventArgs)p2);
             // 选择第一个未被禁用的子页面
             if (!Settings.Get<bool>("UiHiddenSetupLaunch"))
             {
@@ -234,6 +235,12 @@ namespace PCL
                             ModMain.FrmSetupUIAdv = new PageSetupUIAdv();
                         return ModMain.FrmSetupUIAdv;
                     }
+                case FormMain.PageSubType.SetupExt:
+                    {
+                        if (ModMain.FrmSetupExt is null)
+                            ModMain.FrmSetupExt = new PageSetupExt();
+                        return ModMain.FrmSetupExt;
+                    }
 
                 default:
                     {
@@ -324,6 +331,13 @@ namespace PCL
                             if (ModMain.FrmSetupUIAdv == null)
                                 ModMain.FrmSetupUIAdv = new PageSetupUIAdv();
                             PageSetupLeft.PageChangeRun(ModMain.FrmSetupUIAdv);
+                            break;
+                        }
+                    case FormMain.PageSubType.SetupExt:
+                        {
+                            if (ModMain.FrmSetupExt == null)
+                                ModMain.FrmSetupExt = new PageSetupExt();
+                            PageSetupLeft.PageChangeRun(ModMain.FrmSetupExt);
                             break;
                         }
 
@@ -483,6 +497,16 @@ namespace PCL
                             ModMain.FrmSetupAccount = new PageSetupAccount();
                         ModMain.FrmSetupAccount.Reset();
                         this.ItemAccount.Checked = true;
+                        break;
+                    }
+                case (double)FormMain.PageSubType.SetupExt:
+                    {
+                        // 扩展页没有可初始化的设置：这个按钮在此处表示「重新扫描扩展目录」
+                        if (ModMain.FrmSetupExt == null)
+                            ModMain.FrmSetupExt = new PageSetupExt();
+                        ModMain.FrmSetupExt.Refresh();
+                        this.ItemExt.Checked = true;
+                        ModMain.Hint("扩展目录已重新扫描", ModMain.HintType.Blue, false);
                         break;
                     }
             }

@@ -336,7 +336,7 @@ namespace PCL
                         else // 未选中
                         {
                             ForeColorName = "ColorBrushBg0";
-                            BackColorName = "ColorBrushHalfWhite";
+                            BackColorName = "ColorBrushInput";
                             AnimationTime = 100;
                         }
                     }

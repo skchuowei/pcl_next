@@ -40,10 +40,10 @@
                                Foreground="{DynamicResource ColorBrushGray3}" Text="速度：10（1.0×）" />
                     <TextBlock Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Left" Text="动画缓动" Margin="0,14,20,0" />
                     <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,14,0,0">
-                        <local:MyRadioBox x:Name="RadioEase0" Text="线性" Margin="0,0,16,0" />
-                        <local:MyRadioBox x:Name="RadioEase1" Text="标准" Margin="0,0,16,0" />
+                        <local:MyRadioBox x:Name="RadioEase0" Text="标准" Margin="0,0,16,0" />
+                        <local:MyRadioBox x:Name="RadioEase1" Text="柔和" Margin="0,0,16,0" />
                         <local:MyRadioBox x:Name="RadioEase2" Text="缓入" Margin="0,0,16,0" />
-                        <local:MyRadioBox x:Name="RadioEase3" Text="缓出" />
+                        <local:MyRadioBox x:Name="RadioEase3" Text="回弹" />
                     </StackPanel>
                     <TextBlock Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Left" Text="渲染帧率" Margin="0,14,20,0" />
                     <local:MySlider x:Name="SliderAnimFps" Grid.Row="2" Grid.Column="1" MaxValue="240" Height="22" Margin="0,14,0,0" />

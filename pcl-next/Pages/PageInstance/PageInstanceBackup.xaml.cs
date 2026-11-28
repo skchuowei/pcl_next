@@ -13,6 +13,9 @@ namespace PCL
 
         private ModBackup.BackupContext Context;
 
+        /// <summary>是否有备份 / 还原阶段任务正在跑（防重复触发）。</summary>
+        private static bool IsStageRunning;
+
         public PageInstanceBackup()
         {
             InitializeComponent();
@@ -37,6 +40,13 @@ namespace PCL
         /// <summary>刷新页面：当前实例、按钮可用性与备份列表。</summary>
         public void RefreshAll()
         {
+            // 备份/还原跑在后台线程里，结束时也会回来刷新本页；不切回 UI 线程会直接抛
+            // 「调用线程无法访问此对象」，界面就停在旧数据上（看起来像『还是没变化』）。
+            if (!Dispatcher.CheckAccess())
+            {
+                ModBase.RunInUi(RefreshAll);
+                return;
+            }
             var Instance = PageInstanceLeft.Instance;
             if (Instance is null || this.PanList is null)
                 return;
@@ -122,11 +132,26 @@ namespace PCL
 
         private static string BuildInfo(ModBackup.BackupItem Backup)
         {
-            var Parts = new List<string>()
+            var Parts = new List<string>() { StringUtils.FormatByteSize(Backup.Size) };
+            switch (Backup.Kind)
             {
-                StringUtils.FormatByteSize(Backup.Size),
-                Backup.Files.Count + " 个文件"
-            };
+                case ModBackup.BackupKind.Import:
+                    // 导入包只留档原始压缩包，包里没有逐个文件的清单，不能再显示「0 个文件」
+                    Parts.Add("导入包原文件");
+                    break;
+                case ModBackup.BackupKind.Incremental:
+                    {
+                        int Changed = Backup.Files.Count;
+                        int Deleted = Backup.Deleted.Count;
+                        Parts.Add(Changed == 0 && Deleted == 0
+                            ? "相对基准无变化"
+                            : $"变化 {Changed} 个 · 删除 {Deleted} 个");
+                        break;
+                    }
+                default:
+                    Parts.Add(Backup.Files.Count + " 个文件");
+                    break;
+            }
             if (!string.IsNullOrWhiteSpace(Backup.Remark))
                 Parts.Add(Backup.Remark);
             if (Backup.IsIncremental && !string.IsNullOrWhiteSpace(Backup.BaseFile))
@@ -145,21 +170,33 @@ namespace PCL
         private void RunStages(string BaseName, List<(string Name, Action<ModLoader.LoaderTask<string, int>> Body)> Stages,
             ModMain.MyMsgProgressHandle Handle = null, Action<ModBase.LoadState> OnDone = null)
         {
-            if (ModLoader.LoaderTaskbar.Any(l => (l.Name ?? "") == (BaseName ?? "")))
+            // 判重：任务名现在是各阶段名，BaseName 不在任务列表里，只能自己维护「是否正在跑」。
+            // 不判重的话，还原进行中再点一次还原会两份任务同时清空/解压同一目录。
+            // 但如果上一轮任务异常中断、标记没来得及复位，任务列表里其实已经没有在跑的任务，
+            // 这时要自动清掉脏标记，否则会一直提示「已有任务正在进行」。
+            if (IsStageRunning
+                && !ModLoader.LoaderTaskbar.Any(l => l.State == ModBase.LoadState.Loading || l.State == ModBase.LoadState.Waiting))
             {
+                Logger.Info("备份/还原任务标记已失效（任务列表中没有进行中的任务），自动复位");
+                IsStageRunning = false;
+            }
+            if (IsStageRunning)
+            {
+                ModMain.Hint("已有备份 / 还原任务正在进行，请等它完成。", ModMain.HintType.Red);
                 ModMain.FrmMain.PageChange((FormMain.PageStackData)FormMain.PageType.TaskManager);
                 return;
             }
+            IsStageRunning = true;
+            // 和下载一样：一条 Combo 挂在任务列表里，内部子任务按顺序执行，进度由 Combo 汇总。
+            // 不再自己起后台线程调度——那样三个阶段会同时冒出来、卡片只显示「···」。
             var Tasks = new List<ModLoader.LoaderBase>();
             foreach (var Stage in Stages)
             {
                 var Task = new ModLoader.LoaderTask<string, int>(Stage.Name, (Loader) =>
                 {
                     Handle?.Report(-1d, Stage.Name);
-                    var Progress = Loader.CreateSyncProgressProvider();
-                    Progress.ProgressChanged += (Pair) => Handle?.Report(Pair.actual, null);
                     Stage.Body(Loader);
-                });
+                }) { Show = true };
                 Tasks.Add(Task);
             }
             var Combo = new ModLoader.LoaderCombo<string>(BaseName, Tasks) { Show = true };
@@ -168,10 +205,24 @@ namespace PCL
                 if (NewState != ModBase.LoadState.Finished && NewState != ModBase.LoadState.Failed)
                     return;
                 Handle?.Finish();
+                IsStageRunning = false;
+                if (NewState != ModBase.LoadState.Finished)
+                    ModMain.Hint("备份 / 还原没有成功，详情见 PCL 日志。", ModMain.HintType.Red);
                 OnDone?.Invoke(NewState);
             };
             Combo.Start();
             ModLoader.LoaderTaskbarAdd(Combo);
+            Logger.Info($"{BaseName} 已加入任务列表（{Tasks.Count} 个阶段）");
+            // 弹窗百分比取自 Combo 汇总进度，和任务卡片上的数字同源
+            ModBase.RunInThread(() =>
+            {
+                while (Combo.State == ModBase.LoadState.Loading || Combo.State == ModBase.LoadState.Waiting)
+                {
+                    try { Handle?.Report(Math.Min(1d, Combo.Progress), null); } catch { }
+                    System.Threading.Thread.Sleep(150);
+                }
+                try { Handle?.Report(1d, null); } catch { }
+            });
             ModMain.FrmMain.BtnExtraDownload.ShowRefresh();
             ModMain.FrmMain.PageChange((FormMain.PageStackData)FormMain.PageType.TaskManager);
         }
@@ -202,6 +253,7 @@ namespace PCL
             var Draft = default(ModBackup.BackupDraft);
             var Stages = new List<(string, Action<ModLoader.LoaderTask<string, int>>)>
             {
+                ("⓪ 检查文件是否被占用", Loader => ModBackup.EnsureNoLockedFiles(Capture, Scope, Loader.CreateCancellationToken(), Loader.CreateSyncProgressProvider())),
                 ("① 收集需要备份的文件", Loader => Draft = ModBackup.DraftBackup(Capture, Kind, Scope, Remark.Trim(), false, null, Loader.CreateCancellationToken())),
                 ("② 写入压缩包", Loader => ModBackup.CommitBackup(Draft, Loader.CreateCancellationToken(), Loader.CreateSyncProgressProvider())),
                 ("③ 写入备份清单", Loader => ModBackup.FinishBackup(Draft, Loader.CreateSyncProgressProvider()))
@@ -240,6 +292,7 @@ namespace PCL
             }
             var Task = new ModLoader.LoaderTask<string, string>(LoaderName, (Loader) =>
             {
+                ModBackup.EnsureNoLockedFiles(Capture, ModBackup.BackupScope.Full, Loader.CreateCancellationToken(), Loader.CreateSyncProgressProvider());
                 var Result = ModBackup.CreateImportPack(Capture, CaptureInstance, Loader.CreateCancellationToken(), Loader.CreateSyncProgressProvider());
                 Loader.Output = Result.FileName;
             });
@@ -272,6 +325,7 @@ namespace PCL
             var Draft = default(ModBackup.BackupDraft);
             var Stages = new List<(string, Action<ModLoader.LoaderTask<string, int>>)>
             {
+                ("⓪ 检查文件是否被占用", Loader => ModBackup.EnsureNoLockedFiles(Capture, ModBackup.BackupScope.Full, Loader.CreateCancellationToken(), Loader.CreateSyncProgressProvider())),
                 ("① 收集需要打包的文件", Loader => Draft = ModBackup.DraftBackup(Capture, ModBackup.BackupKind.Initial, ModBackup.BackupScope.Full, "手动初始化的整合包基准", true, null, Loader.CreateCancellationToken())),
                 ("② 写入压缩包", Loader => ModBackup.CommitBackup(Draft, Loader.CreateCancellationToken(), Loader.CreateSyncProgressProvider())),
                 ("③ 写入备份清单并锁定", Loader => ModBackup.FinishBackup(Draft, Loader.CreateSyncProgressProvider()))
@@ -311,6 +365,7 @@ namespace PCL
             var Initial = default(ModBackup.BackupItem);
             var Stages = new List<(string, Action<ModLoader.LoaderTask<string, int>>)>
             {
+                ("⓪ 检查文件是否被占用", Loader => ModBackup.EnsureNoLockedFiles(Capture, ModBackup.BackupScope.Full, Loader.CreateCancellationToken(), Loader.CreateSyncProgressProvider())),
                 ("① 查找最新的初始基准包", Loader =>
                 {
                     Initial = ModBackup.FindInitial(Capture);
@@ -396,11 +451,13 @@ namespace PCL
             var Stages = IsImport
                 ? new List<(string, Action<ModLoader.LoaderTask<string, int>>)>
                 {
-                    ("① 清空实例内容", Loader => ModBackup.ClearForImportStep(CaptureContext, Backup, Loader.CreateCancellationToken())),
+                    ("⓪ 检查文件是否被占用", Loader => ModBackup.EnsureNoLockedFiles(CaptureContext, ModBackup.BackupScope.Full, Loader.CreateCancellationToken(), Loader.CreateSyncProgressProvider())),
+                    ("① 清空实例内容", Loader => ModBackup.ClearForImportStep(CaptureContext, Backup, Loader.CreateCancellationToken(), Loader.CreateSyncProgressProvider())),
                     ("② 按导入包重新下载并安装", Loader => ModBackup.InstallForImportStep(CaptureContext, Backup, Loader.CreateCancellationToken(), Loader.CreateSyncProgressProvider()))
                 }
                 : new List<(string, Action<ModLoader.LoaderTask<string, int>>)>
                 {
+                    ("⓪ 检查文件是否被占用", Loader => ModBackup.EnsureNoLockedFiles(CaptureContext, ModBackup.BackupScope.Full, Loader.CreateCancellationToken(), Loader.CreateSyncProgressProvider())),
                     ("① 创建还原前兜底备份", Loader => ModBackup.PreRestoreStep(CaptureContext, Loader.CreateCancellationToken(), Loader.CreateSyncProgressProvider())),
                     ("② 清空并回放备份文件", Loader => ModBackup.RestoreSnapshotStep(CaptureContext, Backup, Loader.CreateCancellationToken(), Loader.CreateSyncProgressProvider()))
                 };

@@ -42,12 +42,11 @@ namespace PCL
             {
                 // 逐个进入动画
                 var AniList = new List<ModAnimation.AniData>();
-                int Id = 0;
-                int Delay = 0;
+                // 先收集需要动画的控件：错峰间隔要按总数均摊，不能边遍历边拍脑袋
+                var Visible = new List<FrameworkElement>();
                 foreach (FrameworkElement Element_Iter in GetAllAnimControls(true))
                 {
-                    var Element = Element_Iter;
-                    Element = MyVirtualizingElement.TryInit(Element);
+                    var Element = MyVirtualizingElement.TryInit(Element_Iter);
                     if (Element.Visibility == Visibility.Collapsed)
                     {
                         // 还原之前的隐藏动画可能导致的改变（#2436）
@@ -58,24 +57,31 @@ namespace PCL
                     }
                     else
                     {
-                        Element.Opacity = 0d;
-                        Element.RenderTransform = new TranslateTransform(-25, 0d);
-                        if (Element is MyListItem)
-                            ((MyListItem)Element).IsMouseOverAnimationEnabled = false;
-                        AniList.Add(ModAnimation.AaOpacity(Element, Element is TextBlock ? 0.6d : 1d, 100, Delay, new ModAnimation.AniEaseOutFluent(ModAnimation.AniEasePower.Weak)));
-                        AniList.Add(ModAnimation.AaTranslateX(Element, 5d, 200, Delay, new ModAnimation.AniEaseOutFluent()));
-                        AniList.Add(ModAnimation.AaTranslateX(Element, 20d, 300, Delay, new ModAnimation.AniEaseOutBack(ModAnimation.AniEasePower.Weak)));
-                        if (Element is MyListItem)
-                        {
-                            AniList.Add(ModAnimation.AaCode(() =>
-        {
-            ((MyListItem)Element).IsMouseOverAnimationEnabled = true;
-            ((MyListItem)Element).RefreshColor(this, new EventArgs());
-        }, Delay + 280));
-                        }
-                        Delay += Math.Max(15 - Id, 7) * 2;
-                        Id += 1;
+                        Visible.Add(Element);
                     }
+                }
+                // 错峰总量封顶 200ms：原先每项最多 30ms，导航项一多就会拖出半秒以上的"排队进场"
+                int Stagger = Visible.Count > 1 ? Math.Max(6, Math.Min(30, 200 / (Visible.Count - 1))) : 0;
+                int Delay = 0;
+                foreach (var Element in Visible)
+                {
+                    Element.Opacity = 0d;
+                    Element.RenderTransform = new TranslateTransform(-25, 0d);
+                    if (Element is MyListItem)
+                        ((MyListItem)Element).IsMouseOverAnimationEnabled = false;
+                    AniList.Add(ModAnimation.AaOpacity(Element, Element is TextBlock ? 0.6d : 1d, 100, Delay, new ModAnimation.AniEaseOutFluent(ModAnimation.AniEasePower.Weak)));
+                    AniList.Add(ModAnimation.AaTranslateX(Element, 5d, 200, Delay, new ModAnimation.AniEaseOutFluent()));
+                    AniList.Add(ModAnimation.AaTranslateX(Element, 20d, 300, Delay, new ModAnimation.AniEaseOutBack(ModAnimation.AniEasePower.Weak)));
+                    if (Element is MyListItem)
+                    {
+                        var Item = (MyListItem)Element;
+                        AniList.Add(ModAnimation.AaCode(() =>
+        {
+            Item.IsMouseOverAnimationEnabled = true;
+            Item.RefreshColor(this, new EventArgs());
+        }, Delay + 280));
+                    }
+                    Delay += Stagger;
                 }
                 ModAnimation.AniStart(AniList, "PageLeft PageChange " + Uuid);
             }

@@ -499,10 +499,17 @@ namespace PCL
                     return;
                 lock (Lock)
                 {
-                    if (Percent >= 0d)
-                        PendingPercent = Math.Min(1d, Math.Max(PendingPercent, Percent));
+                    // 换了阶段就把进度归零重来：以前用单调递增的 Math.Max，
+                    // 上一个阶段跑到 100% 之后，后面任何阶段都永远显示 100%。
                     if (Stage is not null)
+                    {
                         PendingStage = Stage;
+                        PendingPercent = Math.Min(1d, Math.Max(0d, Percent));
+                    }
+                    else if (Percent >= 0d)
+                    {
+                        PendingPercent = Math.Min(1d, Math.Max(PendingPercent, Percent));
+                    }
                     Ui?.Report(PendingPercent, PendingStage);
                 }
             }
@@ -573,6 +580,8 @@ namespace PCL
 
         // 联机页面声明
         public static PageLinkMain FrmLinkMain;
+        /// <summary>联机大厅（副页面）。</summary>
+        public static PageLinkLobby FrmLinkLobby;
 
         // 下载页面声明
         public static PageDownloadLeft FrmDownloadLeft;
@@ -582,6 +591,7 @@ namespace PCL
         public static PageDownloadDataPack FrmDownloadDataPack;
         public static PageDownloadShader FrmDownloadShader;
         public static PageDownloadResourcePack FrmDownloadResourcePack;
+        public static PageDownloadExt FrmDownloadExt;
 
         // 设置页面声明
         public static PageSetupLeft FrmSetupLeft;
@@ -595,6 +605,7 @@ namespace PCL
         public static PageSetupLink FrmSetupLink;
         public static PageSetupAccount FrmSetupAccount;
         public static PageSetupUIAdv FrmSetupUIAdv;
+        public static PageSetupExt FrmSetupExt;
 
         // 其他页面声明
         public static PageOtherLeft FrmOtherLeft;
@@ -623,6 +634,8 @@ namespace PCL
 
         // 资源信息分页声明
         public static PageDownloadResourceDetail FrmDownloadResourceDetail;
+        // 扩展市场详情分页声明
+        public static PageDownloadExtDetail FrmExtMarketDetail;
 
         #endregion
 
@@ -1349,6 +1362,11 @@ namespace PCL
             catch (UnauthorizedAccessException)
             {
                 // 上述两处权限不足：同理忽略。
+            }
+            catch (Exception ex)
+            {
+                // 对应 VB 的 On Error Resume Next：弹窗、剪贴板、日志任一环节出错都不应把异常抛回 UI 线程。
+                Logger.Warn(ex, "反馈流程执行异常，已忽略");
             }
         }
         /// <summary>

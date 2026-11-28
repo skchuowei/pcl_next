@@ -100,9 +100,14 @@ namespace PCL
         public MyCard()
         {
             MainChrome = new MyDropShadow() { Margin = new Thickness(-3, -3, -3, -3 - ModBase.GetWPFSize(1d)), ShadowRadius = 3d, Opacity = DropShadowIdleOpacity, CornerRadius = new CornerRadius(5d), SkipCenterFill = true };
+            // 阴影环是纯装饰：自绘的矩形会参与命中测试，关掉它，免得卡片外沿 3px 的空隙也在吃点击
+            MainChrome.IsHitTestVisible = false;
             MainChrome.SetResourceReference(MyDropShadow.ColorProperty, "ColorObjectShadow");
             Children.Insert(0, MainChrome);
             MainBorder = new Border() { CornerRadius = new CornerRadius(5d), IsHitTestVisible = false };
+            // 卡片 1px 描边：深色为 CE 的蓝灰细边，亮色为透明（不改亮色外观）
+            MainBorder.BorderThickness = new Thickness(1d);
+            MainBorder.SetResourceReference(Border.BorderBrushProperty, "ColorBrushCardBorder");
             // 卡片底色改为「上缘透、底部实」的半透明材质：窗口背景（主题渐变 / 背景图 / 全局模糊层）从卡片上缘渗进来
             MainBorder.SetResourceReference(Border.BackgroundProperty, "ColorBrushCardGlass");
             Children.Insert(1, MainBorder);
@@ -127,12 +132,15 @@ namespace PCL
             if (MainTextBlock is null)
             {
                 MainTextBlock = new TextBlock() { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(15d, 12d, 0d, 0d), FontWeight = FontWeights.Bold, FontSize = 13d, IsHitTestVisible = false };
-                MainTextBlock.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrush1");
+                MainTextBlock.SetResourceReference(TextBlock.ForegroundProperty, "ColorBrushCardTitle");
                 MainTextBlock.SetBinding(TextBlock.TextProperty, new Binding("Title") { Source = this, Mode = BindingMode.OneWay });
                 MainGrid.Children.Add(MainTextBlock);
             }
             if (CanSwap || SwapControl is not null)
             {
+                // 可折叠卡片：让卡片本体（底板 Border）可命中，这样点标题栏任意空白处都能展开/折叠，
+                // 而不是只有右侧那个箭头 Path 能被点中。仅可折叠卡片开启，普通卡片保持原有穿透行为。
+                MainBorder.IsHitTestVisible = true;
                 if (SwapControl is null && Children.Count > 3)
                     SwapControl = (FrameworkElement)Children[3];
                 MainSwap = new System.Windows.Shapes.Path() { HorizontalAlignment = HorizontalAlignment.Right, Stretch = Stretch.Uniform, Height = 6d, Width = 10d, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0d, 17d, 16d, 0d), Data = (Geometry)new GeometryConverter().ConvertFromString("M2,4 l-2,2 10,10 10,-10 -2,-2 -8,8 -8,-8 z"), RenderTransform = new RotateTransform(180d), RenderTransformOrigin = new Point(0.5d, 0.5d) };
@@ -214,7 +222,7 @@ namespace PCL
                 return;
             var AniList = new List<ModAnimation.AniData>();
             if (!(MainTextBlock == null))
-                AniList.Add(ModAnimation.AaColor(MainTextBlock, TextBlock.ForegroundProperty, "ColorBrush1", 90));
+                AniList.Add(ModAnimation.AaColor(MainTextBlock, TextBlock.ForegroundProperty, "ColorBrushCardTitle", 90));
             if (!(MainSwap == null))
                 AniList.Add(ModAnimation.AaColor(MainSwap, System.Windows.Shapes.Shape.FillProperty, "ColorBrush1", 90));
             AniList.AddRange(new[] { ModAnimation.AaColor(MainChrome, MyDropShadow.ColorProperty, "ColorObjectShadow", 90), ModAnimation.AaOpacity(MainChrome, DropShadowIdleOpacity - MainChrome.Opacity, 90) });

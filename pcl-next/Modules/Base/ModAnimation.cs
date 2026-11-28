@@ -1,7 +1,9 @@
 ﻿using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows;
@@ -35,7 +37,8 @@ namespace PCL
                 double Base = Setting >= 30 ? 200d : (Setting * 0.1d + 0.1d).Clamp(0.1d, 3d);
                 // 开发者 UI 细调：动画速度倍率（×0.1 步进，10 = 1.0×）
                 double Dev = Settings.Get<int>("UiDevAnimSpeed") / 10d;
-                return Base * Dev;
+                // 速度为 0 会让所有动画冻结、并在计时器里除零，这里兜底到最小可感知速度
+                return Math.Max(Base * Dev, 0.05d);
             }
         }
         /// <summary>
@@ -48,13 +51,14 @@ namespace PCL
                 switch (Settings.Get<int>("UiDevAnimEase"))
                 {
                     case 1:
-                        return new AniEaseOutFluent();   // 标准（流畅）
+                        return new AniEaseOutFluent(AniEasePower.Weak); // 柔和（尾段更长）
                     case 2:
                         return new AniEaseInFluent();    // 缓入
                     case 3:
                         return new AniEaseOutBack();     // 缓出（回弹）
                     default:
-                        return new AniEaseLinear();      // 线性
+                        // 默认不再用线性：线性动画起停生硬，绝大多数调用点并不想「匀速」
+                        return new AniEaseOutFluent();   // 标准（流畅）
                 }
             }
         }
@@ -1064,38 +1068,80 @@ namespace PCL
             try
             {
                 Logger.Info("动画线程开始");
+                // 帧节拍用高精度时钟计算：GetTimeMs 是整毫秒，直接用来做帧间隔会带 ±1ms 的速度抖动
+                var Clock = Stopwatch.StartNew();
+                double LastFrameMs = 0d;
+                double NextFrameMs = 0d;
                 while (true)
                 {
-                    // 两帧之间的间隔时间
-                    long DeltaTime = (ModBase.GetTimeMs() - AniLastTick).Clamp(0L, 100000L);
-                    // 【帧间隔阈值必须远小于 Thread.Sleep(1) 的实际粒度】
-                    // 本循环末尾是 Thread.Sleep(1)，而 Windows 默认定时器精度是 15.6ms（本项目未调用
-                    // timeBeginPeriod），即 Sleep(1) 实际睡 15.6ms。若阈值取 AniFrameIntervalMs（60FPS ≈ 17ms），
-                    // 每圈醒来 DeltaTime=15.6 仍不足阈值 → 被跳过；再睡一圈凑到 31.2ms 才渲染一帧，
-                    // 实际帧率由约 64FPS 腰斩到约 32FPS。滚动惯性动画总时长只有 300ms，
-                    // 于是从约 19 帧掉到约 10 帧，视觉上就是「一格一格跳」，即「滚动惯性动画没了」。
-                    // 因此这里固定用 3ms（等价于跟随系统唤醒节奏、不限帧）；
-                    // AniFrameRate 只用于按帧数折算时长的场景（见 AniPopupHideTime），若要让帧率设置真正生效，
-                    // 需要配合 timeBeginPeriod(1) 提升系统定时器精度，不能只靠加大这里的阈值。
-                    if (DeltaTime < 3L)
-                        goto Sleeper;
+                    double NowMs = Clock.Elapsed.TotalMilliseconds;
+
+                    // 没有待执行的动画组：归还定时器精度并低频轮询，避免空闲时空转吃 CPU
+                    if (AniGroups.Count == 0)
+                    {
+                        SetAniTimerResolution(false);
+                        AniLastTick = ModBase.GetTimeMs();
+                        Thread.Sleep(AniIdlePollMs);
+                        LastFrameMs = Clock.Elapsed.TotalMilliseconds;
+                        NextFrameMs = LastFrameMs;
+                        continue;
+                    }
+
+                    // 有动画在跑：把系统定时器精度提到 1ms。
+                    // 否则 Thread.Sleep 的实际粒度是 15.6ms，帧间隔被量化成 15.6ms 的整数倍，
+                    // 同一段 300ms 的动画只剩约 19 个阶梯关键帧，视觉上就是「一格一格跳」。
+                    SetAniTimerResolution(true);
+
+                    // 按 AniFrameRate 的节拍推进：Sleep 只能睡整数毫秒，尾段不足 1ms 时让出时间片
+                    if (NowMs < NextFrameMs)
+                    {
+                        double Remain = NextFrameMs - NowMs;
+                        if (Remain >= 1d)
+                            Thread.Sleep((int)Remain);
+                        else
+                            Thread.Yield();
+                        continue;
+                    }
+
+                    // 固定节拍
+                    double FrameInterval = 1000d / AniFrameRate;
+
+                    // 本帧实际间隔：双精度，避免整毫秒取整造成的速度抖动。
+                    // 但不能直接拿真实间隔推进：动画线程每帧都要 RunInUiWait 交回 UI 线程，
+                    // 启动构页、删版本、拉版本列表这些同步操作会把 UI 线程堵住几百毫秒，
+                    // 真实间隔也就变成几百毫秒。若照此推进，动画会「冻住一下再瞬移半截」，
+                    // 比单纯卡一下更难受。所以单帧推进量封顶在约 2 个帧间隔：
+                    // 卡顿时动画原地停住，恢复后接着走完，代价只是这次动画的墙钟时长变长。
+                    double RawDelta = NowMs - LastFrameMs;
+                    double FrameStepCap = Math.Max(FrameInterval * 2d, 34d);
+                    if (RawDelta > 100d)
+                        Logger.Info($"UI 线程阻塞 {RawDelta:0.0} ms，本帧推进量封顶为 {FrameStepCap:0.0} ms");
+                    double DeltaTime = Math.Max(1d, Math.Min(RawDelta, FrameStepCap));
+                    LastFrameMs = NowMs;
+
+                    // 已经落后超过一整帧（UI 线程被阻塞）时对齐到当前，避免补帧风暴
+                    NextFrameMs += FrameInterval;
+                    if (NextFrameMs < NowMs)
+                        NextFrameMs = NowMs + FrameInterval;
+
                     AniLastTick = ModBase.GetTimeMs();
                     // 记录 FPS
                     if (ModBase.ModeDebug)
                     {
                         if ((AniLastTick - AniFPSTimer).Clamp(0L, 100000L) >= 500L)
                         {
-                            AniFPS = AniFPSCounter;
+                            AniFPS = AniFPSCounter * 2; // 半秒采样，折算成每秒帧数
                             AniFPSCounter = 0;
                             AniFPSTimer = AniLastTick;
                         }
-                        AniFPSCounter += 2;
+                        AniFPSCounter += 1;
                     }
                     // 执行动画
+                    double AniDelta = DeltaTime;
                     ModBase.RunInUiWait(() =>
         {
                         AniCount = 0;
-                        AniTimer(DeltaTime * AniSpeed);
+                        AniTimer(AniDelta * AniSpeed);
                         if (ModBase.RandomInteger(0, 64 * (ModBase.ModeDebug ? 5 : 30)) == 0 && (AniFPS < 62 && AniFPS > 0 || AniCount > 4 || ModNet.NetManager.FileRemain != 0))
                         {
                             Logger.Info($"FPS {AniFPS}, 动画 {AniCount}, 下载中 {ModNet.NetManager.FileRemain}（{StringUtils.FormatByteSize(ModNet.NetManager.Speed)}/s）");
@@ -1109,11 +1155,6 @@ namespace PCL
                             }
                         }
                     });
-                Sleeper:
-                    ;
-
-                    // 控制 FPS
-                    Thread.Sleep(1);
                 }
             }
             catch (Exception ex)
@@ -1121,6 +1162,40 @@ namespace PCL
                 Logger.Error(ex, "动画帧执行失败", LogBehavior.AlertThenCrash);
             }
         }, "Animation", ThreadPriority.AboveNormal);
+        }
+
+        /// <summary>
+    /// 空闲时动画线程的轮询间隔（毫秒）。没有动画时不再按帧唤醒。
+    /// </summary>
+        private const int AniIdlePollMs = 4;
+        private const uint AniTimerPeriodMs = 1;
+        private static bool AniTimerPeriodHeld = false;
+
+        [DllImport("winmm.dll", EntryPoint = "timeBeginPeriod", SetLastError = true)]
+        private static extern uint TimeBeginPeriod(uint Period);
+        [DllImport("winmm.dll", EntryPoint = "timeEndPeriod", SetLastError = true)]
+        private static extern uint TimeEndPeriod(uint Period);
+
+        /// <summary>
+    /// 按需提升 / 归还系统定时器精度。只在有动画时持有，避免长时间占用影响系统功耗。
+    /// </summary>
+        private static void SetAniTimerResolution(bool High)
+        {
+            if (High == AniTimerPeriodHeld)
+                return;
+            try
+            {
+                if (High)
+                    TimeBeginPeriod(AniTimerPeriodMs);
+                else
+                    TimeEndPeriod(AniTimerPeriodMs);
+                AniTimerPeriodHeld = High;
+            }
+            catch (Exception ex)
+            {
+                // 定时器精度属于锦上添花，调用失败时退回原 15.6ms 行为，不影响动画正确性
+                Logger.Warn($"调整动画定时器精度失败：{ex.Message}");
+            }
         }
 
         /// <summary>
@@ -1148,6 +1223,9 @@ namespace PCL
                     while (ii < Entry.Data.Count)
                     {
                         var Anim = Entry.Data[ii];
+                        // 防御：时长为 0 会让进度变成 Infinity/NaN，这里按 1ms 兜底
+                        if (Anim.TimeTotal <= 0)
+                            Anim.TimeTotal = 1;
                         // 执行种类
                         if (Anim.IsAfter == false) // 之前
                         {
@@ -1229,32 +1307,31 @@ namespace PCL
 
                     case AniType.Number:
                         {
-                            double Delta = MathUtils.Lerp(0d, Conversions.ToDouble(Ani.Value), Ani.Ease.GetDelta(Ani.TimeFinished / Ani.TimeTotal, Ani.TimePercent));
+                            double Target = Ani.Value is double Value ? Value : Conversions.ToDouble(Ani.Value);
+                            double Delta = MathUtils.Lerp(0d, Target, Ani.Ease.GetDelta(Ani.TimeFinished / Ani.TimeTotal, Ani.TimePercent));
                             if (Delta != 0d)
                             {
                                 switch (Ani.TypeSub)
                                 {
                                     case AniTypeSub.X:
                                         {
-                                            if (Ani.Obj is Window)
+                                            // 热路径：原先走 dynamic 绑定，每次调用都要过一次反射式解析；
+                                            // 页面切换时几十个控件 × 每秒 60 帧会吃掉很大一块帧预算
+                                            if (Ani.Obj is Window AniWindow)
                                             {
-                                                ((Window)Ani.Obj).Left += Delta;
+                                                AniWindow.Left += Delta;
                                             }
-                                            else
+                                            else if (Ani.Obj is FrameworkElement Element)
                                             {
-                                                switch (((dynamic)Ani.Obj).HorizontalAlignment)
+                                                switch (Element.HorizontalAlignment)
                                                 {
-                                                    case var @case when Operators.ConditionalCompareObjectEqual(@case, HorizontalAlignment.Left, false):
-                                                    case var case1 when Operators.ConditionalCompareObjectEqual(case1, HorizontalAlignment.Stretch, false):
-                                                        {
-                                                            ((dynamic)Ani.Obj).Margin = new Thickness(Conversions.ToDouble(Operators.AddObject(((dynamic)Ani.Obj).Margin.Left, Delta)), Conversions.ToDouble(((dynamic)Ani.Obj).Margin.Top), Conversions.ToDouble(((dynamic)Ani.Obj).Margin.Right), Conversions.ToDouble(((dynamic)Ani.Obj).Margin.Bottom));
-                                                            break;
-                                                        }
-                                                    case var case2 when Operators.ConditionalCompareObjectEqual(case2, HorizontalAlignment.Right, false):
-                                                        {
-                                                            ((dynamic)Ani.Obj).Margin = new Thickness(Conversions.ToDouble(((dynamic)Ani.Obj).Margin.Left), Conversions.ToDouble(((dynamic)Ani.Obj).Margin.Top), Conversions.ToDouble(Operators.SubtractObject(((dynamic)Ani.Obj).Margin.Right, Delta)), Conversions.ToDouble(((dynamic)Ani.Obj).Margin.Bottom));
-                                                            break;
-                                                        }
+                                                    case HorizontalAlignment.Left:
+                                                    case HorizontalAlignment.Stretch:
+                                                        Element.Margin = new Thickness(Element.Margin.Left + Delta, Element.Margin.Top, Element.Margin.Right, Element.Margin.Bottom);
+                                                        break;
+                                                    case HorizontalAlignment.Right:
+                                                        Element.Margin = new Thickness(Element.Margin.Left, Element.Margin.Top, Element.Margin.Right - Delta, Element.Margin.Bottom);
+                                                        break;
                                                 }
                                             }
 
@@ -1262,24 +1339,20 @@ namespace PCL
                                         }
                                     case AniTypeSub.Y:
                                         {
-                                            if (Ani.Obj is Window)
+                                            if (Ani.Obj is Window AniWindow)
                                             {
-                                                ((Window)Ani.Obj).Top += Delta;
+                                                AniWindow.Top += Delta;
                                             }
-                                            else
+                                            else if (Ani.Obj is FrameworkElement Element)
                                             {
-                                                switch (((dynamic)Ani.Obj).VerticalAlignment)
+                                                switch (Element.VerticalAlignment)
                                                 {
-                                                    case var case3 when Operators.ConditionalCompareObjectEqual(case3, VerticalAlignment.Top, false):
-                                                        {
-                                                            ((dynamic)Ani.Obj).Margin = new Thickness(Conversions.ToDouble(((dynamic)Ani.Obj).Margin.Left), Conversions.ToDouble(Operators.AddObject(((dynamic)Ani.Obj).Margin.Top, Delta)), Conversions.ToDouble(((dynamic)Ani.Obj).Margin.Right), Conversions.ToDouble(((dynamic)Ani.Obj).Margin.Bottom));
-                                                            break;
-                                                        }
-                                                    case var case4 when Operators.ConditionalCompareObjectEqual(case4, VerticalAlignment.Bottom, false):
-                                                        {
-                                                            ((dynamic)Ani.Obj).Margin = new Thickness(Conversions.ToDouble(((dynamic)Ani.Obj).Margin.Left), Conversions.ToDouble(((dynamic)Ani.Obj).Margin.Top), Conversions.ToDouble(((dynamic)Ani.Obj).Margin.Right), Conversions.ToDouble(Operators.SubtractObject(((dynamic)Ani.Obj).Margin.Bottom, Delta)));
-                                                            break;
-                                                        }
+                                                    case VerticalAlignment.Top:
+                                                        Element.Margin = new Thickness(Element.Margin.Left, Element.Margin.Top + Delta, Element.Margin.Right, Element.Margin.Bottom);
+                                                        break;
+                                                    case VerticalAlignment.Bottom:
+                                                        Element.Margin = new Thickness(Element.Margin.Left, Element.Margin.Top, Element.Margin.Right, Element.Margin.Bottom - Delta);
+                                                        break;
                                                 }
                                             }
 
@@ -1334,16 +1407,22 @@ namespace PCL
                                         }
                                     case AniTypeSub.TranslateX:
                                         {
-                                            if (((dynamic)Ani.Obj).RenderTransform == null || !(((dynamic)Ani.Obj).RenderTransform is TranslateTransform))
-                                                ((dynamic)Ani.Obj).RenderTransform = new TranslateTransform(0d, 0d);
-                                            ((TranslateTransform)((dynamic)Ani.Obj).RenderTransform).X += Delta;
+                                            if (Ani.Obj is FrameworkElement Element)
+                                            {
+                                                if (Element.RenderTransform is not TranslateTransform)
+                                                    Element.RenderTransform = new TranslateTransform(0d, 0d);
+                                                ((TranslateTransform)Element.RenderTransform).X += Delta;
+                                            }
                                             break;
                                         }
                                     case AniTypeSub.TranslateY:
                                         {
-                                            if (((dynamic)Ani.Obj).RenderTransform == null || !(((dynamic)Ani.Obj).RenderTransform is TranslateTransform))
-                                                ((dynamic)Ani.Obj).RenderTransform = new TranslateTransform(0d, 0d);
-                                            ((TranslateTransform)((dynamic)Ani.Obj).RenderTransform).Y += Delta;
+                                            if (Ani.Obj is FrameworkElement Element)
+                                            {
+                                                if (Element.RenderTransform is not TranslateTransform)
+                                                    Element.RenderTransform = new TranslateTransform(0d, 0d);
+                                                ((TranslateTransform)Element.RenderTransform).Y += Delta;
+                                            }
                                             break;
                                         }
                                     case AniTypeSub.Double:
@@ -1393,6 +1472,9 @@ namespace PCL
                         {
                             string Text = Conversions.ToString(((dynamic)Ani.Value)[0]);
                             int TextCount = (int)Math.Round((double)(Conversions.ToBoolean(((dynamic)Ani.Value)[1]) ? Text.Length : 0) + Math.Round((double)(Text.Length * (Conversions.ToBoolean(((dynamic)Ani.Value)[1]) ? -1 : 1)) * Ani.Ease.GetDelta(Ani.TimeFinished / Ani.TimeTotal, 0d)));
+                            // 回弹类缓动（AniEaseBack）会让进度越过 0~1，取整后的下标可能落到 [0, Length] 之外，
+                            // 直接 Substring 会抛 ArgumentOutOfRangeException，这里按文本长度钳制。
+                            TextCount = TextCount.Clamp(0, Text.Length);
                             string NewText = Text.Substring(0, TextCount);
                             // 添加乱码
                             if (TextCount < Text.Length)

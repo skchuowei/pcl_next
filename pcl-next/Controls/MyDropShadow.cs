@@ -78,7 +78,7 @@ namespace PCL
                 SetValue(SkipCenterFillProperty, value);
             }
         }
-        public static readonly DependencyProperty SkipCenterFillProperty = DependencyProperty.Register("SkipCenterFill", typeof(bool), typeof(MyDropShadow), new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+        public static readonly DependencyProperty SkipCenterFillProperty = DependencyProperty.Register("SkipCenterFill", typeof(bool), typeof(MyDropShadow), new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender, new PropertyChangedCallback(ClearBrushes)));
 
 
         // =======================================
@@ -240,6 +240,8 @@ namespace PCL
         }
         private static Brush[] _commonBrushes;
         private static CornerRadius _commonCornerRadius;
+        // 渐变是否「只画外圈」会影响圆角处的停靠点，缓存必须按这个状态区分，否则两种模式会互相串用画刷
+        private static bool _commonSkipCenterFill;
         private static readonly object _resourceAccess = new object();
         private Brush[] _brushes;
 
@@ -252,6 +254,16 @@ namespace PCL
             double gradientScale = 1d / (ShadowRadius + cornerRadius);
             var gsc = new GradientStopCollection();
             var stopColor = c;
+            // 只画外圈（SkipCenterFill）时，圆角处的径向渐变必须从「圆角半径」处才开始有颜色。
+            // 否则半径以内仍是满 alpha，卡片圆角内侧就会透出一块方形/三角阴影肩
+            // （卡片底色是 #73FFFFFF 玻璃底，盖不住它）。此处补一个 alpha=0 的起始停靠点，
+            // 让渐变在圆角弧线以内归零，阴影严格贴着圆角走。
+            if (SkipCenterFill && cornerRadius > 0d)
+            {
+                var zeroColor = c;
+                zeroColor.A = 0;
+                gsc.Add(new GradientStop(zeroColor, cornerRadius * gradientScale));
+            }
             gsc.Add(new GradientStop(stopColor, (ShadowRadius * 0.1d + cornerRadius) * gradientScale));
             stopColor.A = (byte)Math.Round(0.74336d * c.A);
             gsc.Add(new GradientStop(stopColor, (ShadowRadius * 0.3d + cornerRadius) * gradientScale));
@@ -402,11 +414,12 @@ namespace PCL
                     {
                         _commonBrushes = CreateBrushes(c, cornerRadius);
                         _commonCornerRadius = cornerRadius;
+                        _commonSkipCenterFill = SkipCenterFill;
                     }
                 }
             }
 
-            if (c == ((SolidColorBrush)_commonBrushes[(int)Placement.Center]).Color && cornerRadius == _commonCornerRadius)
+            if (c == ((SolidColorBrush)_commonBrushes[(int)Placement.Center]).Color && cornerRadius == _commonCornerRadius && SkipCenterFill == _commonSkipCenterFill)
             {
                 _brushes = null;
                 return _commonBrushes;

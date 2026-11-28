@@ -141,7 +141,7 @@ namespace PCL
                 else
                 {
                     ForeColorName = "ColorBrushBg0";
-                    BackColorName = "ColorBrushHalfWhite";
+                    BackColorName = "ColorBrushInput";
                     Time = 100;
                 }
             }
