@@ -1,0 +1,12 @@
+{
+  "name": "pcl-next-account-prototype",
+  "version": "0.1.0",
+  "private": true,
+  "description": "pcl-next account/sync API prototype (in-memory, non-production)",
+  "engines": {
+    "node": ">=20 <21"
+  },
+  "scripts": {
+    "start": "node server.js"
+  }
+}

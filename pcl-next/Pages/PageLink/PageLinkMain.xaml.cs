@@ -1,10 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using MeloongCore;
 using MeloongCore.Extensions;
+using MeloongCore.Wpf;
 
 namespace PCL
 {
@@ -22,6 +26,9 @@ namespace PCL
 
         private static string _lastCode = "";
 
+        /// <summary>房主侧正在运行的只读共享服务；同一时刻只保留一个，重复点击会先停掉旧的。</summary>
+        private static ModLinkTransfer.Server _syncServer;
+
         /// <summary>上一次刷新时看到的联机会话角色，用于判断是否需要自动切面板。</summary>
         private ModLinkSession.Role _lastRole = ModLinkSession.Role.None;
 
@@ -33,32 +40,41 @@ namespace PCL
         public PageLinkMain()
         {
             InitializeComponent();
-            this.ItemCreate.Check += (p1, p2) => NavCheck((MyListItem)p1);
-            this.ItemJoin.Check += (p1, p2) => NavCheck((MyListItem)p1);
-            this.ItemRoom.Check += (p1, p2) => NavCheck((MyListItem)p1);
-            this.ItemAbout.Check += (p1, p2) => NavCheck((MyListItem)p1);
+            this.ItemLink.Check += (p1, p2) => NavCheck((MyListItem)p1);
             this.ItemSettings.Check += (p1, p2) => NavCheck((MyListItem)p1);
+            this.TabCreate.Check += (p1, p2) => TabCheck((MyRadioButton)p1);
+            this.TabJoin.Check += (p1, p2) => TabCheck((MyRadioButton)p1);
+            this.TabCreate.SetChecked(true, false, false);
+            this.BtnBackLobby.Click += (_, __) => NavLobby();
             this.BtnResetLink.Click += (_, __) => ResetLinkSettings();
             this.CheckLatency.Change += (_, __) => SaveLinkSettings();
             this.CheckPunch.Change += (_, __) => SaveLinkSettings();
             this.CheckIPv6.Change += (_, __) => SaveLinkSettings();
+            this.CheckSecure.Change += (_, __) => SaveLinkSettings();
+            this.CheckShareGame.Change += (_, __) => SaveLinkSettings();
             this.CheckCliOutput.Change += (_, __) => SaveLinkSettings();
+        this.CheckAutoPort.Change += (_, __) => SaveLinkSettings();
+        this.CheckAutoPack.Change += (_, __) => SaveLinkSettings();
+        this.CheckReportState.Change += (_, __) => SaveLinkSettings();
+        this.CheckShowEntry.Change += (_, __) => SaveLinkSettings();
+        this.TextPortStart.LostFocus += (_, __) => SavePortStart();
             this.ComboProtocol.SelectionChanged += (_, __) => SaveLinkSettings();
             this.ComboInterop.SelectionChanged += (_, __) => SaveLinkSettings();
             this.TextNick.LostFocus += (_, __) => SaveLinkSettings();
             this.TextCustomPeer.LostFocus += (_, __) => SaveLinkSettings();
             this.BtnCreate.Click += (_, __) => CreateRoom();
+            this.BtnSyncExport.Click += (_, __) => ExportSyncManifest();
+            this.BtnSyncCompare.Click += (_, __) => CompareSyncManifest();
+            this.BtnSyncShare.Click += (_, __) => ShareSyncResources();
+            this.BtnSyncPull.Click += (_, __) => PullSyncFiles();
             this.BtnJoin.Click += (_, __) => JoinFromInput();
             this.BtnLeave.Click += (_, __) => ModLinkSession.Leave();
-            this.BtnCopyCode.Click += (_, __) => CopyText(ModLinkSession.InviteCode, "邀请码");
             this.BtnCopyRoomCode.Click += (_, __) => CopyText(ModLinkSession.InviteCode, "邀请码");
             this.BtnCopyHostId.Click += (_, __) => CopyText(ModLinkSession.HostMachineId, "房主 ID");
             this.BtnCopyRoomAddress.Click += (_, __) =>
                 CopyText(ModLinkSession.LocalJoinPort > 0 ? "127.0.0.1:" + ModLinkSession.LocalJoinPort : "", "游戏内地址");
-            this.BtnCopyDirect.Click += (_, __) => CopyText(ModLinkSession.HostDirectAddress, "直连地址");
             this.BtnClear.Click += (_, __) => this.TextJoinCode.Text = "";
             this.BtnPaste.Click += (_, __) => PasteCode();
-            this.BtnResetPort.Click += (_, __) => this.TextHostPort.Text = "25565";
             this.LinkEasyTier.MouseLeftButtonUp += (_, __) => OpenLink("https://easytier.cn");
             this.LinkDocs.MouseLeftButtonUp += (_, __) => OpenLink("https://easytier.cn/guide/network/quick-networking.html");
             this.TextJoinCode.KeyDown += (_, e) =>
@@ -68,16 +84,38 @@ namespace PCL
             };
             this.TextHostPort.KeyDown += (_, e) =>
             {
-                if (e.Key == System.Windows.Input.Key.Enter)
-                    CreateRoom();
+                if (e.Key != System.Windows.Input.Key.Enter)
+                    return;
+                // 已在房间里：这个输入框变成「手动指定端口」的兜底入口
+                if (ModLinkSession.IsHost && ModLinkSession.IsActive)
+                {
+                    if (int.TryParse((this.TextHostPort.Text ?? "").Trim(), out int manual) && manual > 0 && manual <= 65535)
+                        ModLinkRuntime.SetManualPort(manual);
+                    else
+                        ModMain.Hint("请填 1-65535 之间的端口，或清空改用自动识别", ModMain.HintType.Red);
+                    return;
+                }
+                CreateRoom();
             };
             ModLinkSession.Changed += RefreshUi;
+            ModLinkRuntime.Changed += RefreshUi;
+            _durationTimer = new System.Windows.Threading.DispatcherTimer
+            {
+                Interval = TimeSpan.FromSeconds(1)
+            };
+            _durationTimer.Tick += (_, __) => RefreshDuration();
             this.Loaded += (_, __) =>
             {
                 LoadLinkSettings();
                 RefreshUi();
+                _durationTimer.Start();
             };
-            this.Unloaded += (_, __) => ModLinkSession.Changed -= RefreshUi;
+            this.Unloaded += (_, __) =>
+            {
+                _durationTimer?.Stop();
+                ModLinkSession.Changed -= RefreshUi;
+                ModLinkRuntime.Changed -= RefreshUi;
+            };
         }
 
         #region 对外入口
@@ -136,15 +174,22 @@ namespace PCL
         /// <summary>面板切换动画的分组名，连续点击时用它终止上一轮动画。</summary>
         private const string PanelAniName = "PageLinkMain PanelChange";
 
-        /// <summary>面板总数（0 创建 / 1 加入 / 2 当前房间 / 3 关于 / 4 设置）。</summary>
-        private const int PanelCount = 5;
+        /// <summary>面板总数（0 联机 / 1 设置）。</summary>
+        private const int PanelCount = 2;
 
         /// <summary>当前显示的面板序号。</summary>
         private int _shownPanel = 0;
 
+        /// <summary>联机面板内的选项卡序号（0 创建 / 1 加入）。</summary>
+        private int _shownTab = 0;
+
+        /// <summary>联机时长刷新的定时器（只在大厅/房间中走动）。</summary>
+        private System.Windows.Threading.DispatcherTimer _durationTimer;
+
         // 防重入：SetChecked(true) 对已选中项也会无条件重发 Check 事件，
         // 若在 Check 回调里再次同步选中态会形成自激递归，导致界面卡死。
         private bool _updatingPanel;
+        private bool _updatingTab;
 
         private void NavCheck(MyListItem sender)
         {
@@ -155,16 +200,20 @@ namespace PCL
             ShowPanel((int)ModBase.Val(sender.Tag));
         }
 
+        private void TabCheck(MyRadioButton sender)
+        {
+            if (_updatingTab)
+                return;
+            ShowTab(sender == this.TabJoin ? 1 : 0);
+        }
+
         /// <summary>按序号取左侧导航项。</summary>
         private MyListItem ItemAt(int index)
         {
             return index switch
             {
-                0 => this.ItemCreate,
-                1 => this.ItemJoin,
-                2 => this.ItemRoom,
-                3 => this.ItemAbout,
-                4 => this.ItemSettings,
+                0 => this.ItemLink,
+                1 => this.ItemSettings,
                 _ => null
             };
         }
@@ -174,33 +223,78 @@ namespace PCL
         {
             return index switch
             {
-                0 => this.PanCreate,
-                1 => this.PanJoin,
-                2 => this.PanRoom,
-                3 => this.PanAbout,
-                4 => this.PanSettings,
+                0 => this.PanLink,
+                1 => this.PanSettings,
                 _ => null
             };
         }
 
-        /// <summary>
-        /// 进房 / 退房时调整左侧导航：房间里把「创建」「加入」收起，换成「当前房间」，
-        /// 避免高亮还停在创建卡上（本轮反馈的"导航栏不对"）。
-        /// </summary>
-        private void UpdateNavForRoom(bool inRoom)
+        /// <summary>切换联机面板内的选项卡（只在未进房时可见）。</summary>
+        private void ShowTab(int index)
         {
-            Visibility entryVisibility = inRoom ? Visibility.Collapsed : Visibility.Visible;
-            this.ItemCreate.Visibility = entryVisibility;
-            this.ItemJoin.Visibility = entryVisibility;
-            this.ItemRoom.Visibility = inRoom ? Visibility.Visible : Visibility.Collapsed;
+            if (_shownTab == index)
+                return;
+            _shownTab = index;
+            this.PanCreate.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
+            this.PanJoin.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
+            if (!_updatingTab)
+            {
+                MyRadioButton tab = index == 0 ? this.TabCreate : this.TabJoin;
+                _updatingTab = true;
+                try
+                {
+                    tab.SetChecked(true, false, false);
+                }
+                finally
+                {
+                    _updatingTab = false;
+                }
+            }
         }
 
-        /// <summary>切换右侧面板：0 创建 / 1 加入 / 2 当前房间 / 3 关于 / 4 设置。</summary>
+        /// <summary>
+        /// 进房 / 退房时调整联机面板顶部：未进房显示「创建 / 加入」选项卡，
+        /// 进房后换成「返回联机大厅」+ 联机时长；底部随之切到房间摘要。
+        /// </summary>
+        private void UpdateRoomChrome(bool inRoom)
+        {
+            this.PanTabs.Visibility = inRoom ? Visibility.Collapsed : Visibility.Visible;
+            this.PanInRoom.Visibility = inRoom ? Visibility.Visible : Visibility.Collapsed;
+            if (inRoom)
+            {
+                this.PanCreate.Visibility = Visibility.Collapsed;
+                this.PanJoin.Visibility = Visibility.Collapsed;
+                this.PanRoom.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                this.PanRoom.Visibility = Visibility.Collapsed;
+                this.PanCreate.Visibility = _shownTab == 0 ? Visibility.Visible : Visibility.Collapsed;
+                this.PanJoin.Visibility = _shownTab == 1 ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
+        /// <summary>跳转到联机大厅页（过渡页 + 大厅 + 成员详情都在那一页里）。</summary>
+        private void NavLobby()
+        {
+            try
+            {
+                ModMain.FrmMain?.PageChange((FormMain.PageStackData)FormMain.PageType.LinkLobby);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "联机：跳转联机大厅失败");
+            }
+        }
+
+        /// <summary>切换右侧面板：0 联机 / 1 设置。</summary>
         private void ShowPanel(int index)
         {
             FrameworkElement target = PaneAt(index);
             if (target is null)
                 return;
+            if (index == 0)
+                UpdateRoomChrome(ModLinkSession.CurrentRole != ModLinkSession.Role.None);
             // 同步左侧导航选中态（RadioBox 联动会自动取消其余项）。
             // 仅对未选中项调用 SetChecked：已是选中态时重复 SetChecked(true)
             // 会无条件再次触发 Check 事件，经 NavCheck 回到本方法造成递归。
@@ -339,8 +433,16 @@ namespace PCL
                 this.CheckLatency.Checked = Settings.Get<int>("LinkLatencyMode") == 1;
                 this.CheckPunch.Checked = Settings.Get<bool>("LinkTryPunchSym");
                 this.CheckIPv6.Checked = Settings.Get<bool>("LinkEnableIPv6");
+                this.CheckSecure.Checked = Settings.Get<bool>("LinkSecureMode");
+                this.CheckShareGame.Checked = Settings.Get<bool>("LinkSyncShareGame");
                 this.CheckCliOutput.Checked = Settings.Get<bool>("LinkEnableCliOutput");
                 this.TextCustomPeer.Text = Settings.Get<string>("LinkCustomPeer");
+                this.ComboPeerPool.SelectedIndex = Math.Clamp(Settings.Get<int>("LinkPeerPool"), 0, 2);
+                this.CheckAutoPort.Checked = Settings.Get<bool>("LinkAutoOpenPort");
+                this.CheckAutoPack.Checked = Settings.Get<bool>("LinkAutoPack");
+                this.CheckReportState.Checked = Settings.Get<bool>("LinkReportState");
+                this.CheckShowEntry.Checked = Settings.Get<bool>("LinkShowEntry");
+                this.TextPortStart.Text = ModLinkEasyTier.PortStartFromSettings().ToString();
             }
             catch (Exception ex)
             {
@@ -374,15 +476,58 @@ namespace PCL
                     Settings.Set("LinkTryPunchSym", this.CheckPunch.Checked);
                 if (Settings.Get<bool>("LinkEnableIPv6") != this.CheckIPv6.Checked)
                     Settings.Set("LinkEnableIPv6", this.CheckIPv6.Checked);
+                if (Settings.Get<bool>("LinkSecureMode") != this.CheckSecure.Checked)
+                    Settings.Set("LinkSecureMode", this.CheckSecure.Checked);
+                if (Settings.Get<bool>("LinkSyncShareGame") != this.CheckShareGame.Checked)
+                    Settings.Set("LinkSyncShareGame", this.CheckShareGame.Checked);
                 if (Settings.Get<bool>("LinkEnableCliOutput") != this.CheckCliOutput.Checked)
                     Settings.Set("LinkEnableCliOutput", this.CheckCliOutput.Checked);
                 if (Settings.Get<string>("LinkCustomPeer") != this.TextCustomPeer.Text.Trim())
                     Settings.Set("LinkCustomPeer", this.TextCustomPeer.Text.Trim());
+                int pool = this.ComboPeerPool.SelectedIndex < 0 ? 0 : this.ComboPeerPool.SelectedIndex;
+                if (Settings.Get<int>("LinkPeerPool") != pool)
+                    Settings.Set("LinkPeerPool", pool);
+                if (Settings.Get<bool>("LinkAutoOpenPort") != this.CheckAutoPort.Checked)
+                    Settings.Set("LinkAutoOpenPort", this.CheckAutoPort.Checked);
+                if (Settings.Get<bool>("LinkAutoPack") != this.CheckAutoPack.Checked)
+                    Settings.Set("LinkAutoPack", this.CheckAutoPack.Checked);
+                if (Settings.Get<bool>("LinkReportState") != this.CheckReportState.Checked)
+                    Settings.Set("LinkReportState", this.CheckReportState.Checked);
+                if (Settings.Get<bool>("LinkShowEntry") != this.CheckShowEntry.Checked)
+                {
+                    Settings.Set("LinkShowEntry", this.CheckShowEntry.Checked);
+                    // 悬浮入口的显示判定要立刻重算，否则要等下一次联机状态变化才刷新
+                    ModMain.FrmMain?.BtnExtraLink?.ShowRefresh();
+                }
             }
             catch (Exception ex)
             {
                 Logger.Warn(ex, "保存联机设置失败");
             }
+        }
+
+        /// <summary>保存「端口起点」：留空回到默认 30000，非法值提示并还原。</summary>
+        private void SavePortStart()
+        {
+            if (_loadingSettings || !this.IsLoaded)
+                return;
+            string text = (this.TextPortStart.Text ?? "").Trim();
+            int value;
+            if (string.IsNullOrEmpty(text))
+            {
+                if (Settings.Get<int>("LinkPortStart") != 30000)
+                    Settings.Set("LinkPortStart", 30000);
+                this.TextPortStart.Text = "30000";
+                return;
+            }
+            if (!int.TryParse(text, out value) || value < 1025 || value > 65000)
+            {
+                ModMain.Hint("端口起点要填 1025–65000 之间的整数", ModMain.HintType.Red);
+                this.TextPortStart.Text = ModLinkEasyTier.PortStartFromSettings().ToString();
+                return;
+            }
+            if (Settings.Get<int>("LinkPortStart") != value)
+                Settings.Set("LinkPortStart", value);
         }
 
         /// <summary>把联机设置恢复成默认值，并刷新控件显示。</summary>
@@ -392,7 +537,8 @@ namespace PCL
                      {
                          "LinkUsername", "LinkProtocolPreference", "LinkLatencyMode",
                          "LinkTryPunchSym", "LinkEnableIPv6", "LinkEnableCliOutput", "LinkCustomPeer",
-                         "LinkInteropTarget"
+                         "LinkInteropTarget", "LinkSecureMode", "LinkSyncShareGame", "LinkPeerPool",
+                         "LinkAutoOpenPort", "LinkAutoPack", "LinkReportState", "LinkShowEntry", "LinkPortStart"
                      })
             {
                 try
@@ -410,6 +556,363 @@ namespace PCL
 
         #endregion
 
+        #region 资源对比
+
+        /// <summary>
+        /// 取要扫描的实例目录：优先当前选中的实例，没有再让用户手动选。
+        /// 只读操作，不会改动实例里的任何文件。
+        /// </summary>
+        private string PickSyncInstanceFolder()
+        {
+            ModMinecraft.McInstance selected = PageInstanceLeft.Instance;
+            if (selected is not null && !string.IsNullOrWhiteSpace(selected.PathIndie) &&
+                Directory.Exists(selected.PathIndie))
+                return selected.PathIndie;
+            return Dialogs.SelectFolder("选择实例文件夹（里面有 mods 的那一层）", false).FirstOrDefault();
+        }
+
+        private void ExportSyncManifest()
+        {
+            try
+            {
+                string folder = PickSyncInstanceFolder();
+                if (string.IsNullOrEmpty(folder))
+                    return;
+                string instanceName = new DirectoryInfo(folder).Name;
+                string path = Dialogs.SaveFile("保存资源清单", $"pclsync-{instanceName}.json", ModBase.PathTemp,
+                    new[] { ("json", "联机资源清单") });
+                if (string.IsNullOrEmpty(path))
+                    return;
+                ModMain.Hint("正在扫描实例并计算哈希，文件较多时需要等一会儿", ModMain.HintType.Blue);
+                bool shareGame = Settings.Get<bool>("LinkSyncShareGame");
+                // 直连地址用当前邀请码的完整 network-secret 加密：没有码就没法加密，也就不带地址
+                string secret = null;
+                if (shareGame && ModLinkSession.IsActive && !string.IsNullOrEmpty(ModLinkSession.InviteCode))
+                {
+                    try
+                    {
+                        secret = ModLinkCodec.Parse(ModLinkSession.InviteCode).FullSecret;
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Warn(ex, "[LinkSync] 解析当前邀请码失败，清单将不带直连地址");
+                    }
+                }
+                new Thread(() =>
+                {
+                    try
+                    {
+                        ModLinkSync.Manifest manifest = ModLinkSync.Scan(folder, instanceName, fullGame: shareGame,
+                            withFingerprint: true);
+                        bool hasEndpoints = false;
+                        if (shareGame && !string.IsNullOrEmpty(secret))
+                        {
+                            ModLinkSync.AttachEndpoints(manifest, secret);
+                            hasEndpoints = !string.IsNullOrEmpty(manifest.PublisherEndpoints);
+                        }
+                        ModLinkSync.SaveManifest(manifest, path);
+                        string scopeText = shareGame ? "完整实例" : "只内容型目录";
+                        string endpointText = hasEndpoints ? "，含加密的直连地址" : "，不含直连地址（未建房或未解析到邀请码）";
+                        ModBase.RunInUi(() => ModMain.Hint(
+                            $"清单已生成（{scopeText}，{manifest.Files.Count} 个文件{endpointText}）：{path}",
+                            ModMain.HintType.Green));
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Warn(ex, "[LinkSync] 生成清单失败");
+                        ModBase.RunInUi(() => ModMain.Hint("生成清单失败：" + ex.Message, ModMain.HintType.Red));
+                    }
+                }).Start();
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "[LinkSync] 生成清单入口异常");
+                ModMain.Hint("生成清单失败：" + ex.Message, ModMain.HintType.Red);
+            }
+        }
+
+        /// <summary>取当前邀请码的完整密钥（用于解密清单里的直连地址）；没房没码就返回 null。</summary>
+        private static string CurrentSyncSecret()
+        {
+            try
+            {
+                if (ModLinkSession.IsActive && !string.IsNullOrEmpty(ModLinkSession.InviteCode))
+                    return ModLinkCodec.Parse(ModLinkSession.InviteCode).FullSecret;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "[LinkSync] 解析当前邀请码失败");
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// 房主侧：扫描当前实例 → 开只读共享服务 → 生成带加密直连地址的清单。
+        /// 清单存到启动器临时目录，路径直接提示给用户，省掉一次落盘选择。
+        /// </summary>
+        private void ShareSyncResources()
+        {
+            try
+            {
+                string folder = PickSyncInstanceFolder();
+                if (string.IsNullOrEmpty(folder))
+                    return;
+                bool shareGame = Settings.Get<bool>("LinkSyncShareGame");
+                string instanceName = new DirectoryInfo(folder).Name;
+                string secret = CurrentSyncSecret();
+                ModMain.Hint("正在扫描实例并计算哈希，文件较多时需要等一会儿", ModMain.HintType.Blue);
+                new Thread(() =>
+                {
+                    try
+                    {
+                        ModLinkSync.Manifest manifest = ModLinkSync.Scan(folder, instanceName, fullGame: shareGame,
+                            withFingerprint: true);
+                        if (secret is not null)
+                            ModLinkSync.AttachEndpoints(manifest, secret);
+                        List<(string, string)> whitelist = manifest.Files
+                            .Select(entry => (entry.Path, Path.Combine(folder, entry.Path.Replace('/', Path.DirectorySeparatorChar)))
+                            ).ToList();
+                        // 端口被占用（上一轮没停、或游戏本身占了）时这里会抛，直接报给用户
+                        _syncServer?.Dispose();
+                        _syncServer = null;
+                        ModLinkTransfer.Server server = new ModLinkTransfer.Server(ModLinkTransfer.DefaultPort, whitelist);
+                        server.Start();
+                        string path = Path.Combine(ModBase.PathTemp, $"pclsync-{instanceName}.json");
+                        ModLinkSync.SaveManifest(manifest, path);
+                        ModBase.RunInUi(() =>
+                        {
+                            _syncServer = server;
+                            string scopeText = shareGame ? "完整实例" : "只内容型目录";
+                            string endpointText = string.IsNullOrEmpty(manifest.PublisherEndpoints)
+                                ? "不含直连地址（需先建房或用「生成清单」手动加密）"
+                                : "含加密的直连地址";
+                            ModMain.Hint(
+                                $"已开始共享（{scopeText}，{whitelist.Count} 个文件{endpointText}），端口 {server.Port}。清单：{path}",
+                                ModMain.HintType.Green);
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Warn(ex, "[LinkSync] 开始共享失败");
+                        ModBase.RunInUi(() => ModMain.Hint(
+                            "开始共享失败：" + ex.Message + "（端口 25566 可能被占用）", ModMain.HintType.Red));
+                    }
+                }).Start();
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "[LinkSync] 开始共享入口异常");
+                ModMain.Hint("开始共享失败：" + ex.Message, ModMain.HintType.Red);
+            }
+        }
+
+        /// <summary>
+        /// 加入者侧：读房主清单 → 扫目标目录 → 只下载「缺少」与「内容不一致」的文件。
+        /// 目标是新建的空实例时，等于把整个实例补齐；目标里已有的正确文件不会重复下载。
+        /// </summary>
+        private void PullSyncFiles()
+        {
+            try
+            {
+                string manifestPath = Dialogs.SelectFile("选择房主发给你的资源清单", false, ModBase.PathTemp,
+                    new[] { (new[] { "json" }, "联机资源清单") }).FirstOrDefault();
+                if (string.IsNullOrEmpty(manifestPath))
+                    return;
+                ModLinkSync.Manifest host = ModLinkSync.LoadManifest(manifestPath);
+                string folder = Dialogs.SelectFolder("选择目标实例文件夹（建议用新建的空实例）", false).FirstOrDefault();
+                if (string.IsNullOrEmpty(folder))
+                    return;
+                string instanceName = new DirectoryInfo(folder).Name;
+                string secret = CurrentSyncSecret();
+                ModMain.Hint("正在对比本地文件", ModMain.HintType.Blue);
+                new Thread(() =>
+                {
+                    try
+                    {
+                        // 按房主清单的范围扫，不能按本地开关：房主给的是完整实例就得整片比
+                        bool fullGame = host.Scope == ModLinkSync.ScopeFull;
+                        ModLinkSync.Manifest local = ModLinkSync.Scan(folder, instanceName, fullGame: fullGame);
+                        ModLinkSync.Diff diff = ModLinkSync.Compare(host, local);
+                        List<ModLinkSync.Entry> needed = new List<ModLinkSync.Entry>(diff.Missing);
+                        // Changed 里存的是「房主 / 本地」成对条目，下载要拿房主那一份
+                        foreach (ModLinkSync.Entry[] pair in diff.Changed)
+                        {
+                            if (pair.Length > 0)
+                                needed.Add(pair[0]);
+                        }
+                        if (needed.Count == 0)
+                        {
+                            ModBase.RunInUi(() =>
+                            {
+                                string extraText = diff.Extra.Count > 0
+                                    ? $"（本地多出 {diff.Extra.Count} 个文件，不会删除）"
+                                    : "";
+                                ModMain.Hint("已经和房主一致，不需要下载" + extraText, ModMain.HintType.Green);
+                            });
+                            return;
+                        }
+                        long totalBytes = needed.Sum(entry => entry.Size);
+                        // 第一优先：能反查到官方文件的，让用户自己从 CDN 下 —— 不占房主上行，也不压联机节点
+                        List<ModLinkResolve.Resolved> resolved;
+                        try
+                        {
+                            resolved = ModLinkResolve.ResolveAsync(needed).GetAwaiter().GetResult();
+                        }
+                        catch (Exception ex)
+                        {
+                            Logger.Warn(ex, "[LinkSync] 官方渠道反查失败，全部改走房主直传");
+                            resolved = new List<ModLinkResolve.Resolved>();
+                        }
+                        Dictionary<string, string> officialUrls = resolved
+                            .GroupBy(r => r.Path, StringComparer.OrdinalIgnoreCase)
+                            .ToDictionary(g => g.Key, g => g.First().Url, StringComparer.OrdinalIgnoreCase);
+                        List<string> officialSources = resolved
+                            .GroupBy(r => r.Source)
+                            .Select(g => $"{g.Key} {g.Count()} 个")
+                            .ToList();
+                        List<ModLinkSync.Entry> remaining = needed
+                            .Where(entry => !officialUrls.ContainsKey(entry.Path))
+                            .ToList();
+
+                        int done = 0;
+                        foreach (ModLinkSync.Entry entry in needed)
+                        {
+                            if (!officialUrls.TryGetValue(entry.Path, out string officialUrl))
+                                continue;
+                            string destination = Path.Combine(folder, entry.Path.Replace('/', Path.DirectorySeparatorChar));
+                            ModLinkTransfer.DownloadUrlAsync(officialUrl, destination, entry.Sha256)
+                                .GetAwaiter().GetResult();
+                            done++;
+                            int snapshot = done;
+                            string current = entry.Path;
+                            ModBase.RunInUi(() => ModMain.Hint(
+                                $"[{snapshot}/{needed.Count}] 官方渠道 {current}", ModMain.HintType.Blue));
+                        }
+
+                        // 直连地址优先：内网 IPv4 最快，IPv6 次之；都不通才走联机隧道
+                        List<string> endpoints = new List<string>();
+                        if (secret is not null && !string.IsNullOrEmpty(host.PublisherEndpoints))
+                        {
+                            try
+                            {
+                                endpoints.AddRange(ModLinkSync.OpenEndpoints(secret, host.PublisherEndpoints));
+                            }
+                            catch (Exception ex)
+                            {
+                                Logger.Warn(ex, "[LinkSync] 解密清单里的直连地址失败（多半是邀请码不匹配）");
+                            }
+                        }
+                        if (ModLinkSession.IsActive)
+                            endpoints.Add(ModLinkInterop.PclNextOverlayIp + ":" + ModLinkTransfer.DefaultPort);
+                        string endpoint = remaining.Count > 0
+                            ? ModLinkTransfer.PickEndpointAsync(endpoints).GetAwaiter().GetResult()
+                            : null;
+                        if (remaining.Count > 0 && endpoint is null)
+                        {
+                            List<string> unresolved = remaining.Select(e => e.Path).ToList();
+                            ModBase.RunInUi(() => ModMain.MyMsgBox(
+                                $"官方渠道查到 {officialUrls.Count} 个文件，还剩 {remaining.Count} 个需要房主直传，但连不上房主的共享服务。\n\n" +
+                                $"试过的地址：{string.Join("、", endpoints)}\n\n没下到的文件：\n• " +
+                                string.Join("\n• ", unresolved.Take(20)) +
+                                (unresolved.Count > 20 ? $"\n…… 共 {unresolved.Count} 个" : "") +
+                                "\n\n请确认房主已经点了「开始共享」，或稍后重试。",
+                                "资源下载", "知道了"));
+                            return;
+                        }
+                        foreach (ModLinkSync.Entry entry in remaining)
+                        {
+                            string destination = Path.Combine(folder, entry.Path.Replace('/', Path.DirectorySeparatorChar));
+                            ModLinkTransfer.DownloadFileAsync(endpoint, entry.Path, destination, entry.Sha256)
+                                .GetAwaiter().GetResult();
+                            done++;
+                            int snapshot = done;
+                            string current = entry.Path;
+                            ModBase.RunInUi(() => ModMain.Hint(
+                                $"[{snapshot}/{needed.Count}] 从房主直传 {current}", ModMain.HintType.Blue));
+                        }
+                        string officialText = officialSources.Count > 0
+                            ? $"其中 {officialUrls.Count} 个来自官方渠道（{string.Join("、", officialSources)}），" +
+                              $"房主直传 {remaining.Count} 个；"
+                            : $"全部 {remaining.Count} 个由房主直传；";
+                        ModBase.RunInUi(() => ModMain.MyMsgBox(
+                            $"下载完成：{done} 个文件，共 {FormatBytes(totalBytes)}。\n" +
+                            officialText + "\n" +
+                            (endpoint is not null ? $"直传用的地址：{endpoint}\n" : "") +
+                            (diff.Extra.Count > 0 ? $"本地多出的 {diff.Extra.Count} 个文件没有动，需要的话自己删。" : ""),
+                            "资源下载", "知道了"));
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Warn(ex, "[LinkSync] 下载缺失文件失败");
+                        ModBase.RunInUi(() => ModMain.Hint("下载失败：" + ex.Message, ModMain.HintType.Red));
+                    }
+                }).Start();
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "[LinkSync] 下载入口异常");
+                ModMain.Hint("下载失败：" + ex.Message, ModMain.HintType.Red);
+            }
+        }
+
+        private static string FormatBytes(long bytes)
+        {
+            if (bytes < 1024)
+                return bytes + " B";
+            if (bytes < 1024 * 1024)
+                return (bytes / 1024.0).ToString("0.0") + " KB";
+            if (bytes < 1024L * 1024 * 1024)
+                return (bytes / 1024.0 / 1024).ToString("0.0") + " MB";
+            return (bytes / 1024.0 / 1024 / 1024).ToString("0.00") + " GB";
+        }
+
+        private void CompareSyncManifest()
+        {
+            try
+            {
+                string manifestPath = Dialogs.SelectFile("选择房主发给你的资源清单", false, ModBase.PathTemp,
+                    new[] { (new[] { "json" }, "联机资源清单") }).FirstOrDefault();
+                if (string.IsNullOrEmpty(manifestPath))
+                    return;
+                string folder = PickSyncInstanceFolder();
+                if (string.IsNullOrEmpty(folder))
+                    return;
+                ModLinkSync.Manifest host = ModLinkSync.LoadManifest(manifestPath);
+                string instanceName = new DirectoryInfo(folder).Name;
+                ModMain.Hint("正在扫描本机实例，文件较多时需要等一会儿", ModMain.HintType.Blue);
+                new Thread(() =>
+                {
+                    try
+                    {
+                        // 本地按房主清单的范围扫：房主给的是完整实例，本地就必须按完整实例比，
+                        // 否则 config / 键位那一块会被整片误报成「缺少」
+                        bool fullGame = host.Scope == ModLinkSync.ScopeFull;
+                        ModLinkSync.Manifest local = ModLinkSync.Scan(folder, instanceName, fullGame: fullGame);
+                        ModLinkSync.Diff diff = ModLinkSync.Compare(host, local);
+                        string text = ModLinkSync.Describe(diff, host.Scope);
+                        ModBase.RunInUi(() =>
+                        {
+                            if (diff.IsClean)
+                                ModMain.Hint("与房主的清单完全一致，可以直接进服", ModMain.HintType.Green);
+                            ModMain.MyMsgBox(text, "联机资源对比", "知道了");
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Warn(ex, "[LinkSync] 对比清单失败");
+                        ModBase.RunInUi(() => ModMain.Hint("对比失败：" + ex.Message, ModMain.HintType.Red));
+                    }
+                }).Start();
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "[LinkSync] 对比清单入口异常");
+                ModMain.Hint("对比失败：" + ex.Message, ModMain.HintType.Red);
+            }
+        }
+
+        #endregion
+
         #region 交互
 
         private void CreateRoom()
@@ -419,12 +922,21 @@ namespace PCL
                 ModMain.Hint("请先退出当前房间", ModMain.HintType.Blue);
                 return;
             }
-            if (!int.TryParse(this.TextHostPort.Text.Trim(), out int port) || port <= 0 || port > 65535)
+            string raw = (this.TextHostPort.Text ?? "").Trim();
+            if (string.IsNullOrEmpty(raw))
             {
-                ModMain.Hint("服务器端口需要是 1-65535 之间的数字", ModMain.HintType.Red);
+                // 留空 = 先建房，端口等游戏开局域网后自动识别（房主换实例也不用重建房间）
+                _ = ModLinkSession.CreateRoomAsync();
+                NavLobby();
+                return;
+            }
+            if (!int.TryParse(raw, out int port) || port <= 0 || port > 65535)
+            {
+                ModMain.Hint("服务器端口需要是 1-65535 之间的数字，或直接留空", ModMain.HintType.Red);
                 return;
             }
             _ = ModLinkSession.CreateAsync((ushort)port);
+            NavLobby();
         }
 
         private void JoinFromInput()
@@ -452,8 +964,9 @@ namespace PCL
             }
             _lastCode = cleaned;
             this.TextJoinCode.Text = cleaned;
-            ShowPanel(1);
+            ShowTab(1);
             _ = ModLinkSession.JoinAsync(cleaned, this.TextDirect?.Text);
+            NavLobby();
         }
 
         private void PasteCode()
@@ -530,37 +1043,38 @@ namespace PCL
             this.BtnJoin.IsEnabled = !active;
             this.BtnLeave.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
 
-            // 进房 / 退房时换导航：房间里收起「创建 / 加入」，只留「当前房间」，
-            // 面板也切到房间卡片；退房后恢复。只在角色变化时切面板，
-            // 否则用户停在「关于联机 / 联机设置」时会被每次状态刷新拽回房间。
-            UpdateNavForRoom(inRoom);
+            // 进房 / 退房时切换顶部：选项卡 ↔ (返回联机大厅 + 联机时长)，底部切到房间摘要。
+            // 只在角色变化时切选项卡，避免用户正停在「加入」时被状态刷新拽回「创建」。
+            UpdateRoomChrome(inRoom);
             if (role != _lastRole)
             {
+                ModLinkSession.Role previous = _lastRole;
                 _lastRole = role;
-                ShowPanel(inRoom ? 2 : 0);
+                if (!inRoom && _shownPanel == 0)
+                    ShowTab(0);
+                // 成员一进房就把当前版本文件夹切到联机实例根：下载来的包直接装进去，装完就能选
+                if (role == ModLinkSession.Role.Joiner && previous == ModLinkSession.Role.None)
+                    ModLinkPack.EnterLobby();
             }
-
-            bool hasCode = ModLinkSession.CurrentRole == ModLinkSession.Role.Host &&
-                           stage == ModLinkSession.Stage.Ready &&
-                           !string.IsNullOrEmpty(ModLinkSession.InviteCode);
-            this.PanCode.Visibility = hasCode ? Visibility.Visible : Visibility.Collapsed;
-            this.BtnCopyCode.Visibility = hasCode ? Visibility.Visible : Visibility.Collapsed;
-            if (hasCode)
-                this.TextCode.Text = ModLinkSession.InviteCode;
-
-            bool hasDirect = hasCode && !string.IsNullOrEmpty(ModLinkSession.HostDirectAddress);
-            this.PanDirect.Visibility = hasDirect ? Visibility.Visible : Visibility.Collapsed;
-            if (hasDirect)
-                this.TextDirectShow.Text = ModLinkSession.HostDirectAddress;
-
-            bool joined = ModLinkSession.CurrentRole == ModLinkSession.Role.Joiner &&
-                          stage == ModLinkSession.Stage.Ready;
-            this.LabJoinTip.Visibility = joined ? Visibility.Visible : Visibility.Collapsed;
-            if (joined)
-                this.LabJoinTip.Text = $"在 Minecraft 里连接 127.0.0.1:{ModLinkSession.LocalJoinPort} 即可进入房主的服务器。";
 
             if (inRoom)
                 RefreshRoomCard(stage, role);
+            RefreshDuration();
+        }
+
+        /// <summary>刷新「联机时长」：从会话 Ready 那一刻算起，退房后归零。</summary>
+        private void RefreshDuration()
+        {
+            if (this.LabSessionTime is null)
+                return;
+            bool active = ModLinkSession.IsActive;
+            this.LabSessionTime.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+            if (!active)
+                return;
+            TimeSpan elapsed = ModLinkSession.Elapsed;
+            this.LabSessionTime.Text = elapsed.TotalHours >= 1
+                ? $"联机时长 {(int)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}"
+                : $"联机时长 {elapsed.Minutes:00}:{elapsed.Seconds:00}";
         }
 
         /// <summary>填充房间卡片：房主、房主 ID、延迟、房间号、邀请码、游戏内地址与成员列表。</summary>
@@ -574,7 +1088,25 @@ namespace PCL
             this.LabRoomHost.Text = string.IsNullOrEmpty(hostName) ? "—" : hostName;
             this.TextRoomHostId.Text = hostId;
             this.BtnCopyHostId.IsEnabled = !string.IsNullOrEmpty(hostId);
-            this.LabRoomRole.Text = ModLinkSession.IsHost ? "本机是房主" : "本机是成员";
+            // 角色行顺带显示「当前游戏槽位」：换实例、开局域网后这里会跟着变
+            bool isHost = ModLinkSession.IsHost;
+            string gameText;
+            if (isHost)
+            {
+                gameText = ModLinkRuntime.HasGame
+                    ? $"当前游戏 {ModLinkRuntime.InstanceName}" +
+                      (ModLinkRuntime.LanPort > 0
+                          ? $"（端口 {ModLinkRuntime.LanPort}，{ModLinkRuntime.PortSource}）"
+                          : "（等待开局域网）")
+                    : "尚未启动游戏";
+            }
+            else
+            {
+                gameText = ModLinkSession.GamePort > 0
+                    ? $"房主游戏 {ModLinkSession.GameInstance}（端口 {ModLinkSession.GamePort}）"
+                    : "房主尚未开服";
+            }
+            this.LabRoomRole.Text = (isHost ? "本机是房主 · " : "本机是成员 · ") + gameText;
             this.LabRoomPing.Text = ping >= 0 ? ping + " ms" : "—";
             this.LabRoomNumber.Text = string.IsNullOrEmpty(ModLinkSession.RoomNumber) ? "—" : ModLinkSession.RoomNumber;
             this.TextRoomCode.Text = string.IsNullOrEmpty(ModLinkSession.InviteCode) ? "（尚未生成）" : ModLinkSession.InviteCode;
@@ -584,81 +1116,35 @@ namespace PCL
             this.PanRoomAddress.Visibility = showAddress ? Visibility.Visible : Visibility.Collapsed;
             if (showAddress)
                 this.TextRoomAddress.Text = "127.0.0.1:" + ModLinkSession.LocalJoinPort;
-
-            RefreshRoomPlayers();
         }
 
-        /// <summary>重建成员列表（每 5 秒随会话刷新一次，数量很少，直接整体重建最省事）。</summary>
-        private void RefreshRoomPlayers()
+        private void ImportLocalPack()
         {
-            bool isHost = ModLinkSession.IsHost;
-            List<RoomPlayerRow> rows = new List<RoomPlayerRow>();
-            foreach (ModLinkScaffold.PlayerInfo player in ModLinkSession.Players)
+            string path = Dialogs.SelectFile("选择联机导入包", false, filter: new[]
             {
-                string name = string.IsNullOrWhiteSpace(player.Name) ? player.MachineId : player.Name;
-                if (string.IsNullOrWhiteSpace(name))
-                    name = "未知玩家";
-                string sub = player.IsHost ? "房主" : "成员";
-                if (!string.IsNullOrEmpty(player.MachineId))
-                    sub += " · " + player.MachineId;
-                else if (!string.IsNullOrEmpty(player.RemoteIp))
-                    sub += " · " + player.RemoteIp + "（仅网络层，未走大厅协议）";
-                rows.Add(new RoomPlayerRow
-                {
-                    Name = name,
-                    Sub = sub,
-                    Detail = sub + (string.IsNullOrEmpty(player.Vendor) ? "" : "\n" + player.Vendor),
-                    PingText = player.PingMs >= 0 ? player.PingMs + " ms" : "—",
-                    MachineId = player.MachineId,
-                    KickVisibility = isHost && !player.IsHost && !string.IsNullOrEmpty(player.MachineId)
-                        ? Visibility.Visible
-                        : Visibility.Collapsed
-                });
-            }
-            this.ListPlayers.ItemsSource = rows;
-            this.LabPlayersEmpty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        }
-
-        /// <summary>成员行上的踢人按钮：房主把该成员移出房间。</summary>
-        private void BtnKick_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
-        {
-            string machineId = (sender as FrameworkElement)?.Tag as string;
-            if (string.IsNullOrEmpty(machineId))
+                (new[] { "pcln", "zip" }, "联机导入包 (*.pcln)")
+            }).FirstOrDefault();
+            if (string.IsNullOrEmpty(path))
                 return;
-            string name = machineId;
-            foreach (ModLinkScaffold.PlayerInfo player in ModLinkSession.Players)
+            ImportLocalPackFile(path);
+        }
+
+        /// <summary>两边都能用：给定本地联机包路径，跳过直传直接导入（大厅页也会调用）。</summary>
+        internal static void ImportLocalPackFile(string path)
+        {
+            try
             {
-                if (player.MachineId == machineId)
-                {
-                    name = string.IsNullOrWhiteSpace(player.Name) ? machineId : player.Name;
-                    break;
-                }
+                ModLinkPack.ImportPackage(path);
+                ModMain.Hint("已交给导入包安装流程，装完会在「版本选择 → 联机实例」里出现", ModMain.HintType.Green);
             }
-            if (ModLinkSession.KickPlayer(machineId))
+            catch (Exception ex)
             {
-                ModMain.Hint("已把 " + name + " 移出房间", ModMain.HintType.Green);
-                RefreshRoomPlayers();
-            }
-            else
-            {
-                ModMain.Hint("没能移出该成员（对方可能已经离开）", ModMain.HintType.Red);
+                Logger.Warn(ex, "联机：导入本地联机包失败");
+                ModMain.Hint("导入失败：" + ex.Message, ModMain.HintType.Red);
             }
         }
 
         #endregion
 
-    }
-
-    /// <summary>
-    /// 房间成员列表的一行（DataTemplate 直接绑这个类）。
-    /// </summary>
-    public sealed class RoomPlayerRow
-    {
-        public string Name { get; init; } = "";
-        public string Sub { get; init; } = "";
-        public string Detail { get; init; } = "";
-        public string PingText { get; init; } = "—";
-        public string MachineId { get; init; } = "";
-        public Visibility KickVisibility { get; init; } = Visibility.Collapsed;
     }
 }

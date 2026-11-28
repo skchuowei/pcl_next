@@ -12,6 +12,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
+using PCL.Download;
 
 namespace PCL
 {
@@ -35,10 +36,35 @@ namespace PCL
         private const string ReleaseBase = "https://github.com/EasyTier/EasyTier/releases/download/v" + Version;
         private const string ReleaseName = "easytier-windows-{arch}-v" + Version + ".zip";
 
-        /// <summary>单候选下载超时：发行包几十 MB，给 5 分钟（总时长仍由调用方的 CancellationToken 控制）。</summary>
-        private const int LinkDownloadTimeoutMs = 5 * 60 * 1000;
-        /// <summary>发行包体积上限：实测约 40–60 MB，留 200 MB 余量，防止被镜像塞入异常大文件。</summary>
-        private const int LinkMaxBytes = 200 * 1024 * 1024;
+        /// <summary>发行包体积上限：实测约 32 MB，留 200 MB 余量，防止被镜像塞入异常大文件。</summary>
+        private const long LinkMaxBytes = 200L * 1024 * 1024;
+        /// <summary>发行包体积下限：低于 5 MB 视为下载损坏（正常包 30 MB 以上）。</summary>
+        private const long LinkMinBytes = 5L * 1024 * 1024;
+
+        /// <summary>
+        /// 联机模块的下载源前缀（空串 = GitHub 直连，排最后）。
+        /// <para>
+        /// 2026-11-22 实测（本机、32 MB 的 <c>easytier-windows-x86_64-v2.6.4.zip</c>）：
+        /// GitHub 直连只有 24 KB/s（整包要 20 分钟以上），gh-proxy 单连接 210 KB/s、6 连接 530 KB/s；
+        /// ghfast 当日超时、ghproxy.net 返回 500。顺序只是起点，真正的取舍由下载前的测速决定，
+        /// 慢源/死源不会被选中。
+        /// </para>
+        /// </summary>
+        private static readonly string[] DownloadPrefixes =
+        {
+            "https://gh-proxy.com/",
+            "https://cdn.gh-proxy.com/",
+            "https://ghfast.top/",
+            "https://ghproxy.net/",
+            ""
+        };
+
+        /// <summary>测速取样量：每个候选只拉 256 KB 首段，够判断量级又不至于白耗流量。</summary>
+        private const int ProbeBytes = 256 * 1024;
+        /// <summary>单候选测速超时；死源 8 s 内必须被淘汰，不能让它拖住整次下载。</summary>
+        private const int ProbeTimeoutMs = 8000;
+        /// <summary>测速判定可用的最低吞吐；低于此值的源留在列表里也只会拖慢整包。</summary>
+        private const double ProbeMinKbPerSecond = 20;
 
         /// <summary>
         /// 公共节点（社区免费共享，无 SLA，仅作发现与中转）。
@@ -54,6 +80,31 @@ namespace PCL
             "tcp://easytier.weiai.org.cn:11010",
             "tcp://183.230.36.171:11010",
             "tcp://et.sumnight.top:11010"
+        };
+
+        /// <summary>
+        /// PCL2-CE（Scaffolding）默认使用的节点池。
+        /// <para>
+        /// EasyTier 的节点发现只在「同一个中转节点」内部发生：两边各自连不同的节点，就永远
+        /// 在对方 peer 列表里看不到彼此，邀请码 / 密钥 / 加密参数全对齐也没用。
+        /// 2026-11-22 实测（CE 端日志 + 双方 core 的 <c>peer -o json</c>）：CE 客户端实际只连上
+        /// <c>PublicServer_Zkitefly-Easytier</c>，房主侧连上的是 Murphy / WIN-JN6 / hzh-sh-101 /
+        /// kk-l1tx 四个社区节点，两边中继不在同一座岛。以下整组照抄 CE 启动参数里的默认值
+        /// （含 UDP / QUIC / faketcp / https 各条目），让房主也站到 CE 那座岛上；不可达的条目
+        /// core 会忽略，不影响社区节点。
+        /// </para>
+        /// </summary>
+        public static readonly string[] CePublicPeers =
+        {
+            "udp://pysio-alpha.et.pclc.cc:23313",
+            "quic://pysio-alpha.et.pclc.cc:23314",
+            "faketcp://pysio-alpha.et.pclc.cc:23315",
+            "tcp://public.easytier.top:11010",
+            "tcp://public2.easytier.cn:54321",
+            "https://etnode.zkitefly.eu.org/node1",
+            "https://etnode.zkitefly.eu.org/node2",
+            "https://etnode.zkitefly.eu.org/-node1",
+            "https://etnode.zkitefly.eu.org/-node2"
         };
 
         private static string RootDir => Paths.AppDataThenName + @"Link\EasyTier\";
@@ -83,8 +134,8 @@ namespace PCL
 
         /// <summary>
         /// 确保 EasyTier 已安装。已安装则立即返回；否则下载并解压到 <see cref="RootDir"/>。
-        /// 下载统一走 <see cref="ModGitHub.GetFileAsync"/>：镜像候选、限流判定、大小上限都由请求层负责，
-        /// 本类不再自带一份镜像列表（两份列表迟早会不一致）。
+        /// 下载先给 <see cref="DownloadPrefixes"/> 里的镜像/直连测速，再交给
+        /// <see cref="DownloadEngine"/> 做多源多分块下载；慢源与死源由测速和引擎的慢源轮换共同淘汰。
         /// </summary>
         /// <param name="onStatus">进度回调（文案，已包含百分比），会在后台线程调用。</param>
         public static async Task EnsureAsync(Action<string> onStatus, CancellationToken ct)
@@ -103,32 +154,7 @@ namespace PCL
                 // 解压 / 复制失败要保留原始异常，别误报成网络问题
                 try
                 {
-                    onStatus($"正在下载联机模块（EasyTier {Version}）…");
-                    var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-                    int lastPct = -10;
-                    await ModGitHub.GetFileAsync(zipUrl, zipPath,
-                        (received, total) =>
-                        {
-                            double seconds = Math.Max(0.5, stopwatch.Elapsed.TotalSeconds);
-                            double speed = received / 1024.0 / seconds;
-                            if (total > 0)
-                            {
-                                int pct = (int)(received * 100 / total);
-                                if (pct >= lastPct + 10)
-                                {
-                                    lastPct = pct;
-                                    onStatus($"正在下载联机模块 {pct}%（{received / 1048576.0:0.0} / {total / 1048576.0:0.0} MB，{speed:0} KB/s）");
-                                }
-                            }
-                            else
-                            {
-                                onStatus($"正在下载联机模块（已下载 {received / 1048576.0:0.0} MB，{speed:0} KB/s）");
-                            }
-                        },
-                        timeoutMs: LinkDownloadTimeoutMs, maxBytes: LinkMaxBytes, ct: ct).ConfigureAwait(false);
-
-                    if (new FileInfo(zipPath).Length < 1024 * 1024 * 5)
-                        throw new Exception("下载的联机模块体积异常");
+                    await DownloadPackageAsync(zipUrl, zipPath, onStatus, ct).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -167,11 +193,176 @@ namespace PCL
             try { if (File.Exists(path)) File.Delete(path); } catch { /* 忽略 */ }
         }
 
+        /// <summary>自检用：只跑「测速 + 多源多分块下载」到指定临时文件，不解压、不安装。</summary>
+        internal static Task DownloadPackageForTestAsync(string targetPath, Action<string> onStatus, CancellationToken ct)
+            => DownloadPackageAsync(PackageUrl, targetPath, onStatus, ct);
+
+        /// <summary>
+        /// 下载联机模块发行包：先给每个候选源测速排序，再交给 <see cref="DownloadEngine"/> 做多源多分块下载。
+        /// <para>
+        /// 为什么不用 <c>ModGitHub.GetFileAsync</c>：它是「直连优先、失败才换镜像」的单连接流式下载，
+        /// 直连能连上但只有 24 KB/s 时永远等不到失败，整包要拖 20 分钟以上；
+        /// 而且它的候选顺序固定，无法感知当天哪个镜像还活着。
+        /// </para>
+        /// </summary>
+        private static async Task DownloadPackageAsync(string zipUrl, string zipPath, Action<string> onStatus, CancellationToken ct)
+        {
+            onStatus($"正在探测联机模块下载源（EasyTier {Version}）…");
+            IReadOnlyList<string> sources = await RankSourcesAsync(zipUrl, onStatus, ct).ConfigureAwait(false);
+
+            var request = new DownloadFileRequest
+            {
+                Sources = sources,
+                LocalPath = zipPath
+            };
+            var options = new DownloadOptions
+            {
+                // 并发档位沿用「设置 → 下载」里的全局值，避免联机模块自造第二套并发口径
+                MaxConcurrentChunks = ModNet.NetTaskThreadLimit,
+                SpeedLimitHigh = ModNet.NetTaskSpeedLimitHigh,
+                // 默认的不分段关键字里有 "github.com"，而镜像地址形如
+                // https://gh-proxy.com/https://github.com/... 同样含这串字，会把所有镜像一起禁掉分段。
+                // 这里去掉它：实测 GitHub 与 gh-proxy 均支持 Range。
+                NoSplitHostKeywords = new[] { "pcl2-server", "meloong.com", "bmclapi", "optifine.net", "momot.rs" }
+            };
+
+            var stopwatch = Stopwatch.StartNew();
+            int lastPct = -10;
+            var progress = new DirectProgress<DownloadProgress>(p =>
+            {
+                double seconds = Math.Max(0.5, stopwatch.Elapsed.TotalSeconds);
+                if (p.TotalBytesExpected > 0)
+                {
+                    int pct = (int)(p.TotalBytesDone * 100 / p.TotalBytesExpected);
+                    if (p.TotalBytesDone >= p.TotalBytesExpected)
+                    {
+                        onStatus($"正在下载联机模块 100%（{p.TotalBytesExpected / 1048576.0:0.0} MB，收尾中）");
+                        return;
+                    }
+                    if (pct < lastPct + 5) return;
+                    lastPct = pct;
+                    onStatus($"正在下载联机模块 {pct}%（{p.TotalBytesDone / 1048576.0:0.0} / {p.TotalBytesExpected / 1048576.0:0.0} MB，"
+                             + $"{p.Speed / 1024.0:0} KB/s，{p.ActiveChunks} 连接）");
+                }
+                else
+                {
+                    onStatus($"正在下载联机模块（已下载 {p.TotalBytesDone / 1048576.0:0.0} MB，{p.Speed / 1024.0:0} KB/s）");
+                }
+            });
+
+            await new DownloadEngine().DownloadAsync(new[] { request }, options, progress, ct).ConfigureAwait(false);
+
+            long size = new FileInfo(zipPath).Length;
+            if (size < LinkMinBytes)
+                throw new Exception($"下载的联机模块体积异常（{size / 1048576.0:0.0} MB）");
+            if (size > LinkMaxBytes)
+                throw new Exception($"下载的联机模块体积异常（{size / 1048576.0:0.0} MB）");
+        }
+
+        /// <summary>
+        /// 给每个候选源并发拉一段首包测速，按实测吞吐降序返回；低于 <see cref="ProbeMinKbPerSecond"/> 的源
+        /// 直接淘汰。全部失败时退回原始候选顺序，交给下载引擎自己兜底（引擎还有首包对冲与死源禁用）。
+        /// </summary>
+        private static async Task<IReadOnlyList<string>> RankSourcesAsync(string zipUrl, Action<string> onStatus, CancellationToken ct)
+        {
+            var candidates = DownloadPrefixes.Select(prefix => prefix + zipUrl).ToList();
+            var probes = await Task.WhenAll(candidates.Select(url => ProbeSourceAsync(url, ct)))
+                .ConfigureAwait(false);
+            var usable = probes
+                .Where(p => p.KbPerSecond >= ProbeMinKbPerSecond)
+                .OrderByDescending(p => p.KbPerSecond)
+                .ToList();
+
+            if (usable.Count == 0)
+            {
+                onStatus("下载源测速全部超时，改为逐个尝试…");
+                return candidates;
+            }
+
+            onStatus("下载源测速：" + string.Join("、", usable.Select(p =>
+                $"{DescribeSource(p.Url)} {p.KbPerSecond:0} KB/s")));
+            return usable.Select(p => p.Url).ToList();
+        }
+
+        private static string DescribeSource(string url)
+        {
+            foreach (string prefix in DownloadPrefixes)
+            {
+                if (prefix.Length > 0 && url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    return prefix.TrimEnd('/');
+            }
+            return "GitHub 直连";
+        }
+
+        private static readonly HttpClient ProbeClient = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+
+        private static async Task<(string Url, double KbPerSecond)> ProbeSourceAsync(string url, CancellationToken ct)
+        {
+            var stopwatch = Stopwatch.StartNew();
+            try
+            {
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                cts.CancelAfter(ProbeTimeoutMs);
+                using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                request.Headers.TryAddWithoutValidation("User-Agent", "PCL2/pcl-next");
+                request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, ProbeBytes - 1);
+                using var response = await ProbeClient
+                    .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token)
+                    .ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode)
+                    return (url, 0);
+                using var stream = await response.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false);
+                var buffer = new byte[64 * 1024];
+                long received = 0;
+                while (received < ProbeBytes)
+                {
+                    int want = (int)Math.Min(buffer.Length, ProbeBytes - received);
+                    int count = await stream.ReadAsync(buffer.AsMemory(0, want), cts.Token).ConfigureAwait(false);
+                    if (count <= 0) break;
+                    received += count;
+                }
+                double seconds = Math.Max(0.2, stopwatch.Elapsed.TotalSeconds);
+                return (url, received / 1024.0 / seconds);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                return (url, 0);
+            }
+        }
+
+        /// <summary>同步回调的 <see cref="IProgress{T}"/>：<see cref="Progress{T}"/> 会把每次回调异步投递到线程池，
+        /// 50 ms 一次的进度上报会积压出乱序文案；这里直接在引擎调度线程执行，状态文案本身已由 UI 层切回主线程。</summary>
+        private sealed class DirectProgress<T> : IProgress<T>
+        {
+            private readonly Action<T> _handler;
+            public DirectProgress(Action<T> handler) => _handler = handler;
+            public void Report(T value) => _handler(value);
+        }
+
         #endregion
 
         #region 进程
 
         private static Process _process;
+
+        /// <summary>最近一次「意外」退出的退出码（主动 Stop 不会更新）。</summary>
+        public static int LastExitCode { get; private set; } = int.MinValue;
+
+        /// <summary>最近一次意外退出前的错误输出尾部（诊断用，通常就是 Rust panic 或 failed to listen）。</summary>
+        public static string LastExitTail { get; private set; } = "";
+
+        /// <summary>联机模块进程意外退出（参数：退出码、错误输出尾部）。主动 Stop 不触发。</summary>
+        public static event Action<int, string> ProcessExited;
+
+        /// <summary>主动停机的标志：避免把自己 Kill 出来的 Exited 当成「意外退出」去触发重启。</summary>
+        private static volatile bool _intentionalStop;
+
+        /// <summary>错误输出环形缓冲（保持最近 40 行，进程退出时随事件带出去）。</summary>
+        private static readonly Queue<string> _errorTail = new Queue<string>();
 
         /// <summary>联机模块进程是否在运行。</summary>
         public static bool IsRunning
@@ -189,6 +380,11 @@ namespace PCL
             Stop();
             if (!IsReady)
                 throw new Exception("联机模块尚未安装完成");
+            _intentionalStop = false;
+            lock (_errorTail)
+            {
+                _errorTail.Clear();
+            }
             ProcessStartInfo info = new ProcessStartInfo(CorePath)
             {
                 WorkingDirectory = RootDir,
@@ -211,8 +407,36 @@ namespace PCL
             };
             process.ErrorDataReceived += (_, e) =>
             {
-                if (!string.IsNullOrWhiteSpace(e.Data))
-                    Logger.Warn("[联机] " + e.Data.Trim());
+                if (string.IsNullOrWhiteSpace(e.Data))
+                    return;
+                lock (_errorTail)
+                {
+                    _errorTail.Enqueue(e.Data.Trim());
+                    while (_errorTail.Count > 40)
+                        _errorTail.Dequeue();
+                }
+                Logger.Warn("[联机] " + e.Data.Trim());
+            };
+            // 联机模块进程什么时候死的，必须留下证据：此前进程被外部结束（杀软/另一个启动器/
+            // 自身 panic）时，房间界面只会变成「延迟 —、成员空、RPC 拒绝连接」，
+            // 日志里连退出码都没有，只能猜。这里把退出码和错误输出尾部一起记下来。
+            process.Exited += (_, __) =>
+            {
+                int code = -1;
+                try { code = process.ExitCode; } catch { /* 拿不到就按 -1 */ }
+                string tail;
+                lock (_errorTail)
+                {
+                    tail = string.Join(Environment.NewLine, _errorTail);
+                }
+                LastExitCode = code;
+                LastExitTail = tail;
+                if (_intentionalStop)
+                    return;
+                Logger.Warn($"联机模块意外退出（退出码 {code}）" +
+                            (string.IsNullOrWhiteSpace(tail) ? "" : "：" + tail));
+                try { ProcessExited?.Invoke(code, tail); }
+                catch (Exception ex) { Logger.Warn(ex, "联机模块退出回调失败"); }
             };
             process.Start();
             process.BeginOutputReadLine();
@@ -224,6 +448,7 @@ namespace PCL
         /// <summary>停止联机模块。</summary>
         public static void Stop()
         {
+            _intentionalStop = true;
             Process process = _process;
             _process = null;
             if (process is null)
@@ -253,9 +478,19 @@ namespace PCL
         /// 启动器被强制结束（任务管理器、崩溃、调试器停止）时 Stop 来不及跑，
         /// 残留的 easytier-core 会一直占着 listeners / rpc-portal / 协议端口，
         /// 下次建房一启动就 failed to listen（os error 10048）。
+        /// <para>
+        /// <b>只能按「父子关系」判残留，不能按「可执行文件路径」判</b>：同一台机器上同时开着
+        /// 多个启动器实例（本地建房 + 本地加入、或多开测试）时，它们的 core 是同一个文件。
+        /// 2026-11-27 实测事故：按路径清理会让两个实例互相把对方的 core 当残留杀掉，形成
+        /// 4 秒一次的互杀循环（core 存活约 2 s、退出码 -1、stderr 为空），加入侧
+        /// 「127.0.0.1:本地端口 → 房主 overlay:协议端口」的转发永远等不到房主应答，
+        /// 10 秒后表现为 <c>ConnectionReset</c> / 「你的网络环境不佳」。
+        /// </para>
         /// </summary>
         private static void KillOrphanCores()
         {
+            int selfPid = Environment.ProcessId;
+            Dictionary<int, (int ParentId, string Name)> tree = SnapshotProcessTree();
             foreach (Process process in Process.GetProcessesByName("easytier-core"))
             {
                 try
@@ -263,6 +498,14 @@ namespace PCL
                     string path = process.MainModule?.FileName;
                     if (string.IsNullOrEmpty(path)) continue;
                     if (!string.Equals(Path.GetFullPath(path), Path.GetFullPath(CorePath), StringComparison.OrdinalIgnoreCase)) continue;
+                    // 父进程还活着、且是一个正开着的 PCL 启动器 → 这台 core 有主，跳过
+                    if (tree.TryGetValue(process.Id, out var selfEntry) &&
+                        selfEntry.ParentId > 0 && selfEntry.ParentId != selfPid &&
+                        tree.TryGetValue(selfEntry.ParentId, out var parentEntry) &&
+                        IsLauncherProcessName(parentEntry.Name))
+                    {
+                        continue;
+                    }
                     process.Kill(true);
                     process.WaitForExit(2000);
                     Logger.Info($"已清理残留联机模块进程 PID {process.Id}");
@@ -273,6 +516,84 @@ namespace PCL
                 }
             }
         }
+
+        #region 进程父子关系（Toolhelp32）
+
+        /// <summary>Toolhelp32 快照标志：包含所有进程。</summary>
+        private const uint Th32csSnapProcess = 0x00000002;
+
+        /// <summary><c>PROCESSENTRY32W</c> 的托管映射；x64 下大小为 568 字节，字段顺序不可改。</summary>
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct ProcessEntry32
+        {
+            public uint dwSize;
+            public uint cntUsage;
+            public uint th32ProcessID;
+            public IntPtr th32DefaultHeapID;
+            public uint th32ModuleID;
+            public uint cntThreads;
+            public uint th32ParentProcessID;
+            public int pcPriClassBase;
+            public uint dwFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string szExeFile;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+
+        [DllImport("kernel32.dll", EntryPoint = "Process32FirstW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool Process32First(IntPtr snapshot, ref ProcessEntry32 entry);
+
+        [DllImport("kernel32.dll", EntryPoint = "Process32NextW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool Process32Next(IntPtr snapshot, ref ProcessEntry32 entry);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr handle);
+
+        /// <summary>枚举「进程 ID → (父进程 ID, 可执行文件名)」，一次快照拿到全表。</summary>
+        internal static Dictionary<int, (int ParentId, string Name)> SnapshotProcessTree()
+        {
+            Dictionary<int, (int ParentId, string Name)> map = new Dictionary<int, (int, string)>();
+            if (!OperatingSystem.IsWindows())
+                return map;
+            IntPtr snapshot = CreateToolhelp32Snapshot(Th32csSnapProcess, 0);
+            if (snapshot == IntPtr.Zero || snapshot == new IntPtr(-1))
+                return map;
+            try
+            {
+                ProcessEntry32 entry = new ProcessEntry32();
+                entry.dwSize = (uint)Marshal.SizeOf(typeof(ProcessEntry32));
+                if (!Process32First(snapshot, ref entry))
+                    return map;
+                do
+                {
+                    map[(int)entry.th32ProcessID] = ((int)entry.th32ParentProcessID, entry.szExeFile ?? "");
+                    entry.dwSize = (uint)Marshal.SizeOf(typeof(ProcessEntry32));
+                }
+                while (Process32Next(snapshot, ref entry));
+            }
+            finally
+            {
+                CloseHandle(snapshot);
+            }
+            return map;
+        }
+
+        /// <summary>可执行文件名是否属于 PCL 启动器（多文件版、单文件版及各种改名产物都算）。</summary>
+        internal static bool IsLauncherProcessName(string name)
+        {
+            string file = (name ?? "").Trim().ToLowerInvariant();
+            if (file.EndsWith(".exe", StringComparison.Ordinal))
+                file = file.Substring(0, file.Length - 4);
+            if (string.IsNullOrEmpty(file))
+                return false;
+            return file.StartsWith("pcl-next", StringComparison.Ordinal)
+                || file.StartsWith("pclnext", StringComparison.Ordinal)
+                || file.StartsWith("pcl-2", StringComparison.Ordinal);
+        }
+
+        #endregion
 
         #endregion
 
@@ -289,13 +610,15 @@ namespace PCL
         /// 每次都会返回同一个「当前最小空闲端口」，EasyTier 起来就会撞 10048（套接字地址只允许使用一次）。
         /// </para>
         /// </summary>
-        public static int FindFreePort(int start = 30000)
+        public static int FindFreePort(int start = 0)
         {
-            int candidate = Math.Max(Math.Max(1024, start), _nextPortCandidate);
+            // 联机设置里的「端口起点」：防火墙 / 路由器映射只放行了某段端口时，让用户把起点改到那一段
+            int basePort = start > 0 ? start : PortStartFromSettings();
+            int candidate = Math.Max(Math.Max(1024, basePort), _nextPortCandidate);
             for (int attempt = 0; attempt < 30000; attempt++)
             {
                 if (candidate >= 65000)
-                    candidate = 30000;
+                    candidate = basePort;
                 if (IsPortFree(candidate))
                 {
                     _nextPortCandidate = candidate + 1;
@@ -304,6 +627,13 @@ namespace PCL
                 candidate++;
             }
             throw new Exception("找不到空闲的 TCP/UDP 端口");
+        }
+
+        /// <summary>联机设置里的端口起点（默认 30000），越界时回落到默认值。</summary>
+        public static int PortStartFromSettings()
+        {
+            int configured = Settings.Get<int>("LinkPortStart");
+            return configured >= 1025 && configured <= 65000 ? configured : 30000;
         }
 
         /// <summary>端口是否同时可绑 TCP 与 UDP（EasyTier 的 listeners 两条都用）。</summary>

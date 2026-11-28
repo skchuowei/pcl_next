@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    CacheCow 缓存读写探针（回归用）。
+    直接把真实的 ResilientCacheStore.cs 编进本工程，所以测的就是线上那份源文件，不是副本。
+    用法：dotnet run -c Release （工程目录在本文件所在处，详见 docs 里的日志核对报告第六节）
+    详见 docs\日志分析-2026-11-22-下载引擎与联机缺陷核对.md 第六节。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>CacheCowProbe</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="..\..\pcl-next\Modules\Base\ResilientCacheStore.cs" Link="ResilientCacheStore.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\MeloongCore\Shared\MeloongCore.csproj" />
+    <PackageReference Include="CacheCow.Client" Version="2.13.1" />
+    <PackageReference Include="CacheCow.Client.FileStore" Version="2.13.1" />
+  </ItemGroup>
+</Project>

@@ -54,13 +54,15 @@ namespace PCL.Core.Link
         };
 
         /// <summary>
-        /// GitHub 下载镜像前缀（空串表示直连）。顺序按 2026-11-20 实测速度排列：
-        /// 云端 Linux 上 GitHub 直连只有 3 KB/s，ghfast 约 120 KB/s。
+        /// GitHub 下载镜像前缀（空串表示直连）。顺序按 2026-11-22 实测速度排列：
+        /// 直连只有 24 KB/s，gh-proxy 约 210 KB/s（6 连接可到 530 KB/s），
+        /// 当日 ghfast 超时、ghproxy.net 返回 500，仍保留在后备位。
         /// </summary>
         public static readonly string[] DownloadPrefixes =
         {
-            "https://ghfast.top/",
             "https://gh-proxy.com/",
+            "https://cdn.gh-proxy.com/",
+            "https://ghfast.top/",
             "",
             "https://ghproxy.net/"
         };

@@ -57,7 +57,11 @@ namespace PCL.Core.Link
             }
 
             private readonly int _listenPort;
-            private readonly int _targetPort;
+            /// <summary>
+            /// 转发目标端口。运行期可改：房主换游戏实例后 MC 端口会变，
+            /// 这里改为每次新连接读当前值，成员不用退出大厅就能进新一局。
+            /// </summary>
+            private volatile int _targetPort;
             private readonly string _secret;
             private readonly Action<string>? _log;
             private readonly TcpListener _listener;
@@ -80,6 +84,23 @@ namespace PCL.Core.Link
             }
 
             public int Port => _listenPort;
+
+            /// <summary>当前转发目标端口；0 表示房主还没开服，任何隧道都不会被转发。</summary>
+            public int TargetPort => _targetPort;
+
+            /// <summary>
+            /// 设置转发目标端口。房主换游戏实例 / 重开世界导致 MC 端口变化时调用；
+            /// 只影响之后建立的新连接，已建连接保持原样（游戏内重新连接即可）。
+            /// </summary>
+            public void SetTargetPort(int port)
+            {
+                if (port < 0 || port > 65535)
+                    throw new ArgumentOutOfRangeException(nameof(port), "端口必须落在 0-65535");
+                int old = _targetPort;
+                _targetPort = port;
+                if (old != port)
+                    _log?.Invoke($"[gate] 转发目标端口 {old} → {port}");
+            }
 
             /// <summary>给已登记成员发一张票；同一成员重复请求会换新票（旧票继续有效到过期）。</summary>
             public (string Ticket, DateTime ExpiresAt) IssueTicket(string machineId)
@@ -278,10 +299,17 @@ namespace PCL.Core.Link
 
             private async Task PipeAsync(TcpClient client, NetworkStream inbound)
             {
+                int targetPort = _targetPort;
+                if (targetPort <= 0)
+                {
+                    _log?.Invoke("[gate] 房主还没有开服（目标端口为 0），本次连接不转发");
+                    try { client.Close(); } catch { /* 忽略 */ }
+                    return;
+                }
                 using TcpClient target = new();
                 try
                 {
-                    await target.ConnectAsync(IPAddress.Loopback, _targetPort).ConfigureAwait(false);
+                    await target.ConnectAsync(IPAddress.Loopback, targetPort).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {

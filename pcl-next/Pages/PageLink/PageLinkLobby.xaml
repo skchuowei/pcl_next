@@ -1,0 +1,295 @@
+<local:MyPageRight
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:PCL"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d" x:Class="PCL.PageLinkLobby"
+    d:DesignWidth="900" d:DesignHeight="760"
+    PanScroll="PanBack">
+    <local:MyScrollViewer x:Name="PanBack" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <Grid x:Name="PanMain" Margin="16,10,16,14">
+
+            <!-- ============== 过渡页：单选项卡 + 启动动画 + 总进度条 ============== -->
+            <Grid x:Name="PanLoading" Visibility="Visible">
+                <StackPanel MaxWidth="760" HorizontalAlignment="Stretch">
+                    <Border Height="32" HorizontalAlignment="Left" CornerRadius="8,8,0,0"
+                            Background="{DynamicResource ColorBrush3}" Padding="20,0">
+                        <TextBlock Text="联机大厅" Foreground="#FFFFFF" FontSize="13" VerticalAlignment="Center" />
+                    </Border>
+                    <local:MyCard Margin="0,-2,0,0">
+                        <!-- 必须整体套一层 StackPanel：MyCard 的内容宿主是单个 Grid，
+                             直接放两个 Grid 会叠在同一格里（进度条、标题、说明混在一起） -->
+                        <StackPanel>
+                            <Grid Margin="25,24,25,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="1*" />
+                                </Grid.ColumnDefinitions>
+                                <local:MyLoading x:Name="LoadAnim" Width="96" Height="96" VerticalAlignment="Center"
+                                                 HorizontalAlignment="Left" Margin="0,0,24,0" />
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock x:Name="LabLoadTitle" Text="正在创建联机大厅" FontSize="17"
+                                               FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="LabLoadDesc" Margin="0,8,0,0" FontSize="13" Opacity="0.75"
+                                               TextWrapping="Wrap" Text="正在准备联机模块…" />
+                                    <TextBlock x:Name="LabLoadPct" Margin="0,10,0,0" FontSize="12"
+                                               Foreground="{DynamicResource ColorBrush3}" Text="0%" />
+                                </StackPanel>
+                            </Grid>
+                            <StackPanel Margin="25,0,25,22">
+                                <Grid>
+                                    <Border x:Name="PanLoadBar" Height="8" CornerRadius="4"
+                                            Background="{DynamicResource ColorBrush7}" />
+                                    <Border x:Name="RectLoadBar" Height="8" CornerRadius="4" Width="0"
+                                            HorizontalAlignment="Left" Background="{DynamicResource ColorBrush3}" />
+                                </Grid>
+                                <TextBlock Margin="0,8,0,0" FontSize="11" Opacity="0.6" TextWrapping="Wrap"
+                                           Text="总进度：创建大厅 → 联机模块就绪 → 建立网络 → 进入大厅" />
+                            </StackPanel>
+                        </StackPanel>
+                    </local:MyCard>
+                    <StackPanel x:Name="PanLoadActions" Orientation="Horizontal" Margin="0,12,0,0" Visibility="Collapsed">
+                        <local:MyButton x:Name="BtnLoadRetry" MinWidth="110" Padding="13,0" Text="重试" ColorType="Highlight" />
+                        <local:MyButton x:Name="BtnLoadBack" MinWidth="110" Padding="13,0" Margin="10,0,0,0" Text="返回联机页" />
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
+
+            <!-- ============== 联机大厅（结构参考 PCL2-CE：左列身份 / 大厅信息 / 大厅操作，右列成员列表） ============== -->
+            <Grid x:Name="PanLobby" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="296" />
+                    <ColumnDefinition Width="1*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="1*" />
+                </Grid.RowDefinitions>
+
+                <local:MyHint x:Name="HintAnnounce" Grid.ColumnSpan="2" Margin="0,0,0,12" Theme="Blue"
+                              Text="联机服务对网络质量要求较高：如果一直连不上，可以让房主重建大厅，或在联机设置里换个中继节点再试。" />
+
+                <!-- 左列：身份 + 大厅信息 + 大厅操作 + 游戏与联机包 -->
+                <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,14,0">
+
+                    <local:MyCard x:Name="CardIdentity" Margin="0,0,0,12">
+                        <Grid Margin="8,8,8,8">
+                            <local:MyListItem x:Name="ItemIdentity" Logo="lucide:user" LogoScale="0.8"
+                                              Title="—" Info="房主" IsHitTestVisible="False" />
+                        </Grid>
+                    </local:MyCard>
+
+                    <local:MyCard x:Name="CardInfo" Margin="0,0,0,12" Title="大厅信息">
+                        <StackPanel Margin="10,34,10,8">
+                            <local:MyListItem x:Name="ItemStatus" Logo="lucide:globe" LogoScale="0.8"
+                                              Title="未连接" IsHitTestVisible="False"
+                                              ToolTip="联机网络状态" />
+                            <local:MyListItem x:Name="ItemPing" Logo="lucide:gauge" LogoScale="0.8"
+                                              Title="—" IsHitTestVisible="False"
+                                              ToolTip="与房主的延迟；房主本机显示「本机」" />
+                            <local:MyListItem x:Name="ItemCode" Logo="lucide:send" LogoScale="0.8"
+                                              Title="—" IsHitTestVisible="False"
+                                              ToolTip="邀请码：发给朋友，对方在联机页「加入房间」里填进来" />
+                            <local:MyListItem x:Name="ItemRole" Logo="lucide:arrow-up-down" LogoScale="0.8"
+                                              Title="加入者" IsHitTestVisible="False"
+                                              ToolTip="你在这次联机里的身份" />
+                            <local:MyListItem x:Name="ItemDuration" Logo="lucide:clock" LogoScale="0.8"
+                                              Title="00:00:00" IsHitTestVisible="False"
+                                              ToolTip="联机时长（从大厅建立时开始计）" />
+                            <local:MyListItem x:Name="ItemHost" Logo="lucide:user" LogoScale="0.8"
+                                              Title="—" IsHitTestVisible="False"
+                                              ToolTip="房主" />
+                        </StackPanel>
+                    </local:MyCard>
+
+                    <local:MyCard x:Name="CardOps" Margin="0,0,0,12" Title="大厅操作">
+                        <StackPanel Margin="10,34,10,8">
+                            <local:MyListItem x:Name="ItemCopyInvite" Type="Clickable" Logo="lucide:copy"
+                                              LogoScale="0.8" Title="复制大厅编号" Info="—" />
+                            <local:MyListItem x:Name="ItemCopyAddress" Type="Clickable" Logo="lucide:copy"
+                                              LogoScale="0.8" Title="复制游戏地址" Visibility="Collapsed" />
+                            <local:MyListItem x:Name="ItemToLaunch" Type="Clickable" Logo="lucide:play"
+                                              LogoScale="0.8" Title="去启动游戏" />
+                            <local:MyListItem x:Name="ItemLeave" Type="Clickable" Logo="lucide:power"
+                                              LogoScale="0.8" Title="退出大厅" />
+                        </StackPanel>
+                    </local:MyCard>
+
+                    <local:MyCard x:Name="CardGame" Margin="0,0,0,12" Title="游戏与联机包">
+                        <StackPanel Margin="12,34,12,10">
+                            <TextBlock x:Name="LabGame" FontSize="13" TextWrapping="Wrap" Text="—" />
+                            <TextBlock x:Name="LabPack" Margin="0,8,0,0" FontSize="12" Opacity="0.8"
+                                       TextWrapping="Wrap" Text="联机包：—" />
+
+                            <Grid x:Name="PanPendingPort" Margin="0,12,0,0" Visibility="Collapsed">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="1*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="LabPendingPort" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource ColorBrush3}" Text="" />
+                                <local:MyButton x:Name="BtnOpenPort" Grid.Column="1" MinWidth="96" Height="30"
+                                                Margin="10,0,0,0" Padding="12,0" Text="立即开放" ColorType="Highlight" />
+                            </Grid>
+
+                            <Grid Margin="0,12,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="1*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <local:MyTextBox x:Name="TextManualPort" FontFamily="Consolas" VerticalAlignment="Center"
+                                                 MaxHeight="28" HintText="自动识别失败时，手动填局域网端口" />
+                                <local:MyButton x:Name="BtnManualPort" Grid.Column="1" MinWidth="82" Margin="8,0,0,0"
+                                                Padding="12,0" Text="手动发布" />
+                            </Grid>
+
+                            <Grid x:Name="PanMakePack" Margin="0,12,0,0" Visibility="Collapsed">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="1*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="LabMakePack" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"
+                                           Opacity="0.8" Text="还没有生成联机包" />
+                                <local:MyButton x:Name="BtnMakePack" Grid.Column="1" MinWidth="120" Height="30"
+                                                Margin="10,0,0,0" Padding="12,0" Text="生成并分发联机包" ColorType="Highlight" />
+                            </Grid>
+
+                            <StackPanel x:Name="PanNoPack" Orientation="Horizontal" Margin="0,12,0,0">
+                                <local:MyButton x:Name="BtnDownloadPack" MinWidth="120" Height="30" Padding="12,0"
+                                                Text="下载并导入" ColorType="Highlight" />
+                                <local:MyButton x:Name="BtnLocalPack" MinWidth="120" Height="30" Padding="12,0"
+                                                Margin="8,0,0,0" Text="选择本地联机包" />
+                            </StackPanel>
+                        </StackPanel>
+                    </local:MyCard>
+
+                </StackPanel>
+
+                <!-- 右列：成员列表（CE 的「大厅成员列表」卡片），点卡片进成员详情 -->
+                <Grid Grid.Row="1" Grid.Column="1">
+
+                    <local:MyCard x:Name="CardMembers" Title="大厅成员列表">
+                        <StackPanel Margin="10,34,10,10">
+                            <TextBlock x:Name="LabMemberHint" FontSize="11" Opacity="0.6"
+                                       TextWrapping="Wrap" Text="点卡片查看详情" />
+                            <WrapPanel x:Name="PanMemberCards" Margin="0,8,0,0" />
+                            <TextBlock x:Name="LabMembersEmpty" Margin="2,6,2,0" FontSize="12" Opacity="0.65"
+                                       TextWrapping="Wrap" Visibility="Collapsed"
+                                       Text="还没有成员接入。把邀请码发给朋友，对方在联机页选「加入房间」填进来就能出现在这里。" />
+                        </StackPanel>
+                    </local:MyCard>
+
+                    <!-- 成员详情（覆盖在成员列表上） -->
+                    <Grid x:Name="PanMemberDetail" Visibility="Collapsed">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="1*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <local:MyButton x:Name="BtnDetailBack" MinWidth="88" Height="27" Padding="10,0"
+                                                HorizontalAlignment="Left" Text="返回列表" ToolTip="回到成员列表" />
+                                <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                    <TextBlock x:Name="LabDetailName" FontSize="15" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="LabDetailRole" FontSize="11" Opacity="0.65" Margin="0,2,0,0" />
+                                </StackPanel>
+                                <TextBlock x:Name="LabDetailPing" Grid.Column="2" FontSize="14" VerticalAlignment="Center" />
+                            </Grid>
+
+                            <!-- 成员状态：只留一眼能读的行，联机包只报状态，下载/导入入口在左侧「游戏与联机包」卡里 -->
+                            <local:MyCard Margin="0,0,0,12" Title="成员状态">
+                                <StackPanel Margin="25,36,25,14">
+                                    <Grid Height="26">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="76" />
+                                            <ColumnDefinition Width="1*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="连接 IP" VerticalAlignment="Center" Opacity="0.85" />
+                                        <TextBlock x:Name="LabDetailIp" Grid.Column="1" FontFamily="Consolas" FontSize="12"
+                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="—" />
+                                        <local:MyButton x:Name="BtnCopyIp" Grid.Column="2" MinWidth="48" Height="24"
+                                                        Padding="8,0" Text="复制" />
+                                    </Grid>
+                                    <Grid Height="26">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="76" />
+                                            <ColumnDefinition Width="1*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="机器识别码" VerticalAlignment="Center" Opacity="0.85" />
+                                        <TextBlock x:Name="LabDetailMachine" Grid.Column="1" FontFamily="Consolas" FontSize="12"
+                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="—" />
+                                    </Grid>
+                                    <Grid Height="26">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="76" />
+                                            <ColumnDefinition Width="1*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="客户端" VerticalAlignment="Center" Opacity="0.85" />
+                                        <TextBlock x:Name="LabDetailVendor" Grid.Column="1" FontSize="12" Opacity="0.8"
+                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="—" />
+                                    </Grid>
+                                    <Grid Height="26">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="76" />
+                                            <ColumnDefinition Width="1*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="游戏" VerticalAlignment="Center" Opacity="0.85" />
+                                        <TextBlock x:Name="LabDetailGame" Grid.Column="1" FontSize="12" Opacity="0.8"
+                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="—" />
+                                    </Grid>
+                                    <Grid Height="26">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="76" />
+                                            <ColumnDefinition Width="1*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="联机实例" VerticalAlignment="Center" Opacity="0.85" />
+                                        <TextBlock x:Name="LabDetailInstance" Grid.Column="1" FontSize="12" Opacity="0.8"
+                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="—" />
+                                    </Grid>
+                                    <Grid Height="26">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="76" />
+                                            <ColumnDefinition Width="1*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="联机包" VerticalAlignment="Center" Opacity="0.85" />
+                                        <TextBlock x:Name="LabDetailPack" Grid.Column="1" FontSize="12" Opacity="0.8"
+                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="—" />
+                                    </Grid>
+                                    <Grid Height="26">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="76" />
+                                            <ColumnDefinition Width="1*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="进服回报" VerticalAlignment="Center" Opacity="0.85" />
+                                        <TextBlock x:Name="LabDetailReport" Grid.Column="1" FontSize="12" Opacity="0.8"
+                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="—" />
+                                    </Grid>
+                                </StackPanel>
+                            </local:MyCard>
+
+                            <local:MyCard Margin="0,0,0,12" Title="延迟情况">
+                                <Grid Margin="25,34,25,16" Height="140">
+                                    <Canvas x:Name="PanChart" ClipToBounds="True">
+                                        <Line X1="0" Y1="110" X2="640" Y2="110" Stroke="{DynamicResource ColorBrushGray6}"
+                                              StrokeThickness="1" />
+                                        <Line X1="0" Y1="55" X2="640" Y2="55" Stroke="{DynamicResource ColorBrushGray7}"
+                                              StrokeThickness="1" />
+                                        <Polyline x:Name="LinePing" Stroke="{DynamicResource ColorBrush3}"
+                                                  StrokeThickness="2" />
+                                    </Canvas>
+                                    <TextBlock x:Name="LabChartEmpty" FontSize="12" Opacity="0.6"
+                                               VerticalAlignment="Center" HorizontalAlignment="Center"
+                                               Text="还没有延迟采样" />
+                                </Grid>
+                            </local:MyCard>
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+            </Grid>
+        </Grid>
+    </local:MyScrollViewer>
+</local:MyPageRight>

@@ -40,6 +40,11 @@ namespace PCL
         /// 端口是否要靠网内发布的 Scaffolding 服务告知加入者（pcl-next 新码与 PCL2-CE 的 U/ 码都是这种）。
         /// </summary>
         public bool PublishPort { get; init; }
+        /// <summary>
+        /// 是否启用 EasyTier 安全模式（Noise 握手 + 节点间独立密钥）。必须双方一致，否则握手直接失败。
+        /// 只有 pcl-next 自研大厅支持：其它大厅的对方客户端不开这个开关。
+        /// </summary>
+        public bool SecureMode { get; init; }
         /// <summary>加密算法；空串表示不显式指定（沿用 EasyTier 默认）。</summary>
         public string EncryptionAlgorithm { get; init; } = "";
         /// <summary>压缩算法；空串表示不显式指定。</summary>
@@ -149,7 +154,10 @@ namespace PCL
         /// <param name="serverPort">房主本机的 MC 服务器端口。</param>
         public static (LobbyTarget Target, string Code) BuildHost(LobbyKind kind, ushort serverPort)
         {
-            if (serverPort == 0)
+            // 端口只在「端口写进码里」的大厅（陶瓦 / 旧数字码）才是必需参数：
+            // pcl-next 与 PCL2-CE 的 Scaffolding 大厅由房主在网内发布端口，
+            // 建房时可以先不知道端口（0），等游戏开局域网后再由 ModLinkSession 发布。
+            if (serverPort == 0 && kind != LobbyKind.PclNext && kind != LobbyKind.PclCeScaffold)
                 throw new ArgumentException("服务器端口不能为 0");
             if (kind == LobbyKind.Terracotta && serverPort < 100)
                 throw new ArgumentException("陶瓦大厅要求服务器端口不小于 100");
@@ -193,7 +201,9 @@ namespace PCL
             }
 
             (string ownName, string ownSecret, string ownPrefix) = ModLinkCodec.NewIdentity();
-            string ownCode = ModLinkCodec.Build(ownName, ownSecret, ownPrefix);
+            // 安全模式只对自研大厅生效：互通大厅的对方客户端不开 Noise 握手，开了就连不上
+            bool secureMode = Settings.Get<bool>("LinkSecureMode");
+            string ownCode = ModLinkCodec.Build(ownName, ownSecret, ownPrefix, secureMode);
             return (new LobbyTarget
             {
                 Kind = LobbyKind.PclNext,
@@ -204,6 +214,7 @@ namespace PCL
                 // 端口不再写进码里，改由房主在网内发布
                 Port = serverPort,
                 PublishPort = true,
+                SecureMode = secureMode,
                 EncryptionAlgorithm = "aes-gcm",
                 OriginalCode = ownCode
             }, ownCode);
@@ -238,6 +249,8 @@ namespace PCL
                     Port = info.Port,
                     // 新码不带端口：加入者要向房主的 Scaffolding 服务问端口
                     PublishPort = info.Port == 0,
+                    // 码尾带 S 才开安全模式：房主开了我们才跟着开，否则握手直接失败
+                    SecureMode = info.SecureMode,
                     EncryptionAlgorithm = "aes-gcm",
                     OriginalCode = text
                 };
