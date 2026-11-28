@@ -7,9 +7,8 @@ namespace PCL.Download;
 /// CurseForge 资源站适配器（dev.4 §2.1 A2）。
 /// <para/>
 /// CurseForge 全部接口都要求 <c>x-api-key</c>，因此本 Provider 的可用性完全由
-/// <see cref="ResourceSigningOptions.CurseForgeApiKey"/> 决定：Key 只来自环境变量
-/// <c>PCL_CURSEFORGE_API_KEY</c>，缺失时 <see cref="IsAvailable"/> 为 false，
-/// 调用方应降级到 <see cref="ModrinthProvider"/> 而不是报错中断（dev.4 §2.1 A4）。
+/// <see cref="ResourceSigningOptions.CurseForgeApiKey"/> 决定：Key 由宿主注入（环境变量或本机注册表），
+/// 缺失时 <see cref="IsAvailable"/> 为 false，调用方应降级到 <see cref="ModrinthProvider"/> 而不是报错中断（dev.4 §2.1 A4）。
 /// </para>
 /// </summary>
 public sealed class CurseForgeProvider : ResourceProviderBase
@@ -37,7 +36,7 @@ public sealed class CurseForgeProvider : ResourceProviderBase
 
     /// <inheritdoc />
     public override string? UnavailableReason =>
-        IsAvailable ? null : $"CurseForge 源未启用（未配置环境变量 {ResourceSigningOptions.CurseForgeKeyEnvironmentVariable}）";
+        IsAvailable ? null : "CurseForge 源未启用（未配置 API Key）";
 
     /// <inheritdoc />
     public override IReadOnlyList<ResourceFingerprintMatch> LookupFingerprints(

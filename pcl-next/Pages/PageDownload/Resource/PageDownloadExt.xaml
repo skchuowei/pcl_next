@@ -1,0 +1,65 @@
+<local:MyPageRight
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:PCL" xmlns:d="http://schemas.microsoft.com/expression/blend/2008" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d" x:Class="PCL.PageDownloadExt"
+    PanScroll="PanBack">
+    <local:MyScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" x:Name="PanBack">
+        <StackPanel Margin="25">
+            <local:MyCard x:Name="PanAlways" Title="搜索扩展" Margin="0,0,0,15">
+                <StackPanel Margin="25,40,25,15">
+                    <Grid Margin="0,0,0,11" HorizontalAlignment="Stretch">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="1.6*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="1*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="1*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="28" />
+                        </Grid.RowDefinitions>
+                        <TextBlock VerticalAlignment="Center" HorizontalAlignment="Left" Text="名称" Margin="0,0,18,0" />
+                        <local:MyTextBox x:Name="TextSearchName" Grid.Column="1" Grid.ColumnSpan="2" />
+                        <TextBlock VerticalAlignment="Center" Grid.Column="4" HorizontalAlignment="Left" Text="等级" Margin="18,0,18,0" />
+                        <local:MyComboBox x:Name="ComboSearchLevel" Grid.Column="5">
+                            <local:MyComboBoxItem Content="全部" Tag="" IsSelected="True" />
+                            <local:MyComboBoxItem Content="L0 声明式" Tag="L0" />
+                            <local:MyComboBoxItem Content="L1 代码级" Tag="L1" />
+                        </local:MyComboBox>
+                    </Grid>
+                    <Grid Margin="0,0,0,6" Height="35">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="1*" />
+                        </Grid.ColumnDefinitions>
+                        <local:MyButton x:Name="BtnSearchRun" Text="刷新索引" MinWidth="140" Padding="13,0" Margin="0,0,20,0" ColorType="Highlight"
+                                        ToolTip="丢弃缓存，重新从官方索引仓读取（每小时由 Actions 生成）" Click="BtnSearchRun_Click" />
+                        <local:MyButton x:Name="BtnSearchTopic" Text="扫描主题" MinWidth="140" Padding="13,0" Margin="0,0,20,0" Grid.Column="1"
+                                        ToolTip="不走索引，直接按 GitHub Topic 实时检索（只读，不可安装）" Click="BtnSearchTopic_Click" />
+                        <local:MyButton x:Name="BtnOpenExt" Text="已安装扩展" MinWidth="120" Padding="13,0" Margin="0,0,20,0" Grid.Column="2"
+                                        ToolTip="前往设置页查看本机已安装的扩展" Click="BtnOpenExt_Click" />
+                        <TextBlock x:Name="LabStatus" Grid.Column="3" VerticalAlignment="Center" FontSize="12" Opacity="0.6"
+                                   TextTrimming="CharacterEllipsis" Text="尚未加载" />
+                    </Grid>
+                </StackPanel>
+            </local:MyCard>
+            <StackPanel x:Name="PanContent">
+                <local:MyHint x:Name="HintStale" Theme="Yellow" HasBorder="True" Visibility="Collapsed" Margin="0,0,0,15" />
+                <local:MyHint x:Name="HintRate" Theme="Yellow" HasBorder="True" Visibility="Collapsed" Margin="0,0,0,15" />
+                <local:MyCard x:Name="CardList" UseAnimation="False">
+                    <StackPanel x:Name="PanList" Margin="12" />
+                </local:MyCard>
+                <TextBlock x:Name="LabEmpty" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,24,0,24"
+                           FontSize="13" Opacity="0.6" TextWrapping="Wrap" TextAlignment="Center"
+                           Text="市场里还没有扩展。&#xa;作者把仓库打上 pclnext-plugin 主题并发一个 .pclnx Release 后，下一小时的索引刷新就会收录。" />
+            </StackPanel>
+            <local:MyCard HorizontalAlignment="Center" VerticalAlignment="Center" SnapsToDevicePixels="True" x:Name="PanLoad" UseAnimation="False" Margin="40,50">
+                <local:MyLoading Text="正在读取扩展索引" Margin="20,20,20,17" x:Name="Load" HorizontalAlignment="Center" VerticalAlignment="Center" ShowProgress="True" />
+            </local:MyCard>
+        </StackPanel>
+    </local:MyScrollViewer>
+</local:MyPageRight>

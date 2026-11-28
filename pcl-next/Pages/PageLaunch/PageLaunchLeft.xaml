@@ -27,6 +27,17 @@
         </Grid.ColumnDefinitions>
         <local:MyButton Grid.Row="3" Grid.Column="2" x:Name="BtnVersion" Height="35" Margin="0,10,10,0" Text="版本选择" IsEnabled="False" />
         <local:MyButton Grid.Row="3" Grid.Column="3" x:Name="BtnMore" Visibility="Collapsed" Height="35" Margin="0,10,10,0" TextPadding="36" Text="版本设置" />
+        <!-- 联机大厅模式：在房间里时，账号区让位给这三个入口（③「使用其他已下载的游戏实例」就是原本的版本选择） -->
+        <local:MyCard x:Name="CardLobby" Grid.Row="1" Grid.ColumnSpan="5" Margin="20,18,20,0" VerticalAlignment="Top"
+                      Visibility="Collapsed" Title="联机大厅">
+            <StackPanel Margin="0,32,0,8">
+                <TextBlock x:Name="LabLobbyState" Margin="14,0,14,10" FontSize="12" TextWrapping="Wrap"
+                           Foreground="{DynamicResource ColorBrushGray2}" Text="联机大厅" />
+                <local:MyButton x:Name="BtnLobbyDownload" Height="32" Margin="12,0,12,6" Text="下载游戏实例" />
+                <local:MyButton x:Name="BtnLobbyUseLink" Height="32" Margin="12,0,12,6" Text="使用以前的联机游戏实例" />
+                <local:MyButton x:Name="BtnLobbyUseOther" Height="32" Margin="12,0,12,6" Text="使用其他已下载的游戏实例" />
+            </StackPanel>
+        </local:MyCard>
         <Grid Grid.ColumnSpan="5" Grid.Row="1" Margin="20,0" x:Name="PanCenter">
             <!-- 完成态：只显示当前账号的大头像与信息 -->
             <!-- 透明背景参与命中测试：对齐社区版 PageLoginProfileSkin 的 PanData，头像周围整块区域悬停即显示按钮 -->

@@ -134,18 +134,40 @@ namespace PCL
             // 统一通行证：LoginNideEmail 为 ¨ 分隔邮箱
             var Nide = Settings.Get<string>("LoginNideEmail") ?? "";
             var NideServer = GetServerDisplay("VersionServerNide", "CacheNideServer");
+            var NideUuids = SplitList("LoginNideUuid");
+            string CacheNideUser = Settings.Get<string>("CacheNideUsername") ?? "";
+            string CacheNideUuid = Settings.Get<string>("CacheNideUuid") ?? "";
+            int NideIndex = 0;
             foreach (var Name in Nide.Split("¨"))
             {
                 if (!string.IsNullOrEmpty(Name.Trim()))
-                    List.Add(new AccountEntry() { Type = ModLaunch.McLoginType.Nide, Name = Name.Trim(), Server = NideServer });
+                {
+                    string Uuid = NideIndex < NideUuids.Count ? NideUuids[NideIndex].Trim() : "";
+                    // 老存档平行列表尚未回写时，对当前缓存账号兜底用 CacheNideUuid。
+                    if (string.IsNullOrEmpty(Uuid) && Name.Trim() == CacheNideUser && !string.IsNullOrEmpty(CacheNideUuid))
+                        Uuid = CacheNideUuid;
+                    List.Add(new AccountEntry() { Type = ModLaunch.McLoginType.Nide, Name = Name.Trim(), Server = NideServer, Uuid = Uuid });
+                }
+                NideIndex++;
             }
             // Authlib：LoginAuthEmail 为 ¨ 分隔邮箱
             var Auth = Settings.Get<string>("LoginAuthEmail") ?? "";
             var AuthServer = GetServerDisplay("VersionServerAuthServer", "CacheAuthServerName");
+            var AuthUuids = SplitList("LoginAuthUuid");
+            string CacheAuthUser = Settings.Get<string>("CacheAuthUsername") ?? "";
+            string CacheAuthUuid = Settings.Get<string>("CacheAuthUuid") ?? "";
+            int AuthIndex = 0;
             foreach (var Name in Auth.Split("¨"))
             {
                 if (!string.IsNullOrEmpty(Name.Trim()))
-                    List.Add(new AccountEntry() { Type = ModLaunch.McLoginType.Auth, Name = Name.Trim(), Server = AuthServer });
+                {
+                    string Uuid = AuthIndex < AuthUuids.Count ? AuthUuids[AuthIndex].Trim() : "";
+                    // 老存档平行列表尚未回写时，对当前缓存账号兜底用 CacheAuthUuid。
+                    if (string.IsNullOrEmpty(Uuid) && Name.Trim() == CacheAuthUser && !string.IsNullOrEmpty(CacheAuthUuid))
+                        Uuid = CacheAuthUuid;
+                    List.Add(new AccountEntry() { Type = ModLaunch.McLoginType.Auth, Name = Name.Trim(), Server = AuthServer, Uuid = Uuid });
+                }
+                AuthIndex++;
             }
             return ApplyDisplayOrder(List);
         }
@@ -264,13 +286,13 @@ namespace PCL
                         }
                     case ModLaunch.McLoginType.Nide:
                         {
-                            PromotePair("LoginNideEmail", "LoginNidePass", Entry.Name, null);
+                            PromotePair("LoginNideEmail", "LoginNidePass", Entry.Name, null, "LoginNideUuid", null);
                             ModMain.FrmLoginNide?.Reload(false);
                             break;
                         }
                     case ModLaunch.McLoginType.Auth:
                         {
-                            PromotePair("LoginAuthEmail", "LoginAuthPass", Entry.Name, null);
+                            PromotePair("LoginAuthEmail", "LoginAuthPass", Entry.Name, null, "LoginAuthUuid", null);
                             ModMain.FrmLoginAuth?.Reload(false);
                             break;
                         }
@@ -283,7 +305,7 @@ namespace PCL
         }
 
         /// <summary>登录（或新建档案确认）后把账号加入对应类型列表首位，同一种登录方式可以保存多个账号。</summary>
-        public static void AddAccount(ModLaunch.McLoginType Type, string Name, string Password = null)
+        public static void AddAccount(ModLaunch.McLoginType Type, string Name, string Password = null, string Uuid = null)
         {
             Name = (Name ?? "").Replace("¨", "").Trim();
             if (string.IsNullOrEmpty(Name))
@@ -296,10 +318,10 @@ namespace PCL
                         Promote("LoginLegacyName", Name);
                         break;
                     case ModLaunch.McLoginType.Nide:
-                        PromotePair("LoginNideEmail", "LoginNidePass", Name, Password);
+                        PromotePair("LoginNideEmail", "LoginNidePass", Name, Password, "LoginNideUuid", Uuid);
                         break;
                     case ModLaunch.McLoginType.Auth:
-                        PromotePair("LoginAuthEmail", "LoginAuthPass", Name, Password);
+                        PromotePair("LoginAuthEmail", "LoginAuthPass", Name, Password, "LoginAuthUuid", Uuid);
                         break;
                 }
                 Settings.Set("LoginType", Type);
@@ -307,6 +329,64 @@ namespace PCL
             catch (Exception ex)
             {
                 Logger.Warn(ex, "保存账号失败：" + Name);
+            }
+        }
+
+        /// <summary>
+        /// 登录成功后按邮箱原地更新该账号持久化的 UUID（不重排账号顺序）。
+        /// 邮箱不存在时追加到列表末尾并补齐空密码 / UUID 槽；三列表长度始终对齐。
+        /// </summary>
+        public static void SetAccountUuid(ModLaunch.McLoginType Type, string Name, string Uuid)
+        {
+            Name = (Name ?? "").Replace("¨", "").Trim();
+            Uuid = (Uuid ?? "").Replace("¨", "").Trim();
+            if (string.IsNullOrEmpty(Name))
+                return;
+            try
+            {
+                string EmailKey, PassKey, UuidKey;
+                switch (Type)
+                {
+                    case ModLaunch.McLoginType.Nide:
+                        EmailKey = "LoginNideEmail"; PassKey = "LoginNidePass"; UuidKey = "LoginNideUuid";
+                        break;
+                    case ModLaunch.McLoginType.Auth:
+                        EmailKey = "LoginAuthEmail"; PassKey = "LoginAuthPass"; UuidKey = "LoginAuthUuid";
+                        break;
+                    default:
+                        return;
+                }
+                var Emails = SplitList(EmailKey).Where(p => !string.IsNullOrEmpty(p.Trim())).ToList();
+                var Passes = SplitList(PassKey);
+                var Uuids = SplitList(UuidKey);
+                int Index = Emails.FindIndex(p => p.Trim() == Name);
+                if (Index < 0)
+                {
+                    Emails.Add(Name);
+                    Passes.Add("");
+                    Uuids.Add(Uuid);
+                }
+                else
+                {
+                    while (Uuids.Count <= Index)
+                        Uuids.Add("");
+                    Uuids[Index] = Uuid;
+                }
+                while (Passes.Count < Emails.Count)
+                    Passes.Add("");
+                while (Uuids.Count < Emails.Count)
+                    Uuids.Add("");
+                while (Passes.Count > Emails.Count)
+                    Passes.RemoveAt(Passes.Count - 1);
+                while (Uuids.Count > Emails.Count)
+                    Uuids.RemoveAt(Uuids.Count - 1);
+                Settings.Set(EmailKey, string.Join("¨", Emails));
+                Settings.Set(PassKey, string.Join("¨", Passes));
+                Settings.Set(UuidKey, string.Join("¨", Uuids));
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "回写账号 UUID 失败：" + Name);
             }
         }
 
@@ -442,11 +522,11 @@ namespace PCL
                         ModMain.FrmLoginLegacy?.Reload(false);
                         break;
                     case ModLaunch.McLoginType.Nide:
-                        RemovePair("LoginNideEmail", "LoginNidePass", Entry.Name);
+                        RemovePair("LoginNideEmail", "LoginNidePass", Entry.Name, "LoginNideUuid");
                         ModMain.FrmLoginNide?.Reload(false);
                         break;
                     case ModLaunch.McLoginType.Auth:
-                        RemovePair("LoginAuthEmail", "LoginAuthPass", Entry.Name);
+                        RemovePair("LoginAuthEmail", "LoginAuthPass", Entry.Name, "LoginAuthUuid");
                         ModMain.FrmLoginAuth?.Reload(false);
                         break;
                 }
@@ -469,33 +549,44 @@ namespace PCL
         }
 
         /// <summary>
-        /// 名称与密码是两个平行的 ¨ 分隔列表：切换账号时必须把同一行的密码一起提到首位，
-        /// 否则「显示的账号」与「实际登录用的密码」会错位（表现为切换后登录失败）。
+        /// 名称、密码与 UUID 是三条平行的 ¨ 分隔列表：切换账号时必须把同一行的密码 / UUID 一起提到首位，
+        /// 否则「显示的账号」与「实际登录用的密码 / 持久化皮肤 UUID」会错位。
         /// </summary>
-        private static void PromotePair(string NameKey, string PasswordKey, string Name, string Password)
+        private static void PromotePair(string NameKey, string PasswordKey, string Name, string Password, string UuidKey = null, string Uuid = null)
         {
             Name = (Name ?? "").Replace("¨", "").Trim();
             if (string.IsNullOrEmpty(Name))
                 return;
             var Names = SplitList(NameKey).Where(p => !string.IsNullOrEmpty(p.Trim())).ToList();
             var Passes = SplitList(PasswordKey);
+            var Uuids = UuidKey is null ? new List<string>() : SplitList(UuidKey);
             int Index = Names.FindIndex(p => p.Trim() == Name);
             string OldPassword = Index >= 0 && Index < Passes.Count ? Passes[Index] : "";
+            string OldUuid = Index >= 0 && Index < Uuids.Count ? Uuids[Index] : "";
             if (Index >= 0)
             {
                 Names.RemoveAt(Index);
                 if (Index < Passes.Count)
                     Passes.RemoveAt(Index);
+                if (Index < Uuids.Count)
+                    Uuids.RemoveAt(Index);
             }
             Names.Insert(0, Name);
             Passes.Insert(0, Password is null ? OldPassword : Password.Replace("¨", "").Trim());
-            // 两个列表长度必须一致，否则下一次按下标取值会错行
+            Uuids.Insert(0, Uuid is null ? OldUuid : Uuid.Replace("¨", "").Trim());
+            // 三个列表长度必须一致，否则下一次按下标取值会错行
             while (Passes.Count < Names.Count)
                 Passes.Add("");
+            while (Uuids.Count < Names.Count)
+                Uuids.Add("");
             while (Passes.Count > Names.Count)
                 Passes.RemoveAt(Passes.Count - 1);
+            while (Uuids.Count > Names.Count)
+                Uuids.RemoveAt(Uuids.Count - 1);
             Settings.Set(NameKey, string.Join("¨", Names));
             Settings.Set(PasswordKey, string.Join("¨", Passes));
+            if (UuidKey is not null)
+                Settings.Set(UuidKey, string.Join("¨", Uuids));
         }
 
         private static List<string> SplitList(string Key)
@@ -504,23 +595,34 @@ namespace PCL
             return Raw.Length == 0 ? new List<string>() : Raw.Split("¨").ToList();
         }
 
-        /// <summary>删除账号时同步删除与之同行的密码，避免邮箱列表与密码列表错位。</summary>
-        private static void RemovePair(string NameKey, string PasswordKey, string Name)
+        /// <summary>删除账号时同步删除与之同行的密码 / UUID，避免邮箱列表与密码 / UUID 列表错位。</summary>
+        private static void RemovePair(string NameKey, string PasswordKey, string Name, string UuidKey = null)
         {
             var Names = SplitList(NameKey);
             var Passes = SplitList(PasswordKey);
+            var Uuids = UuidKey is null ? new List<string>() : SplitList(UuidKey);
             int Index = Names.FindIndex(p => p.Trim() == (Name ?? "").Trim());
             if (Index < 0)
                 return;
             Names.RemoveAt(Index);
             if (Index < Passes.Count)
                 Passes.RemoveAt(Index);
+            if (Index < Uuids.Count)
+                Uuids.RemoveAt(Index);
             Settings.Set(NameKey, string.Join("¨", Names.Where(p => !string.IsNullOrEmpty(p.Trim()))));
             while (Passes.Count < Names.Count)
                 Passes.Add("");
             while (Passes.Count > Names.Count)
                 Passes.RemoveAt(Passes.Count - 1);
             Settings.Set(PasswordKey, string.Join("¨", Passes));
+            if (UuidKey is not null)
+            {
+                while (Uuids.Count < Names.Count)
+                    Uuids.Add("");
+                while (Uuids.Count > Names.Count)
+                    Uuids.RemoveAt(Uuids.Count - 1);
+                Settings.Set(UuidKey, string.Join("¨", Uuids));
+            }
         }
 
         /// <summary>复制账号名称到剪贴板。</summary>

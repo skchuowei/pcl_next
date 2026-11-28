@@ -1151,7 +1151,7 @@ namespace PCL
             ModMain.FrmMain.ShowWindowToTop();
             string Detail = GetAnalyzeResult(IsManualAnalyze);
             // 弹窗选择：查看输出
-            switch (ModMain.MyMsgBox(Detail, IsManualAnalyze ? "错误报告分析结果" : "Minecraft 出现错误", "确定", IsManualAnalyze || DirectFile is null ? "" : "查看输出", IsManualAnalyze ? "" : "导出错误报告", Button2Action: IsManualAnalyze || DirectFile is null ? null : new Action(() => { if (FileUtils.Exists(DirectFile.Value.Key)) { ModBase.StartProcess(DirectFile.Value.Key); } else { string FilePath = ModBase.PathTemp + "Crash.txt"; FileUtils.Write(FilePath, DirectFile.Value.Value.Join(Constants.vbCrLf)); ModBase.StartProcess(FilePath); } })))
+            switch (ModMain.MyMsgBox(Detail, IsManualAnalyze ? "错误报告分析结果" : "Minecraft 出现错误", "确定", IsManualAnalyze || DirectFile is null ? "" : "查看输出", IsManualAnalyze ? "" : "导出错误报告", Button2Action: IsManualAnalyze || DirectFile is null ? null : new Action(() => { if (FileUtils.Exists(DirectFile.Value.Key)) { ModBase.OpenFile(DirectFile.Value.Key); } else { string FilePath = ModBase.PathTemp + "Crash.txt"; FileUtils.Write(FilePath, DirectFile.Value.Value.Join(Constants.vbCrLf)); ModBase.OpenFile(FilePath); } })))
             {
                 case 3:
                     {

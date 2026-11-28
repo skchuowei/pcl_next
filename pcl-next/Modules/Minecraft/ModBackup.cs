@@ -222,6 +222,19 @@ namespace PCL
 
         #region 列表与读取
 
+        /// <summary>清单解析缓存：zip / json 的 (时间戳, 长度) 没变就直接复用，避免每次刷新页面都把全部清单重解析一遍。</summary>
+        private sealed class CacheEntry
+        {
+            public long ZipTicks;
+            public long ZipLength;
+            public long ManifestTicks;
+            public long ManifestLength;
+            public BackupItem Item;
+        }
+
+        private static readonly Dictionary<string, CacheEntry> ItemCache = new Dictionary<string, CacheEntry>(StringComparer.OrdinalIgnoreCase);
+        private static readonly object ItemCacheLock = new object();
+
         /// <summary>列出该实例的全部备份，按时间倒序。</summary>
         public static List<BackupItem> ListBackups(BackupContext Context)
         {
@@ -252,15 +265,32 @@ namespace PCL
         /// <summary>读取单个备份（含清单）。清单缺失时按目录推断类型。</summary>
         private static BackupItem ReadItem(string ZipPath)
         {
+            var Info = FileUtils.GetInfo(ZipPath);
+            long ManifestTicks = 0L, ManifestLength = 0L;
+            var ManifestPath = ZipPath + ".json";
+            if (FileUtils.Exists(ManifestPath))
+            {
+                var ManifestInfo = FileUtils.GetInfo(ManifestPath);
+                ManifestTicks = ManifestInfo.LastWriteTime.Ticks;
+                ManifestLength = ManifestInfo.Length;
+            }
+            lock (ItemCacheLock)
+            {
+                var Cached = ItemCache.TryGetValue(ZipPath, out var Found) ? Found : null;
+                if (Cached is not null
+                    && Cached.ZipTicks == Info.LastWriteTime.Ticks && Cached.ZipLength == Info.Length
+                    && Cached.ManifestTicks == ManifestTicks && Cached.ManifestLength == ManifestLength)
+                    return Cached.Item;
+            }
             var Item = new BackupItem()
             {
                 FilePath = ZipPath,
                 ManifestPath = ZipPath + ".json",
-                CreatedAt = FileUtils.GetInfo(ZipPath).LastWriteTime,
-                Size = FileUtils.GetInfo(ZipPath).Length,
+                CreatedAt = Info.LastWriteTime,
+                Size = Info.Length,
                 InstanceName = "",
                 Scope = BackupScope.Full,
-                Kind = KindFromFolder(Path.GetDirectoryName(ZipPath))
+                Kind = KindFromFolder(System.IO.Path.GetDirectoryName(ZipPath))
             };
             var Manifest = ReadManifest(Item);
             if (Manifest is null)
@@ -268,19 +298,32 @@ namespace PCL
                 // 无清单时按目录降级：只有「整合包」与「还原前」可以安全地按白名单范围还原，
                 // 其余类型（初始 / 完整 / 增量）都是整目录快照。
                 Item.Scope = Item.Kind == BackupKind.Modpack || Item.Kind == BackupKind.PreRestore ? BackupScope.Modpack : BackupScope.Full;
-                return Item;
             }
-            Item.HasManifest = true;
-            Item.Kind = Manifest.Kind;
-            Item.Scope = Manifest.Scope;
-            Item.CreatedAt = Manifest.CreatedAt;
-            Item.Remark = Manifest.Remark;
-            Item.Locked = Manifest.Locked;
-            Item.BaseFile = Manifest.BaseFile;
-            Item.InstanceName = Manifest.InstanceName;
-            Item.Files = Manifest.Files;
-            Item.Deleted = Manifest.Deleted;
-            Item.PackFile = Manifest.PackFile;
+            else
+            {
+                Item.HasManifest = true;
+                Item.Kind = Manifest.Kind;
+                Item.Scope = Manifest.Scope;
+                Item.CreatedAt = Manifest.CreatedAt;
+                Item.Remark = Manifest.Remark;
+                Item.Locked = Manifest.Locked;
+                Item.BaseFile = Manifest.BaseFile;
+                Item.InstanceName = Manifest.InstanceName;
+                Item.Files = Manifest.Files;
+                Item.Deleted = Manifest.Deleted;
+                Item.PackFile = Manifest.PackFile;
+            }
+            lock (ItemCacheLock)
+            {
+                ItemCache[ZipPath] = new CacheEntry()
+                {
+                    ZipTicks = Info.LastWriteTime.Ticks,
+                    ZipLength = Info.Length,
+                    ManifestTicks = ManifestTicks,
+                    ManifestLength = ManifestLength,
+                    Item = Item
+                };
+            }
             return Item;
         }
 
@@ -452,7 +495,8 @@ namespace PCL
                 if (Base is null)
                     throw new OperationCanceledException("当前实例没有可用的基准备份，无法创建增量备份。");
                 var BaseFiles = ResolveSnapshot(Context, Base, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-                var Current = EnumerateFiles(Context, BackupScope.Full, c);
+                Draft.Scope = Base.Scope;
+                var Current = EnumerateFiles(Context, Base.Scope == BackupScope.Modpack ? BackupScope.Modpack : BackupScope.Full, c);
                 foreach (var File in Current)
                 {
                     var Old = BaseFiles.ContainsKey(File.RelativePath) ? BaseFiles[File.RelativePath] : null;
@@ -487,14 +531,15 @@ namespace PCL
                 FilePath = ZipPath,
                 ManifestPath = ZipPath + ".json",
                 Kind = Kind,
-                Scope = Kind == BackupKind.Incremental || Incremental ? BackupScope.Full : Scope,
+                Scope = Kind == BackupKind.Incremental || Incremental ? Draft.Scope : Scope,
                 CreatedAt = Time,
                 Remark = Draft.Remark,
                 Locked = Locked,
                 BaseFile = ResolvedBase,
                 InstanceName = Context.InstanceName,
                 HasManifest = true,
-                Files = Draft.Source
+                Files = Draft.Source,
+                Deleted = Draft.Deleted
             };
             return Draft;
         }
@@ -550,9 +595,41 @@ namespace PCL
             return FinishBackup(Draft, p);
         }
 
-        /// <summary>为整合包安装流程追加「创建初始基准备份」与「留档导入包」两步，失败不阻断安装。</summary>
+        /// <summary>为整合包安装流程追加「创建初始基准备份」与「备份导入包原文件」两步，失败不阻断安装。</summary>
         public static void AppendInitialBackupTask(List<ModLoader.LoaderBase> Loaders, string VersionFolderName, string VersionFolder, string PackAddress = null)
         {
+            // 备份导入包必须排在「最终整理文件」之前：该步骤会删除 versions\<实例>\原始整合包.mrpack，
+            // 排在它后面就只能拿到一个已被删除的路径，导入包备份会永远跳过（还原时提示原文件丢失）。
+            var ImportTask = new ModLoader.LoaderTask<string, string>("备份导入包原文件", (Task) =>
+            {
+                try
+                {
+                    var Context = ContextFromVersionFolder(VersionFolder);
+                    if (FindImportPack(Context) is not null)
+                    {
+                        Logger.Info($"实例 {VersionFolderName} 已备份导入包，跳过");
+                        return;
+                    }
+                    SaveImportPack(Context, PackAddress, Task.CreateCancellationToken(), Task.CreateSyncProgressProvider());
+                }
+                catch (Exception ex)
+                {
+                    if (ex is OperationCanceledException)
+                        throw;
+                    Logger.Warn(ex, $"实例 {VersionFolderName} 备份导入包原文件失败（不影响安装）");
+                }
+            })
+            {
+                ProgressWeight = 1d,
+                // 复制原始整合包（几十到几百 MB）需要时间，显示出来避免任务卡停在 99.x% 像卡死。
+                Show = true
+            };
+            int FinalIndex = Loaders.FindIndex(i => i is not null && string.Equals(i.Name, "最终整理文件", StringComparison.Ordinal));
+            if (FinalIndex >= 0)
+                Loaders.Insert(FinalIndex, ImportTask);
+            else
+                Loaders.Add(ImportTask);
+
             Loaders.Add(new ModLoader.LoaderTask<string, string>("创建初始基准备份", (Task) =>
         {
             try
@@ -575,32 +652,9 @@ namespace PCL
         })
             {
                 ProgressWeight = 2d,
-                Show = false
-            });
-
-            // 留档导入包：整合包备份只保存原始包文件，还原时按它全量重下
-            Loaders.Add(new ModLoader.LoaderTask<string, string>("留档整合包原文件", (Task) =>
-            {
-                try
-                {
-                    var Context = ContextFromVersionFolder(VersionFolder);
-                    if (FindImportPack(Context) is not null)
-                    {
-                        Logger.Info($"实例 {VersionFolderName} 已留档导入包，跳过");
-                        return;
-                    }
-                    SaveImportPack(Context, PackAddress, Task.CreateCancellationToken(), Task.CreateSyncProgressProvider());
-                }
-                catch (Exception ex)
-                {
-                    if (ex is OperationCanceledException)
-                        throw;
-                    Logger.Warn(ex, $"实例 {VersionFolderName} 留档整合包原文件失败（不影响安装）");
-                }
-            })
-            {
-                ProgressWeight = 1d,
-                Show = false
+                // 初始基准包要对整个实例做全量压缩（实测 400 MB 级整合包约 30 s）。隐藏后任务卡会长时间
+                // 表现为「所有步骤都打勾、总进度却停在 99.x%」，用户会以为卡死，故必须显示在步骤列表里。
+                Show = true
             });
         }
 
@@ -615,6 +669,24 @@ namespace PCL
             if (string.IsNullOrEmpty(PackAddress) || !FileUtils.Exists(PackAddress))
             {
                 Logger.Warn($"导入包备份跳过：原始整合包不可用（{PackAddress ?? "null"}）");
+                return null;
+            }
+            // 复制前先确认它是一个可读的 zip：下载中断留下的半截文件即使拷进备份目录也还原不了，
+            // 与其生成一条「导入包备份」让用户点下去才报错，不如当场跳过并留下明确日志。
+            try
+            {
+                using (var Check = ZipFile.OpenRead(PackAddress))
+                {
+                    if (Check.Entries.Count == 0)
+                    {
+                        Logger.Warn($"导入包备份跳过：原始整合包为空（{PackAddress}）");
+                        return null;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, $"导入包备份跳过：原始整合包无法读取（{PackAddress}）");
                 return null;
             }
             string Folder = FolderForKind(Context, BackupKind.Import);
@@ -727,7 +799,9 @@ namespace PCL
             {
                 ["pcln-selfpack.json"] = TempJson
             };
-            foreach (var File in EnumerateFiles(Context, BackupScope.Modpack, c))
+            // 导入包必须是「整包」：只按整合包白名单打包会漏掉 xaero / DistantHorizons / etlan_helper
+            // 这类模组自己的数据目录，以及各种隐藏目录，还原后这些内容就回不来了。
+            foreach (var File in EnumerateFiles(Context, BackupScope.Full, c))
             {
                 c.ThrowIfCancellationRequested();
                 var Full = SafeCombine(Context.ContentRoot, File.RelativePath);
@@ -829,7 +903,7 @@ namespace PCL
 
             Stage?.Invoke("清理该实例的现有内容");
             p?.Set(0.02d);
-            ClearScope(Context, BackupScope.Full, c);
+            ClearScope(Context, BackupScope.Full, c, p, 0.02d, 0.10d);
             p?.Set(0.10d);
 
             Stage?.Invoke("按导入包重新下载并安装（这一步会联网，耗时较长）");
@@ -867,13 +941,31 @@ namespace PCL
             Logger.Info($"已使用备份还原实例 {Context.InstanceName}：{Item.FileName}");
         }
 
+        /// <summary>还原前确认压缩包能打开且至少有一个条目，避免把实例清空后才发现包是坏的。</summary>
+        private static void EnsurePackReadable(string Path, string Label)
+        {
+            try
+            {
+                using (var Archive = ZipFile.OpenRead(Path))
+                {
+                    if (Archive.Entries.Count == 0)
+                        throw new InvalidOperationException("压缩包里没有任何文件");
+                }
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException($"{Label}无效，无法还原：{Path}", ex);
+            }
+        }
+
         /// <summary>阶段：清空该实例的现有内容（按导入包还原的第一步）。</summary>
-        public static void ClearForImportStep(BackupContext Context, BackupItem Item, CancellationToken c)
+        public static void ClearForImportStep(BackupContext Context, BackupItem Item, CancellationToken c, ProgressProvider p = null)
         {
             string Pack = Item.PackFile;
             if (string.IsNullOrEmpty(Pack) || !FileUtils.Exists(Pack))
                 throw new FileNotFoundException("导入包原文件已丢失，无法按整合包还原：" + (Pack ?? "null"));
-            ClearScope(Context, BackupScope.Full, c);
+            EnsurePackReadable(Pack, "导入包");
+            ClearScope(Context, BackupScope.Full, c, p, 0d, 1d);
         }
 
         /// <summary>阶段：按导入包重新下载安装（会联网，耗时由网速决定）。</summary>
@@ -882,6 +974,7 @@ namespace PCL
             string Pack = Item.PackFile;
             if (string.IsNullOrEmpty(Pack) || !FileUtils.Exists(Pack))
                 throw new FileNotFoundException("导入包原文件已丢失，无法按整合包还原：" + (Pack ?? "null"));
+            EnsurePackReadable(Pack, "导入包");
             var Loader = ModModpack.ModpackInstall(Pack, Context.InstanceName);
             while (Loader.State == ModBase.LoadState.Loading || Loader.State == ModBase.LoadState.Waiting)
             {
@@ -921,6 +1014,8 @@ namespace PCL
                 Logger.Info("智能备份已关闭，跳过还原前兜底");
                 return null;
             }
+            // 顺手清掉上一次还原留下的、已经超过 10 分钟的完整兜底（否则每还原一次就多一份整包）
+            try { CleanupStalePreRestore(Context); } catch (Exception ex) { Logger.Warn(ex, "清理超时兜底备份失败"); }
             var Item = Create(Context, BackupKind.PreRestore, BackupScope.Full, "还原前兜底（完整，10 分钟后降级为整合包备份）", false, null, c, p, From, To);
             ScheduleDegradeToModpack(Context, Item);
             return Item;
@@ -932,7 +1027,10 @@ namespace PCL
             if (FullItem is null)
                 return;
             string Folder = Context.BackupRoot;
-            ModBase.RunInThread(() =>
+            // 这里必须用 RunInNewThread 而不是 RunInThread：本方法可能在兜底备份的后台任务线程内被调用，
+            // 而 RunInThread 在后台线程上下文会同步内联执行 Action，lambda 开头的 10 分钟延时 Sleep 会把
+            // 当前任务线程直接挂死（任务一直停在兜底阶段、下一阶段永不启动）。RunInNewThread 总是另起独立线程。
+            ModBase.RunInNewThread(() =>
             {
                 Thread.Sleep(TimeSpan.FromMinutes(PreRestoreThresholdMinutes));
                 try
@@ -944,7 +1042,7 @@ namespace PCL
                     Logger.Info($"降级还原前兜底备份：{FullItem.FileName}");
                     FileUtils.Delete(FullItem.FilePath);
                     FileUtils.Delete(FullItem.ManifestPath);
-                    Create(Context, BackupKind.PreRestore, BackupScope.Modpack, "还原前兜底（整合包范围）", false, null, default, new ProgressProvider(), 0d, 1d);
+                    Create(Context, BackupKind.PreRestore, BackupScope.Modpack, "还原前兜底（整合包范围）", false, null, default, null, 0d, 1d);
                 }
                 catch (Exception ex)
                 {
@@ -992,8 +1090,9 @@ namespace PCL
             }
             else
             {
+                EnsurePackReadable(Item.FilePath, "备份包");
                 double Split = From + (To - From) * 0.25d;
-                ClearScope(Context, Item.Scope, c);
+                ClearScope(Context, Item.Scope, c, p, From, Split);
                 p?.Set(Split);
                 ExtractZip(Item.FilePath, Context.ContentRoot, c, p, Split, To);
             }
@@ -1022,12 +1121,86 @@ namespace PCL
             p?.Set(To);
         }
 
+        /// <summary>
+        /// 检查实例内容里是否有被其他程序占用（独占/拒绝共享）的文件。
+        /// 备份前用来避免「读到一半文件被改写」，还原前用来避免「清空时文件还被游戏占用」。
+        /// 返回值是前若干个相对路径，空列表代表没有占用。
+        /// </summary>
+        public static List<string> FindLockedFiles(BackupContext Context, BackupScope Scope, CancellationToken c,
+            ProgressProvider p = null, double From = 0d, double To = 0d, int MaxReport = 10)
+        {
+            var Locked = new List<string>();
+            int LockedCount = 0;
+            var Files = EnumerateFiles(Context, Scope, c);
+            int Total = Math.Max(1, Files.Count);
+            int Done = 0;
+            foreach (var Entry in Files)
+            {
+                c.ThrowIfCancellationRequested();
+                Done++;
+                var Full = SafeCombine(Context.ContentRoot, Entry.RelativePath);
+                if (Full is null)
+                    continue;
+                try
+                {
+                    // 用「只读 + 允许其他读」打开：能被别的程序独占、或对方没给读共享，就会抛异常。
+                    using (var Stream = new FileStream(Full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    {
+                        // 只探测能否打开，不做任何读写
+                    }
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    LockedCount++;
+                    if (Locked.Count < MaxReport)
+                        Locked.Add(Entry.RelativePath);
+                }
+                if (p is not null && To > From && (Done % 100 == 0 || Done == Total))
+                    p.Set(From + (To - From) * Math.Min(1d, (double)Done / Total));
+            }
+            if (p is not null && To > From)
+                p.Set(To);
+            if (LockedCount > 0)
+                Logger.Warn($"检测到 {LockedCount} 个文件被占用：" + string.Join("、", Locked));
+            return Locked;
+        }
+
+        /// <summary>备份 / 还原前统一做占用检查；有占用就抛异常终止任务。</summary>
+        public static void EnsureNoLockedFiles(BackupContext Context, BackupScope Scope, CancellationToken c, ProgressProvider p = null)
+        {
+            var Locked = FindLockedFiles(Context, Scope, c, p, 0d, 1d);
+            if (Locked.Count == 0)
+                return;
+            throw new InvalidOperationException(
+                "有文件正被其他程序占用（多半是游戏还在运行），请先完全退出游戏再操作。" +
+                "占用文件示例：" + string.Join("、", Locked));
+        }
+
         /// <summary>清空目标范围内的文件，backups 目录与临时目录永不清理。</summary>
-        private static void ClearScope(BackupContext Context, BackupScope Scope, CancellationToken c)
+        private static void ClearScope(BackupContext Context, BackupScope Scope, CancellationToken c, ProgressProvider p = null, double From = 0d, double To = -1d)
         {
             var Root = PathUtils.AddSlashSuffix(Context.ContentRoot);
             if (!DirectoryUtils.Exists(Root))
+            {
+                if (To >= 0d)
+                    p?.Set(To);
                 return;
+            }
+            // 清理阶段按目录/文件条数上报进度：以前这里没有任何回调，界面就会一直停在 0%
+            var Dirs = DirectoryUtils.EnumerateDirectories(Root).ToList();
+            var Files = DirectoryUtils.EnumerateFiles(Root).ToList();
+            int Total = Math.Max(1, Dirs.Count + Files.Count);
+            int Done = 0;
+            double Span = To >= 0d ? Math.Max(0d, To - From) : 0d;
+            void Tick()
+            {
+                Done++;
+                if (p is not null && Span > 0d)
+                {
+                    if (Done % 50 == 0 || Done >= Total)
+                        p.Set(From + Span * Math.Min(1d, (double)Done / Total));
+                }
+            }
             if (Scope == BackupScope.Modpack)
             {
                 foreach (var Folder in ModpackFolders)
@@ -1036,22 +1209,27 @@ namespace PCL
                     var Target = Path.Combine(Root, Folder);
                     if (DirectoryUtils.Exists(Target))
                         DirectoryUtils.Delete(Target, false);
+                    Tick();
                 }
                 foreach (var File in ModpackFiles)
                 {
                     var Target = Path.Combine(Root, File);
                     if (FileUtils.Exists(Target))
                         FileUtils.Delete(Target);
+                    Tick();
                 }
+                if (To >= 0d)
+                    p?.Set(To);
                 return;
             }
-            foreach (var Dir in DirectoryUtils.EnumerateDirectories(Root))
+            foreach (var Dir in Dirs)
             {
                 c.ThrowIfCancellationRequested();
                 string DirName = Path.GetFileName(Dir);
                 if (IsExcludedDirectory(DirName) || Context.IsGlobalRoot && GlobalExcludedDirectoryNames.Contains(DirName))
                 {
                     Logger.Info($"还原时跳过目录：{DirName}");
+                    Tick();
                     continue;
                 }
                 try
@@ -1062,12 +1240,16 @@ namespace PCL
                 {
                     Logger.Warn(ex, "还原前清理目录失败：" + Dir);
                 }
+                Tick();
             }
-            foreach (var FilePath in DirectoryUtils.EnumerateFiles(Root))
+            foreach (var FilePath in Files)
             {
                 c.ThrowIfCancellationRequested();
                 if (IsExcludedFile(Path.GetFileName(FilePath)))
+                {
+                    Tick();
                     continue;
+                }
                 try
                 {
                     FileUtils.Delete(FilePath);
@@ -1076,7 +1258,10 @@ namespace PCL
                 {
                     Logger.Warn(ex, "还原前清理文件失败：" + FilePath);
                 }
+                Tick();
             }
+            if (To >= 0d)
+                p?.Set(To);
         }
 
         /// <endregion>
@@ -1192,12 +1377,12 @@ namespace PCL
                         using (var Output = ZipEntry.Open())
                             Input.CopyTo(Output, 64 * 1024);
                         Added.Add(Entry);
+                        Done += Math.Max(Entry.Size, 1L);
                     }
                     catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                     {
                         Logger.Warn(ex, "文件被占用或无法读取，已跳过：" + Entry.RelativePath);
                     }
-                    Done += Math.Max(Entry.Size, 1L);
                     p?.Set(From + (To - From) * Math.Min(1d, (double)Done / Total));
                 }
             }
@@ -1283,13 +1468,13 @@ namespace PCL
 
         #region 增量基准
 
-        /// <summary>取该实例内最近的、可作为增量基准的完整快照（初始基准 / 完整 zip / 增量链）。</summary>
+        /// <summary>取该实例内最近的完整快照作为增量基准（初始基准 / 完整 zip）。
+        /// 有意不再把「增量自己」当基准：链一旦被删任意一环，整条链都无法还原，且比对会越跑越慢。</summary>
         public static BackupItem FindBase(BackupContext Context)
         {
             return ListBackups(Context)
                 .Where(i => i.HasManifest
-                            && (i.Kind == BackupKind.Initial || i.Kind == BackupKind.FullZip || i.Kind == BackupKind.Incremental)
-                            && i.Scope == BackupScope.Full
+                            && (i.Kind == BackupKind.Initial || i.Kind == BackupKind.FullZip)
                             && i.Files.Count > 0)
                 .OrderByDescending(i => i.CreatedAt)
                 .FirstOrDefault();
@@ -1356,6 +1541,8 @@ namespace PCL
             FileUtils.Delete(Item.FilePath);
             if (FileUtils.Exists(Item.ManifestPath))
                 FileUtils.Delete(Item.ManifestPath);
+            lock (ItemCacheLock)
+                ItemCache.Remove(Item.FilePath);
         }
 
         #endregion

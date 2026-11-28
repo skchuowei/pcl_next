@@ -9,6 +9,12 @@
         <StackPanel Name="PanMain" Margin="25,25,25,10" Grid.IsSharedSizeScope="True">
             <local:MyHint x:Name="PanHint" RelativeSetup="HintSnapshot" Theme="Blue" CanClose="True" Margin="0,0,0,15"
                           Text="快照版 PCL Next 包含尚未正式发布的测试功能，仅限赞助者自己使用。&#xa;请不要随意发给其他人，或是用来制作整合包哦！" />
+            <!-- 联机大厅说明：在房间里时显示在主页。左侧启动页只保留成员需要的操作入口，
+                 长段说明不再挤在账号区里把头像顶下去 -->
+            <local:MyCard x:Name="CardLobbyHome" Margin="0,0,0,15" Title="联机大厅" Visibility="Collapsed">
+                <TextBlock x:Name="LabLobbyHome" Margin="25,36,23,15" FontSize="13.5" TextWrapping="Wrap"
+                           IsHitTestVisible="False" Foreground="{DynamicResource ColorBrush1}" />
+            </local:MyCard>
             <StackPanel x:Name="PanCustom">
             </StackPanel>
             <local:MyCard Margin="0,0,0,15" Title="启动日志" x:Name="PanLog">

@@ -286,6 +286,12 @@ namespace PCL
         public class McInstance
         {
 
+            // 版本继承（A → B → A）会导致 JsonObject 的 getter 逐层递归 new McInstance，
+            // 递归深度不受控时最终是 StackOverflow——这是进程级崩溃，连 catch 都救不回来。
+            // 这里按线程记录当前继承链深度的近似值：只用于拦截病态 JSON，不参与正常判断。
+            [ThreadStatic]
+            private static int _JsonInheritDepth;
+
             public enum McInstanceState
             {
                 Error,
@@ -549,6 +555,11 @@ namespace PCL
                     if (_JsonObject is null)
                     {
                         string Text = JsonText; // 触发 JsonText 的 Get 事件
+                        // 取到 JSON 文本之后才可能进入下面的继承合并（会递归构造父版本），
+                        // 因此在合并前后记账，作为继承链深度护栏。
+                        if (_JsonInheritDepth > 8)
+                            throw new Exception($"版本继承层级过深，疑似存在循环依赖：{Name}");
+                        _JsonInheritDepth += 1;
                         try
                         {
                             _JsonObject = (JObject)Text.DeserializeJson();
@@ -634,8 +645,10 @@ namespace PCL
                         }
                         catch (Exception ex)
                         {
+                            _JsonInheritDepth -= 1;
                             throw new Exception("初始化版本 JSON 时失败（" + (Name ?? "null") + "）", ex);
                         }
+                        _JsonInheritDepth -= 1;
                     }
                     return _JsonObject;
                 }
@@ -2423,14 +2436,19 @@ namespace PCL
             Result.AddRange(McLibNetFilesFromTokens(McLibListGet(Instance, false)));
 
             // 统一通行证文件
-            if (Settings.Get<int>("VersionServerLogin", Instance: Instance) == 3)
+            // 下载口径与启动命令对齐：实例设置（VersionServerLogin=3）或当前全局登录类型为 Nide 任一命中即纳入，
+            // 避免切换到第三方账号后实例覆盖层仍为离线，jar 未下载而启动命令却带 -javaagent 导致 JVM 启动即崩。
+            if (Settings.Get<int>("VersionServerLogin", Instance: Instance) == 3 || Settings.Get<ModLaunch.McLoginType>("LoginType") == ModLaunch.McLoginType.Nide)
             {
                 string TargetFile = ModBase.PathPure.Value + "nide8auth.jar";
                 try
                 {
                     // 测试链接：https://auth.mc-user.com:233/00000000000000000000000000000000/
                     Logger.Info("开始获取统一通行证下载信息");
-                    JObject DownloadInfo = (JObject)ModNet.NetRequestByClientRetry("https://auth.mc-user.com:233/" + Settings.Get<string>("VersionServerNide", Instance: Instance), RequireJson: true).DeserializeJson();
+                    string NideSite = Settings.Get<string>("VersionServerNide", Instance: Instance);
+                    if (string.IsNullOrEmpty(NideSite))
+                        NideSite = Settings.Get<string>("CacheNideServer");
+                    JObject DownloadInfo = (JObject)ModNet.NetRequestByClientRetry("https://auth.mc-user.com:233/" + NideSite, RequireJson: true).DeserializeJson();
                     Result.Add(new ModNet.NetFile(Urls: new[] { "https://login.mc-user.com:233/index/jar" }, LocalPath: TargetFile, Checker: new FileChecker() { Hash = DownloadInfo["jarHash"].ToString() }));
                 }
                 catch (Exception ex)
@@ -2447,15 +2465,16 @@ namespace PCL
             }
 
             // Authlib-Injector 文件
-            if (Settings.Get<int>("VersionServerLogin", Instance: Instance) == 4)
+            // 与启动命令同口径：实例设置（VersionServerLogin=4）或当前全局登录类型为 Auth 任一命中即纳入。
+            if (Settings.Get<int>("VersionServerLogin", Instance: Instance) == 4 || Settings.Get<ModLaunch.McLoginType>("LoginType") == ModLaunch.McLoginType.Auth)
             {
                 string TargetFile = ModBase.PathPure.Value + "authlib-injector.jar";
                 try
                 {
                     Logger.Info("开始获取 Authlib-Injector 下载信息");
-                    JObject DownloadInfo = (JObject)ModNet.NetRequestByClientRetry("https://authlib-injector.yushi.moe/artifact/latest.json", BackupUrl: "https://bmclapi2.bangbang93.com/mirrors/authlib-injector/artifact/latest.json", RequireJson: true).DeserializeJson();
+                    JObject DownloadInfo = (JObject)ModNet.NetRequestByClientRetry("https://authlib-injector.yushi.moe/artifact/latest.json", BackupUrl: ExtRuntime.RewriteMirrorUrl("https://bmclapi2.bangbang93.com/mirrors/authlib-injector/artifact/latest.json"), RequireJson: true).DeserializeJson();
                     string DownloadAddress = DownloadInfo["download_url"].ToString().Replace("bmclapi2.bangbang93.com/mirrors/authlib-injector", "authlib-injector.yushi.moe");
-                    Result.Add(new ModNet.NetFile(new[] { DownloadAddress, DownloadAddress.Replace("authlib-injector.yushi.moe", "bmclapi2.bangbang93.com/mirrors/authlib-injector") }, TargetFile, new FileChecker() { Hash = DownloadInfo["checksums"]["sha256"].ToString() }));
+                    Result.Add(new ModNet.NetFile(new[] { DownloadAddress, ExtRuntime.RewriteMirrorUrl(DownloadAddress.Replace("authlib-injector.yushi.moe", "bmclapi2.bangbang93.com/mirrors/authlib-injector")) }, TargetFile, new FileChecker() { Hash = DownloadInfo["checksums"]["sha256"].ToString() }));
                 }
                 catch (Exception ex)
                 {
@@ -2478,6 +2497,22 @@ namespace PCL
             }
 
             return Result;
+        }
+        /// <summary>
+    /// 库文件缺少下载地址时，按相对路径判断它属于哪个 Maven 仓库根。
+    /// 只按前缀精确匹配，避免把原版 <c>net/minecraft/**</c> 误判成 Forge 的 <c>net/minecraftforge/**</c>。
+    /// </summary>
+        private static string GetLibMavenBase(string RelativeUrl)
+        {
+            if (RelativeUrl.StartsWith("/net/fabricmc/", StringComparison.OrdinalIgnoreCase))
+                return "https://maven.fabricmc.net";
+            if (RelativeUrl.StartsWith("/org/quiltmc/", StringComparison.OrdinalIgnoreCase))
+                return "https://maven.quiltmc.org/repository/release";
+            if (RelativeUrl.StartsWith("/net/minecraftforge/", StringComparison.OrdinalIgnoreCase))
+                return "https://maven.minecraftforge.net";
+            if (RelativeUrl.StartsWith("/net/neoforged/", StringComparison.OrdinalIgnoreCase))
+                return "https://maven.neoforged.net/releases";
+            return "https://libraries.minecraft.net";
         }
         /// <summary>
     /// 将 McLibToken 列表转换为 NetFile。
@@ -2515,7 +2550,7 @@ namespace PCL
                     }
                     if (Token.Url.Contains("maven"))
                     {
-                        string BmclapiUrl = Token.Url.Replace(Token.Url.Substring(0, Token.Url.IndexOfF("maven")), "https://bmclapi2.bangbang93.com/").Replace("maven.fabricmc.net", "maven").Replace("maven.minecraftforge.net", "maven").Replace("maven.neoforged.net/releases", "maven");
+                        string BmclapiUrl = ExtRuntime.RewriteMirrorUrl(Token.Url.Replace(Token.Url.Substring(0, Token.Url.IndexOfF("maven")), "https://bmclapi2.bangbang93.com/").Replace("maven.fabricmc.net", "maven").Replace("maven.minecraftforge.net", "maven").Replace("maven.neoforged.net/releases", "maven"));
                         if (ModDownload.DlSourcePreferMojang)
                         {
                             Urls.Add(BmclapiUrl); // 官方源优先
@@ -2541,12 +2576,15 @@ namespace PCL
                     OptiFineBase = "/maven/com/optifine/" + OptiFineBase;
                     if (OptiFineBase.Contains("_pre"))
                         OptiFineBase = OptiFineBase.Replace("com/optifine/", "com/optifine/preview_");
-                    Urls.Add("https://bmclapi2.bangbang93.com" + OptiFineBase);
+                    Urls.Add(ExtRuntime.RewriteMirrorUrl("https://bmclapi2.bangbang93.com" + OptiFineBase));
                 }
                 else if (Urls.Count <= 2)
                 {
-                    // 普通文件
-                    Urls.AddRange(ModDownload.DlSourceLibraryGet("https://libraries.minecraft.net" + Token.LocalPath.Replace(CustomMcFolder + "libraries", "").Replace(@"\", "/")));
+                    // 普通文件：按路径前缀判断它挂在哪个 Maven 仓库上再反推地址。
+                    // 原实现一律拼 libraries.minecraft.net，但 Fabric / Quilt / Forge / NeoForge 的库
+                    // 不在那台主机上，必然 404（2026-11-22 日志：libraries.minecraft.net/net/fabricmc/sponge-mixin/... 404）。
+                    string RelativeUrl = Token.LocalPath.Replace(CustomMcFolder + "libraries", "").Replace(@"\", "/");
+                    Urls.AddRange(ModDownload.DlSourceLibraryGet(GetLibMavenBase(RelativeUrl) + RelativeUrl));
                 }
                 Result.Add(new ModNet.NetFile(Urls.Distinct(), Token.LocalPath, Checker));
             }

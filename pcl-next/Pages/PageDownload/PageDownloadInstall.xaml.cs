@@ -2003,7 +2003,7 @@ namespace PCL
             }
             // 未配置 API Key 时列表被主动跳过（空列表），应明示原因而非显示「无」或反复报 403。
             if (!ResourceSourceGate.CurseForgeAvailable)
-                return "需要配置 CurseForge API Key";
+                return "需要配置 CurseForge API Key（首次在资源页使用 CurseForge 源时会引导配置）";
             foreach (var Version in ModDownload.DlOptiFabricLoader.Output)
             {
                 if (!IsOptiFabricCompatible(Version, VanillaName))

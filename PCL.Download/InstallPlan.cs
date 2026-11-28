@@ -41,7 +41,7 @@ public enum InstallStepKind
     /// <summary>合并 json + 迁移文件 + 建 Mod / 资源包目录的「安装游戏」任务。</summary>
     InstallGame,
 
-    /// <summary>安装完成后的「下载游戏支持库文件」复合加载器。</summary>
+    /// <summary>安装完成后的「补全游戏依赖库」复合加载器。</summary>
     PostLibraries,
 
     /// <summary>写安装清单（<c>McInstallManifest</c>）的「记录安装清单」任务。</summary>
@@ -177,7 +177,7 @@ public sealed class InstallPlanRequest
 
     /// <summary>
     /// 调用方是否已提供原版版本 json 地址（<c>Request.MinecraftJson</c> 非 <c>Nothing</c>）。
-    /// 为 false 时 VB <c>McDownloadClientLoader</c> 会额外插入「获取原版 json 文件下载地址」任务，
+    /// 为 false 时 VB <c>McDownloadClientLoader</c> 会额外插入「获取游戏版本信息地址」任务，
     /// 因此会影响 <see cref="InstallTaskDescriptor.SubSteps"/> 的骨架，但不影响顶层步骤决策。
     /// P4-B 接线时须由 VB 显式传入；默认 false 与当前 VB 调用最保守的形态一致。
     /// </summary>
@@ -254,13 +254,13 @@ public static class InstallPlanner
         // Fabric API
         if (request.HasFabricApi)
         {
-            steps.Add(new InstallPlanStep(InstallStepKind.FabricApiDownload, "下载 Fabric API", 3, block: false, show: true));
+            steps.Add(new InstallPlanStep(InstallStepKind.FabricApiDownload, "下载依赖项：Fabric API", 3, block: false, show: true));
         }
 
         // OptiFabric
         if (request.HasOptiFabric)
         {
-            steps.Add(new InstallPlanStep(InstallStepKind.OptiFabricDownload, "下载 OptiFabric", 3, block: false, show: true));
+            steps.Add(new InstallPlanStep(InstallStepKind.OptiFabricDownload, "下载依赖项：OptiFabric", 3, block: false, show: true));
         }
 
         // 原版客户端
@@ -309,10 +309,10 @@ public static class InstallPlanner
         }
 
         // 安装游戏（原 LoaderTask，VB 设 Block = True，Show 取默认值 True）
-        steps.Add(new InstallPlanStep(InstallStepKind.InstallGame, "安装游戏", 2, block: true, show: true));
+        steps.Add(new InstallPlanStep(InstallStepKind.InstallGame, "整理游戏文件", 2, block: true, show: true));
 
-        // 下载游戏支持库文件（原 LoaderCombo，VB 仅设 ProgressWeight = 8，其余取默认值）
-        steps.Add(new InstallPlanStep(InstallStepKind.PostLibraries, "下载游戏支持库文件", 8, block: true, show: true));
+        // 补全游戏依赖库（原 LoaderCombo，VB 仅设 ProgressWeight = 8，其余取默认值）
+        steps.Add(new InstallPlanStep(InstallStepKind.PostLibraries, "补全游戏依赖库", 8, block: true, show: true));
 
         // 记录安装清单（原 LoaderTask，VB 仅设 Show = False，其余取默认值）
         steps.Add(new InstallPlanStep(InstallStepKind.RecordManifest, "记录安装清单", 1, block: true, show: false));

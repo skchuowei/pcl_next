@@ -889,7 +889,7 @@ namespace PCL
         public static ModLoader.LoaderTask<int, List<ResourceVersion>> DlOptiFabricLoader = new ModLoader.LoaderTask<int, List<ResourceVersion>>("OptiFabric List Loader", (Task) =>
     {
         // OptiFabric 只存在于 CurseForge（Modrinth 上无此项目，实测 404）。
-        // 未配置 PCL_CURSEFORGE_API_KEY 时直连官方源必然 403，按 ResourceSourceGate 的降级口径
+        // 未配置 CurseForge API Key（环境变量或本机注册表均无）时直连官方源必然 403，按 ResourceSourceGate 的降级口径
         // 直接跳过请求、返回空列表，由 LoadOptiFabricGetError 给出明确提示，避免反复报错刷屏。
         if (!ResourceSourceGate.CurseForgeAvailable)
         {
@@ -980,7 +980,10 @@ namespace PCL
     /// </summary>
         public static IEnumerable<string> DlSourceOrder(IEnumerable<string> OfficialUrls, IEnumerable<string> MirrorUrls)
         {
-            return DlSourcePreferMojang ? OfficialUrls.Union(MirrorUrls) : MirrorUrls.Union(OfficialUrls);
+            // 声明式扩展只允许改写「镜像地址」，官方直链一律不动：
+            // 任何扩展都不能让启动器绕过官方源，也不能把官方地址指向第三方。
+            IEnumerable<string> Mirrors = ExtRuntime.RewriteMirrorUrls(MirrorUrls);
+            return DlSourcePreferMojang ? OfficialUrls.Union(Mirrors) : Mirrors.Union(OfficialUrls);
         }
         /// <summary>
     /// 获取版本列表（而非下载文件）的时候，是否优先使用官方源。
@@ -997,7 +1000,8 @@ namespace PCL
     /// </summary>
         public static IEnumerable<string> DlVersionListOrder(IEnumerable<string> OfficialUrls, IEnumerable<string> MirrorUrls)
         {
-            return DlVersionListPreferMojang ? OfficialUrls.Union(MirrorUrls) : MirrorUrls.Union(OfficialUrls);
+            IEnumerable<string> Mirrors = ExtRuntime.RewriteMirrorUrls(MirrorUrls);
+            return DlVersionListPreferMojang ? OfficialUrls.Union(Mirrors) : Mirrors.Union(OfficialUrls);
         }
 
 
@@ -1032,7 +1036,7 @@ namespace PCL
     /// </summary>
         private static bool IsThirdPartyMaven(string Original)
         {
-            return new[] { "https://maven.fabricmc.net", "https://maven.minecraftforge.net", "https://maven.neoforged.net", "https://repo.spongepowered.org/repository/maven-public" }.Any(k => Original.StartsWith(k, StringComparison.OrdinalIgnoreCase));
+            return new[] { "https://maven.fabricmc.net", "https://maven.minecraftforge.net", "https://maven.neoforged.net", "https://maven.quiltmc.org", "https://repo.spongepowered.org/repository/maven-public" }.Any(k => Original.StartsWith(k, StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>
@@ -1051,11 +1055,12 @@ namespace PCL
                     break;
                 }
             }
-            return "https://bmclapi2.bangbang93.com" + MirrorPrefix + "/" + Rel;
+            // 走扩展镜像改写：未声明镜像时原样返回，行为与之前完全一致
+            return ExtRuntime.RewriteMirrorUrl("https://bmclapi2.bangbang93.com" + MirrorPrefix + "/" + Rel);
         }
 
         /// <summary>maven 仓库里「仓库根之下、制品路径之上」的固定前缀段。</summary>
-        private readonly static string[] RepositoryPrefixes = new[] { "releases/", "snapshots/", "repository/maven-public/" };
+        private readonly static string[] RepositoryPrefixes = new[] { "releases/", "snapshots/", "repository/maven-public/", "repository/release/" };
         /// <summary>
     /// 下载 Launcher 或 Meta 文件。
     /// 不应使用它来获取版本列表（因为它只使用文件下载源设置来决定源顺序）。

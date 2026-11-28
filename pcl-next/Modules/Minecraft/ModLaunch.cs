@@ -97,6 +97,15 @@ namespace PCL
             ModMain.FrmMain.AprilGiveup();
             // 禁止进入版本选择页面（否则就可以在启动中切换 McInstanceSelected 了）
             ModMain.FrmMain.PageStack = ModMain.FrmMain.PageStack.Where(p => p.Page != FormMain.PageType.InstanceSelect).ToList();
+            // 联机成员：启动这一下就把「自动进服」参数塞进去（1.20+ 走 quickPlay，老版本走 server/port）
+            try
+            {
+                ModLinkJoin.TryApplyAutoJoin(CurrentLaunchOptions);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "联机：注入自动进服参数失败");
+            }
             // 实际启动加载器
             McLaunchLoader.Start(Options, IsForceRestart: true);
             return true;
@@ -949,6 +958,12 @@ namespace PCL
             Data.Output.Uuid = Uuid;
             Data.Output.Name = Name;
             Data.Output.Type = Data.Input.Token;
+            // 同步到账号列表的持久化 UUID 平行列表（Validate 不重写当前账号 Cache，
+            // 但账号列表仍需要该 UUID 才能在非当前状态下复用本地皮肤纹理）。
+            if (!string.IsNullOrEmpty(Uuid))
+                ModAccountList.SetAccountUuid(
+                    Data.Input.Token == "Nide" ? McLoginType.Nide : McLoginType.Auth,
+                    Data.Input.UserName, Uuid);
             // 不更改缓存，直接结束
             McLaunchLog("验证登录成功（Validate, " + Data.Input.Token + "）");
         }
@@ -971,6 +986,9 @@ namespace PCL
             Settings.Set("Cache" + Data.Input.Token + "Name", Data.Output.Name);
             Settings.Set("Cache" + Data.Input.Token + "Username", Data.Input.UserName);
             Settings.Set("Cache" + Data.Input.Token + "Pass", Data.Input.Password);
+            ModAccountList.SetAccountUuid(
+                Data.Input.Token == "Nide" ? McLoginType.Nide : McLoginType.Auth,
+                Data.Input.UserName, Data.Output.Uuid);
             McLaunchLog("刷新登录成功（Refresh, " + Data.Input.Token + "）");
         }
         private static bool McLoginRequestLogin(ref ModLoader.LoaderTask<McLoginServer, McLoginResult> Data)
@@ -1046,6 +1064,9 @@ namespace PCL
                 Settings.Set("Cache" + Data.Input.Token + "Name", Data.Output.Name);
                 Settings.Set("Cache" + Data.Input.Token + "Username", Data.Input.UserName);
                 Settings.Set("Cache" + Data.Input.Token + "Pass", Data.Input.Password);
+                ModAccountList.SetAccountUuid(
+                    Data.Input.Token == "Nide" ? McLoginType.Nide : McLoginType.Auth,
+                    Data.Input.UserName, Data.Output.Uuid);
                 McLaunchLog("登录成功（Login, " + Data.Input.Token + "）");
                 return NeedRefresh;
             }
@@ -1625,6 +1646,11 @@ namespace PCL
                 CustomArg = Settings.Get<string>("LaunchAdvanceJvm");
             if (!string.IsNullOrEmpty(CustomArg))
                 CustomArg = ModMain.ArgumentReplace(CustomArg);
+            // 声明式扩展追加的 JVM 参数：模板变量在此统一展开，与启动器内置变量口径一致。
+            // 变量表见 ModMain.ArgumentReplace（{path} / {pcl_version} / {identify} …）。
+            string ExtJvmArg = ExtRuntime.JvmArgs;
+            if (!string.IsNullOrEmpty(ExtJvmArg))
+                CustomArg = (CustomArg ?? "") + " " + ModMain.ArgumentReplace(ExtJvmArg);
 
             // 重新分割字符串并去重
             Args = DeduplicateJavaArguments(SplitJavaArguments(Args.Join(' ').Replace("McEmu= ", "McEmu=") + " " + CustomArg).ToList(), true);
@@ -1632,14 +1658,20 @@ namespace PCL
             // 统一通行证
             if (McLoginLoader.Output.Type == "Nide")
             {
-                Args.Add(@"-javaagent:""${pure_directory}\nide8auth.jar""=""" + Settings.Get<string>("VersionServerNide", Instance: ModMinecraft.McInstanceSelected) + "\"");
+                // 与登录路径同口径：版本独立设置优先，为空回退全局缓存 CacheNideServer。
+                string NideSite = ModMinecraft.McInstanceSelected == null
+                    ? Settings.Get<string>("CacheNideServer")
+                    : Settings.Get<string>("VersionServerNide", Instance: ModMinecraft.McInstanceSelected);
+                Args.Add(@"-javaagent:""${pure_directory}\nide8auth.jar""=""" + NideSite + "\"");
             }
             // Authlib-Injector
             if (McLoginLoader.Output.Type == "Auth")
             {
                 if (McLaunchJavaSelected.Version.Major >= 6)
                     Args.Add("-Djavax.net.ssl.trustStoreType=WINDOWS-ROOT"); // 信任系统根证书（5252#）
-                string Server = Settings.Get<string>("VersionServerAuthServer", Instance: ModMinecraft.McInstanceSelected);
+                // 与登录路径同口径取服务器：版本独立设置 → 全局缓存 CacheAuthServerServer → 默认 LittleSkin，
+                // 避免版本覆盖层未填时 Server 为空导致 Prefetch GET 空 URI（非法请求 URI）崩溃。
+                string Server = ModMinecraft.McAuthServerGet();
                 try
                 {
                     McLaunchLog($"开始 Authlib Injector Prefetch");
@@ -1858,6 +1890,10 @@ namespace PCL
                 CustomArg = Settings.Get<string>("LaunchAdvanceGame");
             if (!string.IsNullOrEmpty(CustomArg))
                 CustomArg = ModMain.ArgumentReplace(CustomArg);
+            // 声明式扩展追加的游戏参数
+            string ExtGameArg = ExtRuntime.GameArgs;
+            if (!string.IsNullOrEmpty(ExtGameArg))
+                CustomArg = (CustomArg ?? "") + " " + ModMain.ArgumentReplace(ExtGameArg);
             Arg += " " + CustomArg;
 
             // 把 OptiFineForgeTweaker 放在参数的末尾
@@ -2744,6 +2780,18 @@ namespace PCL
             }
             Loader.Output = GameProcess;
             McLaunchProcess = GameProcess;
+            // 联机：记录「实际启动」的这个实例（不是版本选择页里选中的那一个），
+            // 房主侧随即开始探测局域网端口并生成联机包，全程后台执行
+            try
+            {
+                ModLinkRuntime.OnGameLaunched(ModMinecraft.McInstanceSelected, GameProcess);
+                // 成员侧：如果这次启动注入了自动进服参数，开始守候「进没进去」，失败时后台分析并回报房主
+                ModLinkJoin.OnGameLaunched(ModMinecraft.McInstanceSelected, GameProcess);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "联机：记录实际启动实例失败");
+            }
 
             // 进程优先级处理
             try

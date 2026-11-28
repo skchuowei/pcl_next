@@ -31,7 +31,7 @@ public class ResourceProviderTests
         Assert.False(provider.IsAvailable);
         Assert.NotNull(provider.UnavailableReason);
         Assert.Contains("CurseForge 源未启用", provider.UnavailableReason!);
-        Assert.Contains(ResourceSigningOptions.CurseForgeKeyEnvironmentVariable, provider.UnavailableReason!);
+        Assert.Contains("API Key", provider.UnavailableReason!);
         Assert.Throws<ResourceProviderUnavailableException>(() => provider.GetProject("238222"));
     }
 

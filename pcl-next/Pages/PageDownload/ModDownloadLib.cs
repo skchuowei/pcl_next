@@ -37,7 +37,7 @@ namespace PCL
             // 下载版本 Json 文件
             if (JsonUrl is null)
             {
-                Loaders.Add(new ModLoader.LoaderTask<string, List<ModNet.NetFile>>("获取原版 json 文件下载地址", (Task) =>
+                Loaders.Add(new ModLoader.LoaderTask<string, List<ModNet.NetFile>>("获取游戏版本信息地址", (Task) =>
         {
             string JsonAddress = Conversions.ToString(ModDownload.DlClientListGet(Id));
             Task.Output = new List<ModNet.NetFile>() { new ModNet.NetFile(ModDownload.DlSourceLauncherOrMetaGet(JsonAddress), VersionFolder + InstanceName + ".json") };
@@ -49,7 +49,7 @@ namespace PCL
             }
             Loaders.Add(new ModNet.LoaderDownload(McDownloadClientJsonName, new List<ModNet.NetFile>() { new ModNet.NetFile(ModDownload.DlSourceLauncherOrMetaGet(JsonUrl ?? ""), VersionFolder + InstanceName + ".json", new FileChecker() { IsJson = true }) }) { ProgressWeight = 3d });
             // 读取 Json 文件并创建实例
-            Loaders.Add(new ModLoader.LoaderTask<string, string>("读取 json 文件", (Task) =>
+            Loaders.Add(new ModLoader.LoaderTask<string, string>("读取游戏版本信息", (Task) =>
     {
         NewInstance = new ModMinecraft.McInstance(VersionFolder);
         NewInstance.Load();
@@ -61,7 +61,7 @@ namespace PCL
 
             // 下载支持库文件
             var LoadersLib = new List<ModLoader.LoaderBase>();
-            LoadersLib.Add(new ModLoader.LoaderTask<string, List<ModNet.NetFile>>("分析原版支持库文件（副加载器）", (Task) =>
+            LoadersLib.Add(new ModLoader.LoaderTask<string, List<ModNet.NetFile>>("分析游戏依赖库（副加载器）", (Task) =>
         {
             Logger.Info($"开始分析原版支持库文件：{VersionFolder}");
             Task.Output = ModMinecraft.McLibNetFilesFromInstance(NewInstance);
@@ -70,12 +70,12 @@ namespace PCL
                 ProgressWeight = 1d,
                 Show = false
             });
-            LoadersLib.Add(new ModNet.LoaderDownload("下载原版支持库文件（副加载器）", new List<ModNet.NetFile>()) { ProgressWeight = 13d, Show = false });
+            LoadersLib.Add(new ModNet.LoaderDownload("下载游戏依赖库（副加载器）", new List<ModNet.NetFile>()) { ProgressWeight = 13d, Show = false });
             Loaders.Add(new ModLoader.LoaderCombo<string>(McDownloadClientLibName, LoadersLib) { Block = false, ProgressWeight = 14d });
 
             // 下载资源文件
             var LoadersAssets = new List<ModLoader.LoaderBase>();
-            LoadersAssets.Add(new ModLoader.LoaderTask<string, List<ModNet.NetFile>>("分析资源文件索引地址（副加载器）", (Task) =>
+            LoadersAssets.Add(new ModLoader.LoaderTask<string, List<ModNet.NetFile>>("分析游戏素材索引（副加载器）", (Task) =>
         {
             try
             {
@@ -102,8 +102,8 @@ namespace PCL
                 ProgressWeight = 1d,
                 Show = false
             });
-            LoadersAssets.Add(new ModNet.LoaderDownload("下载资源文件索引（副加载器）", new List<ModNet.NetFile>()) { ProgressWeight = 3d, Show = false });
-            LoadersAssets.Add(new ModLoader.LoaderTask<string, List<ModNet.NetFile>>("分析所需资源文件（副加载器）", Task =>
+            LoadersAssets.Add(new ModNet.LoaderDownload("下载游戏素材索引（副加载器）", new List<ModNet.NetFile>()) { ProgressWeight = 3d, Show = false });
+            LoadersAssets.Add(new ModLoader.LoaderTask<string, List<ModNet.NetFile>>("分析缺失的游戏素材（副加载器）", Task =>
     {
         ModLoader.LoaderBase argProgressFeed = Task;
         Task.Output = ModMinecraft.McAssetsFixList(NewInstance, true, ref argProgressFeed);
@@ -113,14 +113,14 @@ namespace PCL
                 ProgressWeight = 0.01d,
                 Show = false
             });
-            LoadersAssets.Add(new ModNet.LoaderDownload("下载资源文件（副加载器）", new List<ModNet.NetFile>()) { ProgressWeight = 14d, Show = false });
-            Loaders.Add(new ModLoader.LoaderCombo<string>("下载原版资源文件", LoadersAssets) { Block = false, ProgressWeight = 18d });
+            LoadersAssets.Add(new ModNet.LoaderDownload("下载游戏素材（副加载器）", new List<ModNet.NetFile>()) { ProgressWeight = 14d, Show = false });
+            Loaders.Add(new ModLoader.LoaderCombo<string>("下载游戏资源（音效、材质）", LoadersAssets) { Block = false, ProgressWeight = 18d });
 
             return Loaders;
 
         }
-        private const string McDownloadClientLibName = "下载原版支持库文件";
-        private const string McDownloadClientJsonName = "下载原版 json 文件";
+        private const string McDownloadClientLibName = "下载游戏依赖库";
+        private const string McDownloadClientJsonName = "下载游戏版本信息";
 
         #endregion
 
@@ -709,7 +709,7 @@ pause";
             var Loaders = new List<ModLoader.LoaderBase>();
 
             // 获取下载地址
-            Loaders.Add(new ModLoader.LoaderTask<string, List<ModNet.NetFile>>("获取 OptiFine 主文件下载地址", (Task) =>
+            Loaders.Add(new ModLoader.LoaderTask<string, List<ModNet.NetFile>>("获取 OptiFine 下载地址", (Task) =>
         {
             // 候选源推导已迁至 C#（镜像地址形状 + 官方页解析），「安装」与「另存为」共用这一份
             var Sources = McDownloadOptiFineSources(DownloadInfo, Task);
@@ -719,7 +719,7 @@ pause";
             {
                 ProgressWeight = 8d
             });
-            Loaders.Add(new ModNet.LoaderDownload("下载 OptiFine 主文件", new List<ModNet.NetFile>()) { ProgressWeight = 8d });
+            Loaders.Add(new ModNet.LoaderDownload("下载 OptiFine 安装包", new List<ModNet.NetFile>()) { ProgressWeight = 8d });
             Loaders.Add(new ModLoader.LoaderTask<List<ModNet.NetFile>, bool>("等待原版下载", (Task) =>
         {
             // 等待原版文件下载完成
@@ -757,7 +757,7 @@ pause";
             if (IsNewerVersion)
             {
                 Logger.Info($"检测为新版 OptiFine：{DownloadInfo.Inherit}");
-                Loaders.Add(new ModLoader.LoaderTask<List<ModNet.NetFile>, bool>("安装 OptiFine（方式 A）", (Task) =>
+                Loaders.Add(new ModLoader.LoaderTask<List<ModNet.NetFile>, bool>("安装 OptiFine", (Task) =>
         {
             string BaseMcFolderHome = ModMain.RequestTaskTempFolder(true);
             string BaseMcFolder = BaseMcFolderHome + @".minecraft\";
@@ -818,7 +818,7 @@ pause";
                 Logger.Info($"检测为旧版 OptiFine：{DownloadInfo.Inherit}");
                 // 复制 Jar 文件
                 // 建立 Json 文件
-                Loaders.Add(new ModLoader.LoaderTask<List<ModNet.NetFile>, bool>("安装 OptiFine（方式 B）", (Task) => { try { FileUtils.Copy(McFolder + @"versions\" + DownloadInfo.Inherit + @"\" + DownloadInfo.Inherit + ".jar", VersionFolder + Id + ".jar"); Task.Progress = 0.7d; var InheritInstance = new ModMinecraft.McInstance(McFolder + @"versions\" + DownloadInfo.Inherit); string Json = Download.OptiFineProfile.BuildLegacyProfileJson(new Download.OptiFineLegacyProfile(Id, DownloadInfo.Inherit, DownloadInfo.FileName, DownloadInfo.ReleaseTime, InheritInstance.ReleaseTime.ToString("yyyy'-'MM'-'dd"), InheritInstance.IsOldJson, InheritInstance.IsOldJson ? InheritInstance.JsonObject["minecraftArguments"]?.ToString() : null)); FileUtils.Write(VersionFolder + Id + ".json", Json); } catch (Exception ex) { throw new Exception("安装 OptiFine（方式 B）失败", ex); } }) { ProgressWeight = 1d });
+                Loaders.Add(new ModLoader.LoaderTask<List<ModNet.NetFile>, bool>("安装 OptiFine（旧版）", (Task) => { try { FileUtils.Copy(McFolder + @"versions\" + DownloadInfo.Inherit + @"\" + DownloadInfo.Inherit + ".jar", VersionFolder + Id + ".jar"); Task.Progress = 0.7d; var InheritInstance = new ModMinecraft.McInstance(McFolder + @"versions\" + DownloadInfo.Inherit); string Json = Download.OptiFineProfile.BuildLegacyProfileJson(new Download.OptiFineLegacyProfile(Id, DownloadInfo.Inherit, DownloadInfo.FileName, DownloadInfo.ReleaseTime, InheritInstance.ReleaseTime.ToString("yyyy'-'MM'-'dd"), InheritInstance.IsOldJson, InheritInstance.IsOldJson ? InheritInstance.JsonObject["minecraftArguments"]?.ToString() : null)); FileUtils.Write(VersionFolder + Id + ".json", Json); } catch (Exception ex) { throw new Exception("安装 OptiFine（方式 B）失败", ex); } }) { ProgressWeight = 1d });
             }
 
             return Loaders;
@@ -842,7 +842,7 @@ pause";
                 ProgressWeight = 6d
             });
             // 下载
-            Loaders.Add(new ModNet.LoaderDownload("下载 OptiFine 主文件", new List<ModNet.NetFile>()) { ProgressWeight = 10d, Block = true });
+            Loaders.Add(new ModNet.LoaderDownload("下载 OptiFine 安装包", new List<ModNet.NetFile>()) { ProgressWeight = 10d, Block = true });
             return Loaders;
         }
 
@@ -1366,7 +1366,7 @@ pause";
             // 获取 Forge 下载信息
             if (Info is null)
             {
-                Loaders.Add(new ModLoader.LoaderTask<string, string>($"获取 {LoaderName} 详细信息", (Task) =>
+                Loaders.Add(new ModLoader.LoaderTask<string, string>($"获取 {LoaderName} 版本信息", (Task) =>
         {
             // 获取 Forge 对应 MC 版本列表
             var ForgeLoader = new ModLoader.LoaderTask<string, List<ModDownload.DlForgeVersionEntry>>("McDownloadForgeLoader " + Inherit, ModDownload.DlForgeVersionMain);
@@ -1388,7 +1388,7 @@ pause";
                 });
             }
             // 下载 Forgelike 主文件
-            Loaders.Add(new ModLoader.LoaderTask<string, List<ModNet.NetFile>>($"准备下载 {LoaderName}", (Task) =>
+            Loaders.Add(new ModLoader.LoaderTask<string, List<ModNet.NetFile>>($"准备下载 {LoaderName} 安装包", (Task) =>
         {
             // 添加主文件下载（镜像在前、官方在后）
             var Files = new List<ModNet.NetFile>();
@@ -1410,7 +1410,7 @@ pause";
                 ProgressWeight = 0.5d,
                 Show = false
             });
-            Loaders.Add(new ModNet.LoaderDownload($"下载 {LoaderName} 主文件", new List<ModNet.NetFile>()) { ProgressWeight = 9d });
+            Loaders.Add(new ModNet.LoaderDownload($"下载 {LoaderName} 安装包", new List<ModNet.NetFile>()) { ProgressWeight = 9d });
 
             // 安装（仅在新版安装时需要原版 Jar）
             string CurrentMcFolder = ModMinecraft.McFolderSelected;
@@ -1418,7 +1418,7 @@ pause";
             {
                 Logger.Info($"检测为{(IsNeoForge ? " Neo" : "新版 ")}Forge：{LoaderVersion}");
                 List<ModMinecraft.McLibEntry> Libs = null;
-                Loaders.Add(new ModLoader.LoaderTask<string, List<ModNet.NetFile>>($"分析 {LoaderName} 支持库文件", (Task) =>
+                Loaders.Add(new ModLoader.LoaderTask<string, List<ModNet.NetFile>>($"分析 {LoaderName} 依赖库", (Task) =>
         {
             Task.Output = new List<ModNet.NetFile>();
             ZipArchive Installer = null;
@@ -1490,8 +1490,8 @@ pause";
                 {
                     ProgressWeight = 1d
                 });
-                Loaders.Add(new ModNet.LoaderDownload($"下载 {LoaderName} 支持库文件", new List<ModNet.NetFile>()) { ProgressWeight = 12d });
-                Loaders.Add(new ModLoader.LoaderTask<List<ModNet.NetFile>, bool>($"获取 {LoaderName} 支持库文件", (Task) =>
+                Loaders.Add(new ModNet.LoaderDownload($"下载 {LoaderName} 依赖库", new List<ModNet.NetFile>()) { ProgressWeight = 12d });
+                Loaders.Add(new ModLoader.LoaderTask<List<ModNet.NetFile>, bool>($"整理 {LoaderName} 依赖库", (Task) =>
         {
             #region Forgelike 文件
             foreach (ModMinecraft.McLibEntry LibFile in Libs)
@@ -1541,7 +1541,7 @@ pause";
                     ProgressWeight = 0.1d,
                     Show = false
                 });
-                Loaders.Add(new ModLoader.LoaderTask<bool, bool>(IsNeoForge ? "安装 NeoForge" : "安装 Forge（方式 A）", (Task) =>
+                Loaders.Add(new ModLoader.LoaderTask<bool, bool>(IsNeoForge ? "安装 NeoForge" : "安装 Forge", (Task) =>
         {
             try
             {
@@ -1665,7 +1665,7 @@ pause";
             else
             {
                 Logger.Info($"检测为非新版 Forge：{LoaderVersion}");
-                Loaders.Add(new ModLoader.LoaderTask<List<ModNet.NetFile>, bool>($"安装 {LoaderName}（方式 B）", (Task) =>
+                Loaders.Add(new ModLoader.LoaderTask<List<ModNet.NetFile>, bool>($"安装 {LoaderName}（旧版）", (Task) =>
         {
             ZipArchive Installer = null;
             try
@@ -2085,7 +2085,7 @@ pause";
             var Loaders = new List<ModLoader.LoaderBase>();
 
             // 下载 Json
-            Loaders.Add(new ModLoader.LoaderTask<string, List<ModNet.NetFile>>("获取 Fabric 主文件下载地址", (Task) =>
+            Loaders.Add(new ModLoader.LoaderTask<string, List<ModNet.NetFile>>("获取 Fabric 加载器下载地址", (Task) =>
         {
             var Desc = Download.InstallDownloads.FabricMainFile(FabricVersion, MinecraftName, McFolder);
             Task.Output = new List<ModNet.NetFile>() { new ModNet.NetFile(Desc.Urls, Desc.LocalPath, new FileChecker() { IsJson = Desc.IsJson }) }; // 构造文件请求
@@ -2093,7 +2093,7 @@ pause";
             {
                 ProgressWeight = 0.5d
             });
-            Loaders.Add(new ModNet.LoaderDownload("下载 Fabric 主文件", new List<ModNet.NetFile>()) { ProgressWeight = 2.5d });
+            Loaders.Add(new ModNet.LoaderDownload("下载 Fabric 加载器", new List<ModNet.NetFile>()) { ProgressWeight = 2.5d });
 
             return Loaders;
         }

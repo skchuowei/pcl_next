@@ -12,7 +12,7 @@ public sealed class ResourceProviderRegistry
 {
     /// <summary>CurseForge 不可用时的标准提示文案（UI 可直接展示）。</summary>
     public const string CurseForgeDisabledNotice =
-        "CurseForge 源未启用（未配置环境变量 PCL_CURSEFORGE_API_KEY），已自动改用 Modrinth 源";
+        "CurseForge 源未启用（未配置 API Key），已自动改用 Modrinth 源；首次使用 CurseForge 源时会引导配置并保存到本机";
 
     private readonly Dictionary<ResourcePlatforms, IResourceProvider> _providers = [];
     private readonly IResourceApi? _api;

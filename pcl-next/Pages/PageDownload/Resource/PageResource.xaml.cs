@@ -209,36 +209,54 @@ namespace PCL
         }
 
         /// <summary>
-    /// 未配置 CurseForge API Key 时，在页面上明示降级：显示提示条并禁用源选择器中的 CurseForge 项。
-    /// 源可用性在进程内不会变化，首次加载时处理一次即可。
+    /// 未配置 CurseForge API Key 时在页面上给出提示，并保留 CurseForge 选项可选中：
+    /// 用户第一次带着 CF 源搜索时会引导申请一次，写入注册表后就地生效，之后启动直接读取。
     /// </summary>
         private void ApplySourceAvailability()
         {
             try
             {
-                if (ResourceSourceGate.CurseForgeAvailable)
-                    return;
-                this.HintSource.Text = ResourceSourceGate.DegradationNotice + Constants.vbCrLf + "如需启用，请设置环境变量 PCL_CURSEFORGE_API_KEY 后重启启动器。";
-                this.HintSource.Visibility = Visibility.Visible;
-                bool CurseForgeSelected = false;
+                bool Available = ResourceSourceGate.CurseForgeAvailable;
+                if (Available)
+                {
+                    this.HintSource.Visibility = Visibility.Collapsed;
+                }
+                else
+                {
+                    this.HintSource.Text = ResourceSourceGate.DegradationNotice + Constants.vbCrLf + "第一次选择含 CurseForge 的来源时会引导你申请并保存 API Key（只需一次，之后自动读取）；也可在 设置 → 下载 → 社区资源 中随时配置。";
+                    this.HintSource.Visibility = Visibility.Visible;
+                }
                 foreach (MyComboBoxItem Item in this.ComboSearchSource.Items)
                 {
-                    if (Item.Content?.ToString() == "CurseForge")
+                    // 兼容「CurseForge」「CurseForge（首次需配置 Key）」两种文案
+                    if ((Item.Content?.ToString() ?? "").StartsWith("CurseForge", StringComparison.Ordinal))
                     {
-                        // 必须在改文案前判断选中态：Content 一旦改掉，后续再也匹配不上
-                        CurseForgeSelected = object.ReferenceEquals(this.ComboSearchSource.SelectedItem, Item);
-                        Item.Content = "CurseForge（未启用）";
-                        Item.IsEnabled = false;
+                        Item.Content = Available ? "CurseForge" : "CurseForge（首次需配置 Key）";
+                        Item.IsEnabled = true; // 不再置灰：选中后首次搜索会触发引导
                     }
                 }
-                // 原本选中的是 CurseForge，回退到「全部」（实际只会走 Modrinth）
-                if (CurseForgeSelected)
-                    this.ComboSearchSource.SelectedIndex = 0;
-                Logger.Info("未检测到 CurseForge API Key，资源搜索已降级为仅 Modrinth 源");
+                Logger.Info(Available ? "CurseForge 源可用" : "未检测到 CurseForge API Key，首次使用 CF 源时将引导配置");
             }
             catch (Exception ex)
             {
                 Logger.Warn(ex, "应用资源源可用性提示失败");
+            }
+        }
+
+        /// <summary>
+    /// 本次搜索是否会用到 CurseForge 源（用户选中 CurseForge 或包含它的「全部」）。
+    /// </summary>
+        private bool IsCurseForgeRequested()
+        {
+            try
+            {
+                var Sources = (ResourcePlatforms)Math.Round(ModBase.Val(((dynamic)this.ComboSearchSource.SelectedItem).Tag));
+                return Sources.HasFlagF(ResourcePlatforms.CurseForge);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "判断搜索是否包含 CurseForge 源失败");
+                return false;
             }
         }
 
@@ -354,6 +372,10 @@ namespace PCL
         private void StartNewSearch()
         {
             Page = 0;
+            // 第一次用 CurseForge 源：先引导申请一次并写入注册表；已有 Key（注册表/环境变量）时静默通过
+            if (IsCurseForgeRequested())
+                ResourceSourceGate.EnsureCurseForgeKey();
+            ApplySourceAvailability();
             var argInput = LoaderInput();
             if (Loader.ShouldStart(ref argInput))
                 Storage = new ResourceSearcher.SearchResult(); // 避免连续搜索两次导致 ProjectStorage 引用丢失（#1311）

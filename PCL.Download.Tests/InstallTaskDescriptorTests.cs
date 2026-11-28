@@ -210,12 +210,12 @@ public class InstallTaskDescriptorTests
     [Fact]
     public void 客户端子加载器骨架对齐McDownloadClientLoader()
     {
-        // JsonUrl 未提供时 VB 先插入「获取原版 json 文件下载地址」，共 5 个顶层子加载器
+        // JsonUrl 未提供时 VB 先插入「获取游戏版本信息地址」，共 5 个顶层子加载器
         var subs = Task(FullPlan(), InstallStepKind.Client).SubSteps;
         Assert.Equal(5, subs.Count);
         Assert.Equal(
-            ["获取原版 json 文件下载地址", "下载原版 json 文件", "读取 json 文件",
-             "下载原版支持库文件", "下载原版资源文件"],
+            ["获取游戏版本信息地址", "下载游戏版本信息", "读取游戏版本信息",
+             "下载游戏依赖库", "下载游戏资源（音效、材质）"],
             subs.Select(s => s.Name));
         Assert.All(subs, s => Assert.Null(s.Kind)); // 子加载器不属于顶层步骤
 
@@ -231,7 +231,7 @@ public class InstallTaskDescriptorTests
         Assert.Equal(InstallLoaderKind.Combo, subs[3].LoaderKind);
         Assert.Equal(14, subs[3].ProgressWeight);
         Assert.False(subs[3].Block);
-        Assert.Equal(["分析原版支持库文件（副加载器）", "下载原版支持库文件（副加载器）"],
+        Assert.Equal(["分析游戏依赖库（副加载器）", "下载游戏依赖库（副加载器）"],
             subs[3].SubSteps.Select(s => s.Name));
         Assert.Equal(1, subs[3].SubSteps[0].ProgressWeight);
         Assert.Equal(13, subs[3].SubSteps[1].ProgressWeight);
@@ -241,8 +241,8 @@ public class InstallTaskDescriptorTests
         Assert.Equal(18, subs[4].ProgressWeight);
         Assert.False(subs[4].Block);
         Assert.Equal(
-            ["分析资源文件索引地址（副加载器）", "下载资源文件索引（副加载器）",
-             "分析所需资源文件（副加载器）", "下载资源文件（副加载器）"],
+            ["分析游戏素材索引（副加载器）", "下载游戏素材索引（副加载器）",
+             "分析缺失的游戏素材（副加载器）", "下载游戏素材（副加载器）"],
             subs[4].SubSteps.Select(s => s.Name));
         Assert.Equal([1, 3, 0.01, 14], subs[4].SubSteps.Select(s => s.ProgressWeight));
         Assert.All(subs[4].SubSteps, s => Assert.False(s.Show));
@@ -253,7 +253,7 @@ public class InstallTaskDescriptorTests
     {
         var subs = Task(FullPlan(r => r.HasMinecraftJson = true), InstallStepKind.Client).SubSteps;
         Assert.Equal(4, subs.Count);
-        Assert.DoesNotContain(subs, s => s.Name == "获取原版 json 文件下载地址");
+        Assert.DoesNotContain(subs, s => s.Name == "获取游戏版本信息地址");
     }
 
     [Fact]
@@ -261,8 +261,8 @@ public class InstallTaskDescriptorTests
     {
         var subs = Task(FullPlan(), InstallStepKind.PostLibraries).SubSteps;
         Assert.Equal(2, subs.Count);
-        Assert.Equal("分析游戏支持库文件（副加载器）", subs[0].Name);
-        Assert.Equal("下载游戏支持库文件（副加载器）", subs[1].Name);
+        Assert.Equal("分析游戏依赖库（副加载器）", subs[0].Name);
+        Assert.Equal("补全游戏依赖库（副加载器）", subs[1].Name);
         Assert.Equal([1, 7], subs.Select(s => s.ProgressWeight));
         Assert.All(subs, s => Assert.False(s.Show));
         Assert.Null(Task(FullPlan(), InstallStepKind.PostLibraries).SubStepsSource);

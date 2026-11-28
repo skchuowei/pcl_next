@@ -5,8 +5,8 @@ namespace PCL.Download;
 /// <summary>
 /// 资源站请求的签名与请求头选项（对齐 VB <c>ModSecret.SecretHeadersSign</c>）。
 /// <para/>
-/// 密钥只允许来自环境变量：<see cref="CurseForgeApiKey"/> 由宿主经
-/// <see cref="FromEnvironment"/> 注入，**禁止在任何源码或配置文件里硬编码**。
+/// 密钥由宿主经 <see cref="Default"/> 注入（Windows 启动器为「环境变量 → 本机注册表」，首次使用时引导填写），
+/// **禁止在任何源码或配置文件里硬编码**；CLI 等无宿主场景回退 <see cref="FromEnvironment"/>。
 /// 该对象不落盘、不参与日志输出（日志只输出「已配置 / 未配置」）。
 /// </summary>
 public sealed class ResourceSigningOptions

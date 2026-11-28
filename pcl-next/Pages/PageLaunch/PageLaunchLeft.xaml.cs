@@ -35,6 +35,12 @@ namespace PCL
             this.BtnLaunch.Loaded += (p1, p2) => RefreshButtonsUI();
             this.BtnCancel.Click += (p1, p2) => BtnCancel_Click();
             this.BtnMore.Click += (p1, p2) => BtnMore_Click();
+            // 联机大厅三入口（房间里才显示）
+            this.BtnLobbyDownload.Click += (p1, p2) => BtnLobbyDownload_Click();
+            this.BtnLobbyUseLink.Click += (p1, p2) => BtnLobbyUseLink_Click();
+            this.BtnLobbyUseOther.Click += (p1, p2) => BtnLobbyUseOther_Click();
+            ModLinkSession.Changed += RefreshLobbyCard;
+            ModLinkRuntime.Changed += RefreshLobbyCard;
             // 事件挂在带透明背景的账号容器上（对齐社区版 PageLoginProfileSkin 的 PanData），
             // 头像周围整块区域都参与命中；PanCenter 无背景、空白处不参与命中测试，不能作为事件源
             this.PanAccountCompact.MouseEnter += (p1, p2) => ShowCompactButtons(true);
@@ -67,6 +73,7 @@ namespace PCL
         {
             if (IsLoad)
                 RefreshPage(true, false);
+            RefreshLobbyCard();
 
             this.AprilPosTrans.X = 0d;
             this.AprilPosTrans.Y = 0d;
@@ -1043,6 +1050,30 @@ namespace PCL
                     else if (Entry.Type == ModLaunch.McLoginType.Auth && SkinAuth.State == ModBase.LoadState.Finished)
                         Texture = SkinAuth.Output;
                 }
+                else if (!string.IsNullOrEmpty(Entry.Uuid))
+                {
+                    // 非当前账号：复用已落盘的持久化皮肤纹理（不发起网络请求）。
+                    // 账号存档在登录成功后回写了 UUID，这里按 UUID 查 Index<Type>.ini 得到皮肤 URL，
+                    // 再按与 McSkinDownload 相同的哈希规则定位 Cache\Skin 纹理；缺失则回退默认皮肤。
+                    string Uuid = Entry.Uuid.Replace("-", "");
+                    string SkinType = Entry.Type switch
+                    {
+                        ModLaunch.McLoginType.Ms => "Ms",
+                        ModLaunch.McLoginType.Nide => "Nide",
+                        ModLaunch.McLoginType.Auth => "Auth",
+                        _ => ""
+                    };
+                    if (SkinType != "")
+                    {
+                        string SkinUrl = ModBase.ReadIni(ModBase.PathTemp + @"Cache\Skin\Index" + SkinType + ".ini", Uuid, "");
+                        if (!string.IsNullOrEmpty(SkinUrl))
+                        {
+                            string SkinFile = ModBase.PathTemp + @"Cache\Skin\" + SkinUrl.GetStableHashCode() + ".png";
+                            if (FileUtils.Exists(SkinFile))
+                                Texture = SkinFile;
+                        }
+                    }
+                }
                 // 皮肤文件缺失时退回内置默认皮肤，保证每行都有头像
                 if (string.IsNullOrEmpty(Texture) || (!Texture.StartsWithF(ModBase.PathImage) && !FileUtils.Exists(Texture)))
                 {
@@ -1540,6 +1571,149 @@ namespace PCL
                 return;
             ModMain.FrmMain.PageChange((FormMain.PageStackData)FormMain.PageType.InstanceSelect);
         }
+
+        #region 联机大厅（启动页三入口）
+
+        /// <summary>
+        /// 刷新联机大厅卡：只有成员需要「下载联机包 / 换联机实例」这几个入口，卡片也只在成员状态下显示。
+        /// 房主没有任何可点的项，房间信息与「房主该做什么」的说明统一放到主页，
+        /// 避免长段落挤在窄栏里把账号区顶下去。
+        /// </summary>
+        private void RefreshLobbyCard()
+        {
+            if (this.CardLobby is null)
+                return;
+            bool inRoom = ModLinkSession.IsActive && ModLinkSession.CurrentRole != ModLinkSession.Role.None;
+            bool isHost = ModLinkSession.IsHost;
+            this.CardLobby.Visibility = (inRoom && !isHost).ToVisibility();
+            // 主页的说明卡与这里同源，一并刷新（离开房间时也要让它收起）
+            ModMain.FrmLaunchRight?.RefreshLobbyHome();
+            if (!inRoom || isHost)
+                return;
+            // 角色可能从房主切到成员而卡片被复用，三个入口必须显式恢复可见
+            this.BtnLobbyDownload.Visibility = Visibility.Visible;
+            this.BtnLobbyUseLink.Visibility = Visibility.Visible;
+            this.BtnLobbyUseOther.Visibility = Visibility.Visible;
+            string game = ModLinkRuntime.HasGame
+                ? $"当前联机游戏：{ModLinkRuntime.InstanceName}" + (ModLinkSession.GamePort > 0 ? $"（端口 {ModLinkSession.GamePort}）" : "（等待开局域网）")
+                : "当前联机游戏：还没启动";
+            string role = isHost ? "房主" : "成员";
+            this.LabLobbyState.Text = (string.IsNullOrEmpty(ModLinkSession.RoomNumber)
+                ? $"{role}\n{game}"
+                : $"{role} · 房间 {ModLinkSession.RoomNumber}\n{game}");
+        }
+
+        /// <summary>成员：从房主整包下载，装进联机实例文件夹（走正常导入包流程）。</summary>
+        private void BtnLobbyDownload_Click()
+        {
+            if (ModLinkSession.IsHost)
+                return;
+            this.BtnLobbyDownload.IsEnabled = false;
+            this.LabLobbyState.Text = "正在向房主确认联机包…";
+            // 进度回调必须在界面线程创建，否则跨线程写 TextBlock 会抛异常
+            Progress<double> progress = new Progress<double>(value =>
+            {
+                this.LabLobbyState.Text = $"正在整包下载联机包：{value * 100:0.0}%";
+            });
+            _ = System.Threading.Tasks.Task.Run(async () =>
+            {
+                try
+                {
+                    await ModLinkPack.DownloadAndImportAsync(progress, text =>
+                    {
+                        ModBase.RunInUi(() => this.LabLobbyState.Text = text);
+                    }).ConfigureAwait(false);
+                    ModBase.RunInUi(() =>
+                    {
+                        this.LabLobbyState.Text = "已交给导入包安装流程，装完就能在「使用以前的联机游戏实例」里选它启动。";
+                        this.BtnLobbyDownload.IsEnabled = true;
+                        ModMain.Hint("联机实例正在安装，装完会自动出现在实例列表里", ModMain.HintType.Green);
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn(ex, "联机：启动页下载联机包失败");
+                    ModBase.RunInUi(() =>
+                    {
+                        this.BtnLobbyDownload.IsEnabled = true;
+                        this.LabLobbyState.Text = "下载失败：" + ex.Message;
+                        ModMain.Hint("下载联机包失败：" + ex.Message, ModMain.HintType.Red);
+                    });
+                }
+            });
+        }
+
+        /// <summary>选联机实例文件夹（<c>PCL\Link\Instances</c>）里的游戏来启动。</summary>
+        private void BtnLobbyUseLink_Click()
+        {
+            if (!ModLinkSession.IsActive)
+                return;
+            // 先把当前版本文件夹切到联机实例根，并等文件夹列表重扫完，实例才扫得出来
+            ModLinkPack.EnterLobby();
+            this.LabLobbyState.Text = "正在读取联机实例…";
+            _ = System.Threading.Tasks.Task.Run(async () =>
+            {
+                for (int i = 0; i < 40 && ModMinecraft.McInstanceListLoader.State != ModBase.LoadState.Finished; i++)
+                    await System.Threading.Tasks.Task.Delay(150).ConfigureAwait(false);
+                ModBase.RunInUi(() => PickLinkInstance());
+            });
+        }
+
+        /// <summary>把选中的实例设成当前实例（之后按「启动游戏」即可）。</summary>
+        private void PickLinkInstance()
+        {
+            List<ModMinecraft.McInstance> candidates = new List<ModMinecraft.McInstance>();
+            foreach (List<ModMinecraft.McInstance> list in ModMinecraft.McInstanceList.Values)
+            {
+                foreach (ModMinecraft.McInstance instance in list)
+                {
+                    if (instance is null || string.IsNullOrEmpty(instance.PathVersion))
+                        continue;
+                    if (instance.PathVersion.StartsWith(ModLinkRuntime.InstancesRoot, StringComparison.OrdinalIgnoreCase))
+                        candidates.Add(instance);
+                }
+            }
+            if (candidates.Count == 0)
+            {
+                this.LabLobbyState.Text = "联机实例文件夹里还没有游戏";
+                ModMain.Hint("联机实例文件夹里还没有游戏：房主放出联机包后，点「下载游戏实例」下载即可", ModMain.HintType.Red);
+                return;
+            }
+            if (candidates.Count == 1)
+            {
+                SelectInstance(candidates[0]);
+                ModMain.Hint("已选择联机实例 " + candidates[0].Name + "，点「启动游戏」就能进游戏", ModMain.HintType.Green);
+                return;
+            }
+            // 多个就直接打开版本选择列表让用户挑（当前文件夹已经是联机实例根）
+            ModMain.Hint("联机实例不止一个，已在版本选择里列出，挑一个再启动", ModMain.HintType.Blue);
+            ModMain.FrmMain.PageChange((FormMain.PageStackData)FormMain.PageType.InstanceSelect);
+        }
+
+        private void SelectInstance(ModMinecraft.McInstance instance)
+        {
+            try
+            {
+                instance.Load();
+                ModMinecraft.McInstanceSelected = instance;
+                ModMain.FrmLaunchLeft?.RefreshButtonsUI();
+                RefreshLobbyCard();
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "联机：切换联机实例失败");
+                ModMain.Hint("切换联机实例失败：" + ex.Message, ModMain.HintType.Red);
+            }
+        }
+
+        /// <summary>用其他已下载的游戏实例：就是原本的版本选择（全部版本文件夹都在里面）。</summary>
+        private void BtnLobbyUseOther_Click()
+        {
+            ModMain.FrmMain.PageChange((FormMain.PageStackData)FormMain.PageType.InstanceSelect);
+        }
+
+        #endregion
+
         // 启动按钮
         public void LaunchButtonClick()
         {

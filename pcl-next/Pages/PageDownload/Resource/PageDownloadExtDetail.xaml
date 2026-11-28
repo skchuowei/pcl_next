@@ -1,0 +1,64 @@
+<local:MyPageRight
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:PCL" xmlns:d="http://schemas.microsoft.com/expression/blend/2008" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d" x:Class="PCL.PageDownloadExtDetail"
+    PanScroll="PanBack">
+    <local:MyScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" x:Name="PanBack">
+        <StackPanel Margin="25,25,25,10">
+
+            <local:MyCard Margin="0,0,0,15">
+                <Grid Margin="22,20">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="72" />
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border Width="72" Height="72" VerticalAlignment="Top" SnapsToDevicePixels="True" UseLayoutRounding="True">
+                        <Border.Clip>
+                            <RectangleGeometry Rect="0,0,72,72" RadiusX="8" RadiusY="8" />
+                        </Border.Clip>
+                        <local:MyImage x:Name="ImgLogo" RenderOptions.BitmapScalingMode="HighQuality"
+                                       FallbackSource="pack://application:,,,/images/Icons/NoIcon.png" />
+                    </Border>
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                        <TextBlock x:Name="LabName" FontSize="22" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource ColorBrush1}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="LabDescription" FontSize="12" Margin="0,4,0,0"
+                                   Foreground="{DynamicResource ColorBrushGray3}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="LabMetadata" FontSize="10.5" Margin="0,5,0,0"
+                                   Foreground="{DynamicResource ColorBrushGray4}" TextWrapping="Wrap" />
+                        <WrapPanel x:Name="PanBadges" Margin="0,7,0,0" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="3" Margin="18,0,0,0" VerticalAlignment="Center">
+                        <local:MyButton x:Name="BtnRepository" Text="打开仓库" MinWidth="112" Height="30"
+                                        Margin="0,0,0,8" HorizontalAlignment="Stretch" Click="BtnRepository_Click" />
+                        <local:MyButton x:Name="BtnCopyId" Text="复制 ID" MinWidth="112" Height="30"
+                                        HorizontalAlignment="Stretch" Click="BtnCopyId_Click" />
+                    </StackPanel>
+                </Grid>
+            </local:MyCard>
+
+            <local:MyCard Title="安装" Margin="0,0,0,15">
+                <StackPanel Margin="25,42,25,18">
+                    <TextBlock x:Name="LabInstallHint" TextWrapping="Wrap" LineHeight="20" FontSize="12" Opacity="0.75" />
+                    <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                        <local:MyButton x:Name="BtnInstall" Text="安装此扩展" ColorType="Highlight" MinWidth="140" Padding="13,0" Height="35"
+                                        Click="BtnInstall_Click" />
+                        <local:MyButton x:Name="BtnUninstall" Text="卸载" ColorType="Red" MinWidth="90" Padding="13,0" Height="35"
+                                        Margin="12,0,0,0" Visibility="Collapsed" Click="BtnUninstall_Click" />
+                        <TextBlock x:Name="LabInstallState" VerticalAlignment="Center" Margin="14,0,0,0" FontSize="12" Opacity="0.6" />
+                    </StackPanel>
+                </StackPanel>
+            </local:MyCard>
+
+            <local:MyCard Title="扩展信息" Margin="0,0,0,15">
+                <StackPanel Margin="25,42,25,20">
+                    <TextBlock x:Name="LabInfo" TextWrapping="Wrap" LineHeight="22" FontSize="12" Opacity="0.75" />
+                </StackPanel>
+            </local:MyCard>
+
+        </StackPanel>
+    </local:MyScrollViewer>
+</local:MyPageRight>

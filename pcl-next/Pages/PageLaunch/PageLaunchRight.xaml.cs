@@ -28,6 +28,34 @@ namespace PCL
             this.PanLog.Visibility = ModBase.ModeDebug.ToVisibility();
             // 非正式渠道提示
             this.PanHint.Visibility = (ModBuildChannel.ChannelIsInternal && ModSecret.VersionBranchMain == "Official" && ModSecret.CurrentRank < DonationRank.Rank23 && !Settings.Get<bool>("HintSnapshot")).ToVisibility();
+            RefreshLobbyHome();
+        }
+
+        /// <summary>
+        /// 刷新主页的联机大厅说明卡：在房间里时显示房主 / 成员要做什么。
+        /// <para/>启动页左侧的联机大厅卡在房主状态下没有任何可点的入口，长段说明只会在
+        /// 窄栏里换行、把账号区顶下去，所以说明整体放在主页，左侧只留成员的操作按钮。
+        /// </summary>
+        public void RefreshLobbyHome()
+        {
+            if (this.CardLobbyHome is null)
+                return;
+            bool inRoom = ModLinkSession.IsActive && ModLinkSession.CurrentRole != ModLinkSession.Role.None;
+            this.CardLobbyHome.Visibility = inRoom.ToVisibility();
+            if (!inRoom)
+                return;
+            bool isHost = ModLinkSession.IsHost;
+            string game = ModLinkRuntime.HasGame
+                ? $"当前联机游戏：{ModLinkRuntime.InstanceName}" + (ModLinkSession.GamePort > 0 ? $"（端口 {ModLinkSession.GamePort}）" : "（等待开局域网）")
+                : "当前联机游戏：还没启动";
+            string role = isHost ? "房主" : "成员";
+            string head = string.IsNullOrEmpty(ModLinkSession.RoomNumber)
+                ? role
+                : $"{role} · 房间 {ModLinkSession.RoomNumber}";
+            string tip = isHost
+                ? "你是房主：选好要联机用的游戏实例后，点左侧的「启动游戏」；开局域网后，成员即可加入。"
+                : "你是成员：点左侧的「下载游戏实例」从房主取得联机包，装好后用「使用以前的联机游戏实例」选中它并启动；也可以点「使用其他已下载的游戏实例」直接用本机的实例。";
+            this.LabLobbyHome.Text = $"{head}\n{game}\n\n{tip}";
         }
 
         #region 主页

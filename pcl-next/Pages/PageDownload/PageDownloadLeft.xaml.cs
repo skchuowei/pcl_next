@@ -29,6 +29,7 @@ namespace PCL
             this.ItemResourcePack.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
             this.ItemShader.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
             this.ItemDataPack.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
+            this.ItemExt.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
             if (!ModDownloadPolicy.RestrictMcDownload)
                 return;
             this.ItemInstall.Visibility = Visibility.Collapsed;
@@ -89,6 +90,12 @@ namespace PCL
                         if (ModMain.FrmDownloadDataPack is null)
                             ModMain.FrmDownloadDataPack = new PageDownloadDataPack();
                         return ModMain.FrmDownloadDataPack;
+                    }
+                case FormMain.PageSubType.DownloadExt:
+                    {
+                        if (ModMain.FrmDownloadExt is null)
+                            ModMain.FrmDownloadExt = new PageDownloadExt();
+                        return ModMain.FrmDownloadExt;
                     }
 
                 default:
@@ -226,6 +233,14 @@ namespace PCL
                             ModMain.FrmDownloadDataPack.PageLoaderRestart();
                         }
                         this.ItemDataPack.Checked = true;
+                        break;
+                    }
+                case FormMain.PageSubType.DownloadExt:
+                    {
+                        // 扩展市场不是 MC 资源，没有 ResourceSearcher 缓存要清；
+                        // 让市场页自己重读索引（它会清 GitHub 缓存并按 TTL 重新拉）。
+                        ModMain.FrmDownloadExt?.ReloadFromOutside();
+                        this.ItemExt.Checked = true;
                         break;
                     }
             }

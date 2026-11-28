@@ -254,35 +254,35 @@ public static class InstallTaskDescriptors
 
     /// <summary>
     /// VB <c>McDownloadClientLoader</c>（9–69 行）的子加载器骨架。
-    /// <c>hasMinecraftJson</c> 为 false 时 VB 会额外插入「获取原版 json 文件下载地址」任务。
+    /// <c>hasMinecraftJson</c> 为 false 时 VB 会额外插入「获取游戏版本信息地址」任务。
     /// </summary>
     private static IReadOnlyList<InstallTaskDescriptor> ClientSubSteps(bool hasMinecraftJson)
     {
         var steps = new List<InstallTaskDescriptor>(6);
         if (!hasMinecraftJson)
         {
-            steps.Add(new InstallTaskDescriptor(null, "获取原版 json 文件下载地址",
+            steps.Add(new InstallTaskDescriptor(null, "获取游戏版本信息地址",
                 InstallLoaderKind.Task, 2, block: true, show: false,
                 inputs: ["Id"], outputs: ["List(Of NetFile)"],
                 downloadKinds: [NetFileDescriptorKind.VanillaJson]));
         }
 
-        steps.Add(new InstallTaskDescriptor(null, "下载原版 json 文件",
+        steps.Add(new InstallTaskDescriptor(null, "下载游戏版本信息",
             InstallLoaderKind.Download, 3,
             downloadKinds: [NetFileDescriptorKind.VanillaJson],
             cancel: InstallCancelSemantics.Cooperative));
-        steps.Add(new InstallTaskDescriptor(null, "读取 json 文件",
+        steps.Add(new InstallTaskDescriptor(null, "读取游戏版本信息",
             InstallLoaderKind.Task, 0, show: false,
             inputs: ["VersionFolder"], outputs: ["McInstance"]));
 
         // 支持库复合体：Block = False，权重 14，两个副加载器都不显示
-        steps.Add(new InstallTaskDescriptor(null, "下载原版支持库文件",
+        steps.Add(new InstallTaskDescriptor(null, "下载游戏依赖库",
             InstallLoaderKind.Combo, 14, block: false,
             subSteps: [
-                new InstallTaskDescriptor(null, "分析原版支持库文件（副加载器）",
+                new InstallTaskDescriptor(null, "分析游戏依赖库（副加载器）",
                     InstallLoaderKind.Task, 1, show: false,
                     inputs: ["McInstance"], outputs: ["List(Of NetFile)"]),
-                new InstallTaskDescriptor(null, "下载原版支持库文件（副加载器）",
+                new InstallTaskDescriptor(null, "下载游戏依赖库（副加载器）",
                     InstallLoaderKind.Download, 13, show: false,
                     downloadKinds: [NetFileDescriptorKind.VanillaLibrary],
                     cancel: InstallCancelSemantics.Cooperative),
@@ -291,20 +291,20 @@ public static class InstallTaskDescriptors
             cancel: InstallCancelSemantics.Cooperative));
 
         // 资源复合体：Block = False，权重 18，四个副加载器都不显示
-        steps.Add(new InstallTaskDescriptor(null, "下载原版资源文件",
+        steps.Add(new InstallTaskDescriptor(null, "下载游戏资源（音效、材质）",
             InstallLoaderKind.Combo, 18, block: false,
             subSteps: [
-                new InstallTaskDescriptor(null, "分析资源文件索引地址（副加载器）",
+                new InstallTaskDescriptor(null, "分析游戏素材索引（副加载器）",
                     InstallLoaderKind.Task, 1, show: false,
                     inputs: ["McInstance"], outputs: ["List(Of NetFile)"]),
-                new InstallTaskDescriptor(null, "下载资源文件索引（副加载器）",
+                new InstallTaskDescriptor(null, "下载游戏素材索引（副加载器）",
                     InstallLoaderKind.Download, 3, show: false,
                     downloadKinds: [NetFileDescriptorKind.AssetIndex],
                     cancel: InstallCancelSemantics.Cooperative),
-                new InstallTaskDescriptor(null, "分析所需资源文件（副加载器）",
+                new InstallTaskDescriptor(null, "分析缺失的游戏素材（副加载器）",
                     InstallLoaderKind.Task, 0.01, show: false,
                     inputs: ["McInstance"], outputs: ["List(Of NetFile)"]),
-                new InstallTaskDescriptor(null, "下载资源文件（副加载器）",
+                new InstallTaskDescriptor(null, "下载游戏素材（副加载器）",
                     InstallLoaderKind.Download, 14, show: false,
                     downloadKinds: [NetFileDescriptorKind.AssetObject],
                     cancel: InstallCancelSemantics.Cooperative),
@@ -319,10 +319,10 @@ public static class InstallTaskDescriptors
     private static IReadOnlyList<InstallTaskDescriptor> PostLibrariesSubSteps()
         =>
         [
-            new InstallTaskDescriptor(null, "分析游戏支持库文件（副加载器）",
+            new InstallTaskDescriptor(null, "分析游戏依赖库（副加载器）",
                 InstallLoaderKind.Task, 1, show: false,
                 inputs: ["VersionFolder"], outputs: ["List(Of NetFile)"]),
-            new InstallTaskDescriptor(null, "下载游戏支持库文件（副加载器）",
+            new InstallTaskDescriptor(null, "补全游戏依赖库（副加载器）",
                 InstallLoaderKind.Download, 7, show: false,
                 downloadKinds: [NetFileDescriptorKind.VanillaLibrary],
                 cancel: InstallCancelSemantics.Cooperative),

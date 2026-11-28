@@ -369,7 +369,7 @@ namespace PCL
                 string OverridesFolder = InstallTemp + ArchiveBaseFolder + (OverrideHome == "." || OverrideHome == "./" ? "" : OverrideHome); // #5613
                 if (!PathUtils.IsParentOf(InstallTemp, OverridesFolder))
                     throw new Exception("整合包的 overrides 路径超出了解压目录，请向整合包作者反馈此问题！");
-                InstallLoaders.Add(new ModLoader.LoaderTask<string, int>("解压整合包文件", (Task) =>
+                InstallLoaders.Add(new ModLoader.LoaderTask<string, int>("解压整合包", (Task) =>
         {
             ExtractModpackFiles(InstallTemp, FileAddress, Task.CreateCancellationToken(), Task.CreateSyncProgressProvider(ToPercentage: 0.6d));
             CopyOverrideDirectory(OverridesFolder, VersionFolder, Task);
@@ -647,7 +647,7 @@ namespace PCL
             // 解压
             string InstallTemp = ModMain.RequestTaskTempFolder();
             var InstallLoaders = new List<ModLoader.LoaderBase>();
-            InstallLoaders.Add(new ModLoader.LoaderTask<string, int>("解压整合包文件", (Task) =>
+            InstallLoaders.Add(new ModLoader.LoaderTask<string, int>("解压整合包", (Task) =>
         {
             ExtractModpackFiles(InstallTemp, FileAddress, Task.CreateCancellationToken(), Task.CreateSyncProgressProvider(ToPercentage: 0.5d));
             CopyOverrideDirectory(InstallTemp + ArchiveBaseFolder + "overrides", VersionFolder, Task);
@@ -696,8 +696,29 @@ namespace PCL
             }
             if (FileList.Any())
             {
-                InstallLoaders.Add(new ModNet.LoaderDownload("下载额外文件", FileList) { ProgressWeight = FileList.Count * 1.5d }); // 每个 Mod 需要 1.5s
+                // 原来所有文件挤在一条「下载额外文件」里，看不出到底在下 Mod 还是资源包；
+                // 按目标目录拆成多条阶段，名称直接说明下载内容。
+                foreach (var Group in FileList.GroupBy(File => ModpackDownloadGroup(VersionFolder, File.LocalPath))
+                                               .OrderBy(Group => ModpackDownloadGroupOrder(Group.Key)))
+                {
+                    InstallLoaders.Add(new ModNet.LoaderDownload($"{Group.Key}（{Group.Count()} 个）", Group.ToList()) { ProgressWeight = Group.Count() * 1.5d }); // 每个文件约需 1.5s
+                }
             }
+
+            // 记录整合包覆写文件清单，供安装末尾校验「导入包是否真的导入完整」
+            var OverrideRelativePaths = new List<string>();
+            foreach (var Entry in Archive.Entries)
+            {
+                string EntryName = Entry.FullName.Replace('\\', '/');
+                if (EntryName.EndsWith("/")) continue; // 目录项
+                foreach (string Prefix in new[] { ArchiveBaseFolder + "overrides/", ArchiveBaseFolder + "client-overrides/" })
+                {
+                    if (!EntryName.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                    OverrideRelativePaths.Add(EntryName.Substring(Prefix.Length));
+                    break;
+                }
+            }
+            OverrideRelativePaths = OverrideRelativePaths.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
             // 构造加载器
             var Target = new McComponents(TargetVersion.VanillaName, TargetVersion.ModLoaderVersions);
@@ -711,6 +732,7 @@ namespace PCL
             var Loaders = new List<ModLoader.LoaderBase>();
             Loaders.Add(new ModLoader.LoaderCombo<string>("整合包安装", InstallLoaders) { Show = false, Block = false, ProgressWeight = InstallLoaders.Sum(l => l.ProgressWeight) });
             Loaders.Add(new ModLoader.LoaderCombo<string>("游戏安装", MergeLoaders) { Show = false, ProgressWeight = MergeLoaders.Sum(l => l.ProgressWeight) });
+            Loaders.Add(ModpackVerifyLoader(VersionFolder, FileAddress, ArchiveBaseFolder, FileList, OverrideRelativePaths));
             Loaders.Add(new ModLoader.LoaderTask<string, string>("最终整理文件", (Task) =>
         {
             // 留存整合包来源信息（实例设置概览页在线工程卡的数据来源）
@@ -763,6 +785,147 @@ namespace PCL
             return Loader;
         }
 
+        /// <summary>
+        /// 按整合包内文件的目标目录生成可读的下载阶段名。
+        /// </summary>
+        private static string ModpackDownloadGroup(string VersionFolder, string LocalPath)
+        {
+            string Top = Path.GetRelativePath(VersionFolder, LocalPath)
+                .Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries)
+                .FirstOrDefault()?.ToLowerInvariant() ?? "";
+            switch (Top)
+            {
+                case "mods":
+                    return "下载 Mod";
+                case "resourcepacks":
+                    return "下载资源包";
+                case "shaderpacks":
+                    return "下载光影包";
+                case "saves":
+                    return "下载存档";
+                case "config":
+                case "defaultconfigs":
+                case "kubejs":
+                case "scripts":
+                    return "下载整合包配置";
+                default:
+                    return "下载其他文件";
+            }
+        }
+
+        /// <summary>固定下载阶段的展示顺序：先 Mod，再资源包 / 光影 / 存档 / 配置，最后其他文件。</summary>
+        private static int ModpackDownloadGroupOrder(string Group)
+        {
+            switch (Group)
+            {
+                case "下载 Mod":
+                    return 0;
+                case "下载资源包":
+                    return 1;
+                case "下载光影包":
+                    return 2;
+                case "下载存档":
+                    return 3;
+                case "下载整合包配置":
+                    return 4;
+                default:
+                    return 5;
+            }
+        }
+
+        /// <summary>
+        /// 安装末尾的完整校验：覆写文件是否导入成功、包内文件（Mod 等）的 Hash 是否有效、
+        /// 原版依赖库与资源是否齐全。缺失或损坏的内容会自动重新下载，覆写文件则从原始整合包补回。
+        /// </summary>
+        private static ModLoader.LoaderCombo<string> ModpackVerifyLoader(string VersionFolder, string FileAddress, string ArchiveBaseFolder, List<ModNet.NetFile> FileList, List<string> OverrideRelativePaths)
+        {
+            var Loaders = new List<ModLoader.LoaderBase>();
+
+            // 覆写文件：检查 overrides / client-overrides 是否真的落到了实例目录
+            Loaders.Add(new ModLoader.LoaderTask<string, int>("校验导入包文件", (Task) =>
+            {
+                if (!FileUtils.Exists(FileAddress))
+                {
+                    Logger.Warn("原始整合包已不存在，跳过覆写文件校验");
+                    Task.Progress = 1d;
+                    return;
+                }
+                int Restored = 0;
+                int Missing = 0;
+                using (var Archive = FileUtils.OpenZip(FileAddress))
+                {
+                    for (int i = 0; i < OverrideRelativePaths.Count; i++)
+                    {
+                        if (Task.IsCanceled) throw new OperationCanceledException();
+                        string Relative = OverrideRelativePaths[i];
+                        string Target = Path.Combine(VersionFolder, Relative.Replace('/', '\\'));
+                        if (PathUtils.IsParentOf(VersionFolder, Target) && !FileUtils.Exists(Target))
+                        {
+                            ZipArchiveEntry Entry = Archive.GetEntry(ArchiveBaseFolder + "client-overrides/" + Relative)
+                                                  ?? Archive.GetEntry(ArchiveBaseFolder + "overrides/" + Relative);
+                            if (Entry is null)
+                            {
+                                Missing += 1;
+                                Logger.Warn($"导入包文件缺失且无法从原始整合包恢复：{Relative}");
+                            }
+                            else
+                            {
+                                try
+                                {
+                                    DirectoryUtils.Create(Path.GetDirectoryName(Target));
+                                    Entry.ExtractToFile(Target, true);
+                                    Restored += 1;
+                                    Logger.Info($"已从原始整合包补回覆写文件：{Relative}");
+                                }
+                                catch (Exception ex)
+                                {
+                                    Missing += 1;
+                                    Logger.Warn(ex, $"补回覆写文件失败：{Relative}");
+                                }
+                            }
+                        }
+                        Task.Progress = (i + 1) / (double)Math.Max(1, OverrideRelativePaths.Count);
+                    }
+                }
+                if (Restored > 0)
+                    ModMain.Hint($"整合包文件校验：已补回 {Restored} 个缺失的覆写文件", ModMain.HintType.Blue);
+                if (Missing > 0)
+                    Logger.Warn($"整合包文件校验：仍有 {Missing} 个覆写文件缺失");
+            })
+            {
+                ProgressWeight = 2d,
+                Show = false
+            });
+
+            // 包内文件：Mod / 资源包 / 配置等按 SHA1 重新检查，缺失或损坏直接重下
+            if (FileList.Any())
+            {
+                Loaders.Add(new ModNet.LoaderDownload("校验并补全整合包文件", FileList)
+                {
+                    ProgressWeight = FileList.Count * 0.5d,
+                    Show = false
+                });
+            }
+
+            // 原版依赖库、资源文件与主 Jar：复用现有补全流程，逐个 Hash 校验后只补缺失项
+            Loaders.Add(new ModLoader.LoaderTask<string, bool>("校验并补全游戏依赖与资源", (Task) =>
+            {
+                var Instance = new ModMinecraft.McInstance(VersionFolder);
+                var FixLoader = new ModLoader.LoaderCombo<string>("补全游戏文件", ModDownload.DlClientFix(Instance, true, false)) { Show = false };
+                FixLoader.WaitForExit(LoaderToSyncProgress: Task);
+            })
+            {
+                ProgressWeight = 25d,
+                Show = false
+            });
+
+            return new ModLoader.LoaderCombo<string>("校验并补全游戏文件", Loaders)
+            {
+                Block = true,
+                ProgressWeight = Loaders.Sum(l => l.ProgressWeight)
+            };
+        }
+
         // HMCL
         private static ModLoader.LoaderCombo<string> InstallPackHMCL(string FileAddress, ZipArchive Archive, string ArchiveBaseFolder)
         {
@@ -789,7 +952,7 @@ namespace PCL
             // 解压
             string InstallTemp = ModMain.RequestTaskTempFolder();
             var InstallLoaders = new List<ModLoader.LoaderBase>();
-            InstallLoaders.Add(new ModLoader.LoaderTask<string, int>("解压整合包文件", (Task) =>
+            InstallLoaders.Add(new ModLoader.LoaderTask<string, int>("解压整合包", (Task) =>
         {
             ExtractModpackFiles(InstallTemp, FileAddress, Task.CreateCancellationToken(), Task.CreateSyncProgressProvider(ToPercentage: 0.6d));
             CopyOverrideDirectory(InstallTemp + ArchiveBaseFolder + "minecraft", VersionFolder, Task);
@@ -856,7 +1019,7 @@ namespace PCL
             string InstallTemp = ModMain.RequestTaskTempFolder();
             string SetupFile = VersionFolder + @"PCL\Setup.ini";
             var InstallLoaders = new List<ModLoader.LoaderBase>();
-            InstallLoaders.Add(new ModLoader.LoaderTask<string, int>("解压整合包文件", (Task) =>
+            InstallLoaders.Add(new ModLoader.LoaderTask<string, int>("解压整合包", (Task) =>
         {
             ExtractModpackFiles(InstallTemp, FileAddress, Task.CreateCancellationToken(), Task.CreateSyncProgressProvider(ToPercentage: 0.55d));
             // Prism 优先使用 minecraft/ 而非 .minecraft/（#9272）
@@ -1047,7 +1210,7 @@ namespace PCL
             string InstallTemp = ModMain.RequestTaskTempFolder();
             string SetupFile = VersionFolder + @"PCL\Setup.ini";
             var InstallLoaders = new List<ModLoader.LoaderBase>();
-            InstallLoaders.Add(new ModLoader.LoaderTask<string, int>("解压整合包文件", (Task) =>
+            InstallLoaders.Add(new ModLoader.LoaderTask<string, int>("解压整合包", (Task) =>
         {
             ExtractModpackFiles(InstallTemp, FileAddress, Task.CreateCancellationToken(), Task.CreateSyncProgressProvider(ToPercentage: 0.6d));
             CopyOverrideDirectory(InstallTemp + ArchiveBaseFolder + "overrides", VersionFolder, Task);
