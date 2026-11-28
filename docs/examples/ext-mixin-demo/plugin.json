@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "id": "demo.mixin",
+  "name": "示例 Mixin 扩展",
+  "version": "1.0.0",
+  "sdk": "1.0",
+  "level": "L1",
+  "description": "演示代码级扩展：用 Harmony patch 启动器的 ModMain.Hint，并把每次调用写进 PCL\\DemoMixin.log。仅供测试。",
+  "license": "MIT",
+  "entry": "lib/Demo.Mixin.dll",
+  "extensions": ["mixin.patch"],
+  "mixin": {
+    "allow": ["PCL.ModMain.Hint"]
+  }
+}

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    示例代码级扩展（L1）。构建方式见同目录 README.md。
+    仅依赖 Harmony 的注解类型；目标类型用字符串定位，因此不需要引用 pcl-next 宿主程序集。
+    注意：不要把自己编译输出里的 0Harmony.dll 打进扩展包——Harmony 由启动器统一提供，
+    包内自带会造成两份静态补丁表。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <AssemblyName>Demo.Mixin</AssemblyName>
+    <RootNamespace>DemoMixin</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Lib.Harmony.Thin" Version="2.4.2" />
+  </ItemGroup>
+</Project>

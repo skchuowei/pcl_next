@@ -11,6 +11,7 @@
 2. CurseForge / Modrinth 两个适配器，分页、限流（429 退避）、错误分类可区分（A2）；
 3. 候选源解析（官方 + MCIM 多镜像）与请求签名/头注入，与既有下载侧头约定同源（A3）；
 4. CF API Key 只读环境变量 `PCL_CURSEFORGE_API_KEY`（禁止硬编码）；缺失时 CF 源降级、由 Modrinth 承接，状态可被 UI 读取，**不抛异常中断**（A4）；
+   > 〔2026-11-22 已被《计划-CurseForge密钥注册表持久化.md》扩展〕来源改为「环境变量 → 本机注册表」，新增首次使用引导并写入 `HKCU\Software\PCLDebug\CurseForgeApiKey`；「禁止硬编码」仍然有效。
 5. `LocalResourceOnlineLoad` 平移：本地文件指纹反查工程与版本、更新检测、下载源合并、更新日志（A5）；
 6. 全部调用点收敛到 `HashType` / `HashHelper`，不出现第二套哈希枚举（A6，dev.3 已完成地基，本版只做收口核对）。
 
