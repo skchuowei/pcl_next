@@ -72,7 +72,7 @@ namespace PCL
                     // （Vanilla / RenamedVanilla 漏了 Delete，Custom 漏了 Remove 和 Delete），
                     // 于是 ContMenu.FindName("Delete") 返回 null，AddHandler 抛 NullReferenceException，
                     // 被外层 catch 吞掉后整个文件夹列表一片空白（2026-11-11 修复）。
-                    MyMenuItem ItemRemove = null, ItemRename, ItemOpen, ItemRefresh, ItemDelete;
+                    MyMenuItem ItemRemove = null, ItemRename, ItemOpen, ItemRefresh, ItemDelete, ItemStructure;
                     ContextMenu ContMenu = new ContextMenu();
                     switch (Folder.Type)
                     {
@@ -81,10 +81,12 @@ namespace PCL
                                 ItemRename = NewFolderMenuItem("重命名", LogoRename, 2d, 0d);
                                 ItemOpen = NewFolderMenuItem("打开", LogoOpen);
                                 ItemRefresh = NewFolderMenuItem("刷新", LogoRefresh);
+                                ItemStructure = NewFolderMenuItem("游戏文件夹结构", LogoRefresh);
                                 ItemDelete = NewFolderMenuItem("删除", LogoDelete, 0d, 2d);
                                 ContMenu.Items.Add(ItemRename);
                                 ContMenu.Items.Add(ItemOpen);
                                 ContMenu.Items.Add(ItemRefresh);
+                                ContMenu.Items.Add(ItemStructure);
                                 ContMenu.Items.Add(ItemDelete);
                                 break;
                             }
@@ -94,11 +96,13 @@ namespace PCL
                                 ItemRename = NewFolderMenuItem("重命名", LogoRename);
                                 ItemOpen = NewFolderMenuItem("打开", LogoOpen);
                                 ItemRefresh = NewFolderMenuItem("刷新", LogoRefresh);
+                                ItemStructure = NewFolderMenuItem("游戏文件夹结构", LogoRefresh);
                                 ItemDelete = NewFolderMenuItem("删除", LogoDelete, 0d, 2d);
                                 ContMenu.Items.Add(ItemRemove);
                                 ContMenu.Items.Add(ItemRename);
                                 ContMenu.Items.Add(ItemOpen);
                                 ContMenu.Items.Add(ItemRefresh);
+                                ContMenu.Items.Add(ItemStructure);
                                 ContMenu.Items.Add(ItemDelete);
                                 break;
                             }
@@ -107,11 +111,13 @@ namespace PCL
                                 ItemRename = NewFolderMenuItem("重命名", LogoRename, 2d, 0d);
                                 ItemOpen = NewFolderMenuItem("打开", LogoOpen);
                                 ItemRefresh = NewFolderMenuItem("刷新", LogoRefresh);
+                                ItemStructure = NewFolderMenuItem("游戏文件夹结构", LogoRefresh);
                                 ItemRemove = NewFolderMenuItem("移出列表", LogoRemove);
                                 ItemDelete = NewFolderMenuItem("删除", LogoDelete, 0d, 2d);
                                 ContMenu.Items.Add(ItemRename);
                                 ContMenu.Items.Add(ItemOpen);
                                 ContMenu.Items.Add(ItemRefresh);
+                                ContMenu.Items.Add(ItemStructure);
                                 ContMenu.Items.Add(ItemRemove);
                                 ContMenu.Items.Add(ItemDelete);
                                 break;
@@ -121,10 +127,12 @@ namespace PCL
                                 ItemRename = NewFolderMenuItem("重命名", LogoRename, 2d, 0d);
                                 ItemOpen = NewFolderMenuItem("打开", LogoOpen);
                                 ItemRefresh = NewFolderMenuItem("刷新", LogoRefresh);
+                                ItemStructure = NewFolderMenuItem("游戏文件夹结构", LogoRefresh);
                                 ItemDelete = NewFolderMenuItem("删除", LogoDelete, 0d, 2d);
                                 ContMenu.Items.Add(ItemRename);
                                 ContMenu.Items.Add(ItemOpen);
                                 ContMenu.Items.Add(ItemRefresh);
+                                ContMenu.Items.Add(ItemStructure);
                                 ContMenu.Items.Add(ItemDelete);
                                 break;
                             }
@@ -138,6 +146,7 @@ namespace PCL
                     ItemDelete.Click += Delete_Click;
                     ItemRename.Click += Rename_Click;
                     ItemRefresh.Click += Refresh_Click;
+                    ItemStructure.Click += Structure_Click;
                     // 构建框架与图表按钮
                     var NewItem = new MyListItem() { IsScaleAnimationEnabled = false, Type = MyListItem.CheckType.RadioBox, MinPaddingRight = 30, Title = Folder.Name, Info = Folder.Location, Height = 40d, ContextMenu = ContMenu, Tag = Folder };
                     NewItem.Changed += (_, __) => ModMain.FrmSelectLeft.Folder_Change((dynamic)_, (dynamic)__);
@@ -177,9 +186,9 @@ namespace PCL
                 {
                     IsScaleAnimationEnabled = false,
                     Type = MyListItem.CheckType.Clickable,
-                    Title = "添加已有文件夹",
+                    Title = "添加游戏文件夹",
                     Height = 34d,
-                    ToolTip = "将一个已有的 Minecraft 文件夹添加到列表",
+                    ToolTip = "将一个已有的 Minecraft 文件夹添加到列表，并为它选择游戏文件夹结构",
                     Logo = "M512.277 954.412c-118.89 0-230.659-46.078-314.73-129.73S67.12 629.666 67.12 511.222s46.327-229.744 130.398-313.427 195.82-129.73 314.73-129.73 230.659 46.078 314.72 129.73S957.397 392.81 957.397 511.183 911.078 740.96 826.97 824.642s-195.8 129.77-314.692 129.77z m0-822.784c-101.972 0-197.809 39.494-269.865 111.222s-111.7 166.997-111.7 268.373 39.653 196.695 111.67 268.335S410.246 890.78 512.248 890.78s197.809-39.484 269.865-111.222 111.7-166.998 111.67-268.374c-0.03-101.375-39.654-196.665-111.67-268.303S614.22 131.628 512.277 131.628z m222.585 347.8H544.073V288.64c-0.76-17.561-15.613-31.18-33.173-30.419-16.495 0.714-29.704 13.924-30.419 30.419v190.787H289.703c-17.56 0.761-31.179 15.614-30.419 33.174 0.715 16.494 13.924 29.703 30.42 30.418H480.48v190.788c0.761 17.56 15.614 31.179 33.174 30.419 16.494-0.715 29.703-13.925 30.418-30.42V543.02h190.788c17.56 0.762 32.413-12.857 33.173-30.418 0.762-17.561-12.858-32.414-30.419-33.174a31.683 31.683 0 0 0-2.753 0z"
                 };
                 ModMain.FrmSelectLeft.PanList.Children.Add(ItemAdd);
@@ -246,7 +255,7 @@ namespace PCL
 
         private List<ModMinecraft.McFolder> McFolderListLast;
 
-        // 添加文件夹
+        // 添加游戏文件夹
         public void Add_Click()
         {
             string NewFolder = "";
@@ -258,6 +267,10 @@ namespace PCL
             }
             try
             {
+                // 先选择该游戏文件夹要使用的结构：结构决定启动器如何解析 mods、saves、config 等目录
+                int? Structure = SelectFolderStructure(ModMinecraft.FolderStructureOfficial, "选择游戏文件夹结构");
+                if (Structure is null)
+                    return;
                 // 获取输入
                 NewFolder = Dialogs.SelectFolder("选择 Minecraft 文件夹", false).FirstOrDefault();
                 if (NewFolder is null)
@@ -280,17 +293,56 @@ namespace PCL
                 if (string.IsNullOrWhiteSpace(NewName))
                     return;
                 // 添加文件夹
-                AddFolder(NewFolder, NewName, true);
+                AddFolder(NewFolder, NewName, true, Structure.Value);
             }
             catch (Exception ex)
             {
                 Logger.Error(ex, $"添加文件夹失败（{NewFolder}）");
             }
         }
+
+        /// <summary>
+        /// 弹出游戏文件夹结构选择框。返回 null 表示用户取消或未通过二次确认。
+        /// 只读写设置，不移动、删除任何文件。
+        /// </summary>
+        public static int? SelectFolderStructure(int Current, string Title)
+        {
+            var Options = new List<IMyRadio>();
+            for (int i = 0; i <= 2; i++)
+            {
+                var Item = new MyListItem
+                {
+                    Title = ModStore.GetStructureTitle(i),
+                    Checked = i == Current
+                };
+                Item.ToolTip = ModStore.GetStructureTooltip(i);
+                Options.Add(Item);
+            }
+            int? Result = ModMain.MyMsgBoxSelect(Options, Title, "确定", "取消", IsWarn: true);
+            if (Result is null || Result < 0 || Result > 2)
+                return null;
+            if (Result.Value == Current)
+                return Result;
+            if (!ConfirmStructureWarning())
+                return null;
+            return Result;
+        }
+
+        /// <summary>
+        /// 结构切换的实验阶段警告。返回 true 表示用户确认继续。
+        /// </summary>
+        public static bool ConfirmStructureWarning()
+        {
+            return ModMain.MyMsgBox(
+                "游戏文件夹结构仍处于实验阶段，切换后可能出现游戏文件缺失、存档或 Mod 不可见等问题。"
+                + Constants.vbCrLf + "本操作不会移动或删除任何现有文件，只改变启动器查找游戏目录的方式；若遇到异常，切回原来的结构即可恢复。"
+                + Constants.vbCrLf + Constants.vbCrLf + "是否继续？",
+                "实验阶段警告", "我已知晓，继续", "取消", IsWarn: true) != 2;
+        }
         /// <summary>
     /// 将指定文件夹添加到 Minecraft 文件夹列表，并选中它。
     /// </summary>
-        public static void AddFolder(string FolderPath, string DisplayName, bool ShowHint)
+        public static void AddFolder(string FolderPath, string DisplayName, bool ShowHint, int Structure = -1)
         {
             // 检查文件夹权限
             // 检查实际的 Minecraft 文件夹位置（没有问题，或是在子文件夹中）
@@ -299,13 +351,8 @@ namespace PCL
             // 保存
             // 切换选择并更新列表
             // 提示
-            // 检查是否为根目录整合包，自动关闭版本隔离
-            // 1. 根目录中存在数个 Mod
-            // 2. 版本数较少，可能为整合包
-            // 3. 能够找到可安装 Mod 的版本
-            // 4. 该版本的隔离文件夹下不存在 mods
-            // 满足以上全部条件则视为根目录整合包
-            ModBase.RunInThread(() => { try { FolderPath = PathUtils.AddSlashSuffix(FolderPath); if (!ModBase.CheckPermission(FolderPath)) { if (ShowHint) { ModMain.Hint("添加文件夹失败：PCL Next 没有访问该文件夹的权限！", ModMain.HintType.Red); return; } else { throw new Exception("PCL Next 没有访问文件夹的权限：" + FolderPath); } } if (!ModBase.CheckPermission(FolderPath + @"versions\")) { foreach (var Folder in DirectoryUtils.EnumerateDirectories(FolderPath, true)) { if (ModBase.CheckPermission(Folder + @"\versions\")) { FolderPath = Folder + @"\"; break; } } } var Folders = new List<string>(Settings.Get<string>("LaunchFolders").Split("|")); bool IsAdded = false; bool IsReplace = false; for (int i = 0, loopTo = Folders.Count - 1; i <= loopTo; i++) { string Folder = Folders[i]; if (string.IsNullOrEmpty(Folder)) continue; var folderParts = Folder.Split(">"); if (folderParts.Length < 2) continue; if (PathUtils.IsSame(folderParts[1], FolderPath)) { IsAdded = true; if ((folderParts[0] ?? "") == (DisplayName ?? "")) { if (ShowHint) ModMain.Hint("此文件夹已在列表中！", ModMain.HintType.Blue); return; } else { Folders[i] = DisplayName + ">" + FolderPath; IsReplace = true; if (ShowHint) ModMain.Hint("文件夹名称已更新为 " + DisplayName + " ！", ModMain.HintType.Green); } break; } } if (!IsAdded) Folders.Add(DisplayName + ">" + FolderPath); Settings.Set("LaunchFolders", Folders.Join("|")); ModMinecraft.McFolderSelected = FolderPath; ModMinecraft.McFolderListLoader.Start(IsForceRestart: true); if (IsReplace) return; if (ShowHint) ModMain.Hint("文件夹 " + DisplayName + " 已添加！", ModMain.HintType.Green); var ModFolder = DirectoryUtils.GetInfo(FolderPath + @"mods\"); if (!(ModFolder.Exists && ModFolder.EnumerateFiles().Count() >= 3)) return; var VersionFolderInfo = DirectoryUtils.GetInfo(FolderPath + @"versions\"); if (!(VersionFolderInfo.Exists && VersionFolderInfo.EnumerateDirectories().Count() <= 3)) return; foreach (var VersionFolder in VersionFolderInfo.EnumerateDirectories()) { var Instance = new ModMinecraft.McInstance(VersionFolder.FullName); Instance.Load(); if (!Instance.Modable) continue; var ModIndieFolder = DirectoryUtils.GetInfo(Instance.PathVersion + @"mods\"); if (ModIndieFolder.Exists && ModIndieFolder.EnumerateFiles().Any()) return; Settings.Set("VersionArgumentIndie", 2, Instance: Instance); Settings.Set("VersionArgumentIndieV2", false, Instance: Instance); Logger.Warn($"已自动关闭单版本隔离：{Instance.Name}"); } } catch (Exception ex) { Logger.Error(ex, "向文件夹列表中添加新文件夹失败"); } });
+            // 结构由调用方通过 Structure 参数写入（-1 表示不改动既有设置）
+            ModBase.RunInThread(() => { try { FolderPath = PathUtils.AddSlashSuffix(FolderPath); if (!ModBase.CheckPermission(FolderPath)) { if (ShowHint) { ModMain.Hint("添加文件夹失败：PCL Next 没有访问该文件夹的权限！", ModMain.HintType.Red); return; } else { throw new Exception("PCL Next 没有访问文件夹的权限：" + FolderPath); } } if (!ModBase.CheckPermission(FolderPath + @"versions\")) { foreach (var Folder in DirectoryUtils.EnumerateDirectories(FolderPath, true)) { if (ModBase.CheckPermission(Folder + @"\versions\")) { FolderPath = Folder + @"\"; break; } } } var Folders = new List<string>(Settings.Get<string>("LaunchFolders").Split("|")); bool IsAdded = false; bool IsReplace = false; for (int i = 0, loopTo = Folders.Count - 1; i <= loopTo; i++) { string Folder = Folders[i]; if (string.IsNullOrEmpty(Folder)) continue; var folderParts = Folder.Split(">"); if (folderParts.Length < 2) continue; if (PathUtils.IsSame(folderParts[1], FolderPath)) { IsAdded = true; if ((folderParts[0] ?? "") == (DisplayName ?? "")) { if (ShowHint) ModMain.Hint("此文件夹已在列表中！", ModMain.HintType.Blue); return; } else { Folders[i] = DisplayName + ">" + FolderPath; IsReplace = true; if (ShowHint) ModMain.Hint("文件夹名称已更新为 " + DisplayName + " ！", ModMain.HintType.Green); } break; } } if (!IsAdded) Folders.Add(DisplayName + ">" + FolderPath); Settings.Set("LaunchFolders", Folders.Join("|")); if (Structure >= 0) ModMinecraft.SetFolderStructure(FolderPath, Structure); ModMinecraft.McFolderSelected = FolderPath; ModMinecraft.McFolderListLoader.Start(IsForceRestart: true); if (IsReplace) return; if (ShowHint) ModMain.Hint("文件夹 " + DisplayName + " 已添加！", ModMain.HintType.Green); } catch (Exception ex) { Logger.Error(ex, "向文件夹列表中添加新文件夹失败"); } });
         }
 
         // 创建文件夹
@@ -423,6 +470,40 @@ namespace PCL
         {
             ModMinecraft.McFolder Data = (ModMinecraft.McFolder)((MyListItem)((System.Windows.Controls.Primitives.Popup)((ContextMenu)((dynamic)sender).Parent).Parent).PlacementTarget).Tag;
             RefreshCurrent(Data.Location);
+        }
+        /// <summary>
+        /// 修改该游戏文件夹的结构。只写设置，不移动、删除任何文件。
+        /// </summary>
+        public void Structure_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                ModMinecraft.McFolder Target = (ModMinecraft.McFolder)((MyListItem)((System.Windows.Controls.Primitives.Popup)((ContextMenu)((dynamic)sender).Parent).Parent).PlacementTarget).Tag;
+                if (ModMinecraft.McInstanceLock.IsAnyLocked || ModNet.HasDownloadingTask())
+                {
+                    ModMain.Hint("请在其他任务完成后，再修改游戏文件夹结构！", ModMain.HintType.Red);
+                    return;
+                }
+                int Current = ModMinecraft.GetFolderStructure(Target.Location);
+                int? Result = SelectFolderStructure(Current, "游戏文件夹结构");
+                if (Result is null || Result == Current)
+                    return;
+                ModMinecraft.SetFolderStructure(Target.Location, Result.Value);
+                if (Result.Value == ModMinecraft.FolderStructureNext && ModStore.DebugStoreEnabled)
+                {
+                    if (ModStore.EnsureSkeleton(Target.Location, out string StoreError))
+                        ModMain.Hint("已建立 Next-0.1 结构骨架（store）", ModMain.HintType.Green);
+                    else
+                        ModMain.Hint("建立 Next-0.1 结构骨架失败：" + StoreError, ModMain.HintType.Red);
+                }
+                ModMain.Hint("游戏文件夹结构已切换为：" + ModStore.GetStructureTitle(Result.Value) + "，重启游戏后生效", ModMain.HintType.Blue);
+                // 结构变化会改变每个实例的 PathIndie 解析结果，强制刷新版本列表让界面同步
+                ModLoader.LoaderFolderRun(ModMinecraft.McInstanceListLoader, ModMinecraft.McFolderSelected, ModLoader.LoaderFolderRunType.ForceRun, MaxDepth: 1, ExtraPath: @"versions\");
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "修改游戏文件夹结构失败", LogBehavior.Toast);
+            }
         }
         public void RefreshCurrent()
         {

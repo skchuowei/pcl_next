@@ -1140,9 +1140,10 @@ namespace PCL
             Request.InstanceFolder = TargetInstance.PathVersion;
             // 警告
             var Warnings = new List<string>();
-            if ((SelectedForge is not null || SelectedNeoForge is not null || SelectedFabric is not null) && !PathUtils.IsSame(TargetInstance.PathIndie, TargetInstance.PathVersion))
+            if ((SelectedForge is not null || SelectedNeoForge is not null || SelectedFabric is not null)
+                && PathUtils.IsSame(TargetInstance.PathIndie, TargetInstance.PathVersion))
             {
-                Warnings.Add("该版本尚未开启版本隔离，可能与别的 MC 版本共用同一个 Mod 和存档文件夹。" + Constants.vbCrLf + "修改版本后，已有的 Mod、存档等需要手动迁移到新的游戏目录。");
+                Warnings.Add("当前游戏文件夹使用「默认官方结构」（关闭文件隔离），可能与别的 MC 版本共用同一个 Mod 和存档文件夹。" + Constants.vbCrLf + "修改版本后，已有的 Mod、存档等需要手动迁移到新的游戏目录。");
             }
             bool IsMinecraftVersionChanged = (InitialTarget.MinecraftVersion ?? "") != (Target.MinecraftVersion ?? "");
             if (!IsVanillaVersionReliable && !IsMinecraftVersionChanged)

@@ -453,25 +453,6 @@ namespace PCL
                 // 触发降级
                 DowngradeSub(LastVersion);
             }
-            // 版本隔离设置迁移
-            if (!Settings.HasSaved("LaunchArgumentIndieV2"))
-            {
-                if (Settings.HasSaved("LaunchArgumentIndie"))
-                {
-                    Logger.Info("从老 PCL 迁移版本隔离");
-                    Settings.Set("LaunchArgumentIndieV2", Settings.Get<int>("LaunchArgumentIndie"));
-                }
-                else if (ModBase.HasIniKey("Setup", "LaunchVersionSelect"))
-                {
-                    Logger.Info("从老 PCL 升级，但此前未调整版本隔离，使用老的版本隔离默认值");
-                    Settings.Set("LaunchArgumentIndieV2", Settings.GetDefault("LaunchArgumentIndie"));
-                }
-                else
-                {
-                    Logger.Info("全新的 PCL Next，使用新的版本隔离默认值");
-                    Settings.Set("LaunchArgumentIndieV2", Settings.GetDefault("LaunchArgumentIndieV2"));
-                }
-            }
             // 刷新主题
             ModSecret.ThemeCheckAll(false);
             ModSecret.ThemeRefresh(Settings.Get<int>("UiLauncherTheme"));

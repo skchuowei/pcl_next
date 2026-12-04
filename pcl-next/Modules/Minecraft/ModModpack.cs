@@ -260,32 +260,56 @@ namespace PCL
         {
             OverridesFolder = PathUtils.AddSlashSuffix(OverridesFolder);
             VersionFolder = PathUtils.AddSlashSuffix(VersionFolder);
+            // 官方结构（关闭文件隔离）下游戏只读 .minecraft 根目录，覆写内容落到版本目录会「装了但看不见」。
+            // 因此改投根目录，并只补缺、不覆盖任何既有文件。
+            bool IsOfficial = ModMinecraft.GetFolderStructure(ModMinecraft.McFolderSelected) == ModMinecraft.FolderStructureOfficial;
+            if (IsOfficial)
+            {
+                VersionFolder = PathUtils.AddSlashSuffix(ModMinecraft.McFolderSelected);
+                Logger.Info("当前游戏文件夹为默认官方结构，整合包覆写内容将复制到游戏根目录（跳过已存在文件）");
+            }
             // 复制文件
             if (DirectoryUtils.Exists(OverridesFolder))
             {
                 Logger.Info($"处理整合包覆写文件夹：{OverridesFolder} → {VersionFolder}");
-                DirectoryUtils.Copy(OverridesFolder, VersionFolder);
+                if (IsOfficial)
+                    CopyDirectoryKeepExisting(OverridesFolder, VersionFolder);
+                else
+                    DirectoryUtils.Copy(OverridesFolder, VersionFolder);
             }
             else
             {
                 Logger.Info($"整合包中没有覆写文件夹：{OverridesFolder}");
             }
-            // 设置 ini
+            // 设置 ini（版本隔离开关已废弃，结构由所在游戏文件夹决定，不再写入 VersionArgumentIndie / V2）
             string OverridesIni = $@"{OverridesFolder}PCL\Setup.ini";
             string VersionIni = $@"{VersionFolder}PCL\Setup.ini";
             if (FileUtils.Exists(OverridesIni))
             {
-                ModBase.WriteIni(OverridesIni, "VersionArgumentIndie", 1.ToString()); // 开启版本隔离
-                ModBase.WriteIni(OverridesIni, "VersionArgumentIndieV2", Conversions.ToString(true));
                 ModBase.WriteIni(OverridesIni, "IsStar", Conversions.ToString(false));
-                FileUtils.Copy(OverridesIni, VersionIni); // 覆写已有的 ini
-            }
-            else
-            {
-                ModBase.WriteIni(VersionIni, "VersionArgumentIndie", 1.ToString()); // 开启版本隔离
-                ModBase.WriteIni(VersionIni, "VersionArgumentIndieV2", Conversions.ToString(true));
+                if (!PathUtils.IsSame(OverridesIni, VersionIni))
+                    FileUtils.Copy(OverridesIni, VersionIni); // 覆写已有的 ini
             }
             ModBase.IniClearCache(VersionIni); // 重置缓存，避免被安装过程中写入的 ini 覆盖
+        }
+
+        /// <summary>
+        /// 逐文件复制文件夹，目标已存在同名文件时跳过，绝不覆盖用户既有文件。
+        /// </summary>
+        private static void CopyDirectoryKeepExisting(string SourceFolder, string DestFolder)
+        {
+            string Source = PathUtils.ForCompare(SourceFolder);
+            string Dest = PathUtils.ForCompare(DestFolder);
+            foreach (string FilePath in DirectoryUtils.EnumerateFiles(SourceFolder, includeSubDirectories: true))
+            {
+                string TargetPath = FilePath.Replace(Source, Dest);
+                if (FileUtils.Exists(TargetPath))
+                {
+                    Logger.Info($"整合包覆写文件已存在，跳过：{TargetPath}");
+                    continue;
+                }
+                FileUtils.Copy(FilePath, TargetPath);
+            }
         }
         /// <summary>
     /// 弹窗提示整合包中存在不兼容的加载器。

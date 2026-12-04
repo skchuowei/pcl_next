@@ -2119,10 +2119,11 @@ namespace PCL
 
         public virtual void StartInstall(ModDownloadLib.McInstallRequest Request)
         {
-            // 确认版本隔离
-            if ((SelectedForge is not null || SelectedNeoForge is not null || SelectedFabric is not null) && (Settings.Get<int>("LaunchArgumentIndieV2") == 0 || Settings.Get<int>("LaunchArgumentIndieV2") == 2))
+            // 确认游戏文件夹结构
+            if ((SelectedForge is not null || SelectedNeoForge is not null || SelectedFabric is not null)
+                && ModMinecraft.GetFolderStructure(ModMinecraft.McFolderSelected) == ModMinecraft.FolderStructureOfficial)
             {
-                if (ModMain.MyMsgBox("你尚未开启版本隔离，多个 MC 版本会共用同一个 Mod 文件夹。" + Constants.vbCrLf + "因此，游戏可能会因为读取到与当前版本不符的 Mod 而崩溃。" + Constants.vbCrLf + "推荐先在 设置 → 启动选项 → 默认版本隔离 中开启版本隔离！", "版本隔离提示", "取消下载", "继续") == 1)
+                if (ModMain.MyMsgBox("当前游戏文件夹使用「默认官方结构」（关闭文件隔离），多个 MC 版本会共用同一个 Mod 文件夹。" + Constants.vbCrLf + "因此，游戏可能会因为读取到与当前版本不符的 Mod 而崩溃。" + Constants.vbCrLf + "推荐先在 版本选择 → 文件夹设置 中切换为「普通目录」或「Next-0.1 结构目录」。", "游戏文件夹结构提示", "取消下载", "继续") == 1)
                 {
                     return;
                 }

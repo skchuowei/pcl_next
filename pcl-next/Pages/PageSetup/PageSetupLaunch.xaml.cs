@@ -31,7 +31,6 @@ namespace PCL
             this.ComboArgumentWindowType.SelectionChanged += (p1, p2) => WindowTypeUIRefresh();
             this.ComboArgumentVisibie.SelectionChanged += (p1, p2) => ComboArgumentVisibie_SizeChanged((object)p1, (SelectionChangedEventArgs)p2);
             this.CheckArgumentRam.Change += (p1, p2) => CheckArgumentRam_Change();
-            this.ComboArgumentIndieV2.SelectionChanged += (p1, p2) => ComboArgumentIndie_SelectionChanged((object)p1, (SelectionChangedEventArgs)p2);
             this.TextAdvanceRun.TextChanged += (p1, p2) => TextAdvanceRun_TextChanged((object)p1, (TextChangedEventArgs)p2);
             this.TextAdvanceJvm.ValidatedTextChanged += (p1, p2) => TextAdvanceJvm_TextChanged();
             this.TextAdvanceJvm.TextChanged += (p1, p2) => ReplaceEnter((MyTextBox)p1, (TextChangedEventArgs)p2);
@@ -89,7 +88,6 @@ namespace PCL
             try
             {
                 SettingService.ResetSettings(this);
-                Settings.Set("LaunchArgumentIndieV2", Settings.GetDefault("LaunchArgumentIndieV2"));
                 Configs.JavaList.Reset();
                 Configs.JavaRemovedList.Reset();
                 ModJava.JavaListRefreshWorker.Start();
@@ -516,14 +514,6 @@ namespace PCL
             {
                 this.CheckArgumentRam.Checked = false;
             }
-        }
-
-        // 版本隔离提示
-        private void ComboArgumentIndie_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (ModAnimation.AniControlEnabled != 0)
-                return;
-            ModMain.MyMsgBox("本设置仅会对之后新安装的版本生效。" + Constants.vbCrLf + "如果要修改已安装的版本的隔离方式，请在它的版本独立设置中调整。");
         }
 
         #endregion

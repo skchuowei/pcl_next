@@ -41,7 +41,6 @@ namespace PCL
             this.TextArgumentJavaRange.TextChanged += (p1, p2) => UpdateJavaRelatedUi();
             this.HintArgumentJava.Click += (p1, p2) => HintArgumentJava_Click((object)p1, (MouseButtonEventArgs)p2);
             this.BtnArgumentJavaSearch.Click += (p1, p2) => BtnAdvanceJavaSearch_Click();
-            this.BtnFolderStructure.Click += (p1, p2) => BtnFolderStructure_Click();
             this.TextAdvanceRun.TextChanged += (p1, p2) => TextAdvanceRun_TextChanged((object)p1, (TextChangedEventArgs)p2);
             this.BtnSwitch.Click += (p1, p2) => BtnSwitch_Click((object)p1, (MouseButtonEventArgs)p2);
             this.TextAdvanceJvm.TextChanged += (p1, p2) => ReplaceEnter((MyTextBox)p1, (TextChangedEventArgs)p2);
@@ -84,8 +83,7 @@ namespace PCL
             {
 
                 // 启动参数
-                string _unused = PageInstanceLeft.Instance.PathIndie; // 触发自动判定
-                RefreshFolderStructureButton();
+                string _unused = PageInstanceLeft.Instance.PathIndie; // 触发实例加载
                 UpdateJavaList();
 
                 // 服务器
@@ -123,7 +121,6 @@ namespace PCL
 
                 Settings.Reset("VersionServerLogin", Instance: PageInstanceLeft.Instance);
                 Settings.Reset("VersionArgumentIndieV2", Instance: PageInstanceLeft.Instance);
-                Settings.Reset("VersionFolderStructure", Instance: PageInstanceLeft.Instance);
                 Settings.Reset("VersionAdvanceAssets", Instance: PageInstanceLeft.Instance);
                 Configs.JavaForced.Reset(PageInstanceLeft.Instance.Config);
                 ModJava.JavaListRefreshWorker.Start();
@@ -690,83 +687,6 @@ namespace PCL
             ModJava.ManuallySearchJava();
         }
         #endregion
-
-        // 游戏文件夹结构
-        private void RefreshFolderStructureButton()
-        {
-            try
-            {
-                int Structure = PageInstanceLeft.Instance.FolderStructure;
-                if (Structure < 0)
-                {
-                    // 未显式选择过：按当前自动判定的结果显示，不回写设置，保持旧行为不变
-                    Structure = PageInstanceLeft.Instance.PathIndie == PageInstanceLeft.Instance.PathVersion
-                        ? ModStore.StructureIndie
-                        : ModStore.StructureOfficial;
-                }
-                this.BtnFolderStructure.Text = ModStore.GetStructureButtonText(Structure);
-            }
-            catch (Exception ex)
-            {
-                Logger.Error(ex, "刷新游戏文件夹结构按钮失败");
-            }
-        }
-
-        private void BtnFolderStructure_Click()
-        {
-            try
-            {
-                int Current = PageInstanceLeft.Instance.FolderStructure;
-                if (Current < 0)
-                {
-                    Current = PageInstanceLeft.Instance.PathIndie == PageInstanceLeft.Instance.PathVersion
-                        ? ModStore.StructureIndie
-                        : ModStore.StructureOfficial;
-                }
-
-                var Options = new List<IMyRadio>();
-                for (int i = 0; i <= 2; i++)
-                {
-                    var Item = new MyListItem
-                    {
-                        Title = ModStore.GetStructureTitle(i),
-                        Checked = i == Current
-                    };
-                    Item.ToolTip = ModStore.GetStructureTooltip(i);
-                    Options.Add(Item);
-                }
-
-                int? Result = ModMain.MyMsgBoxSelect(Options, "游戏文件夹结构", "确定", "取消", IsWarn: true);
-                if (Result is null || Result < 0 || Result > 2 || Result == Current)
-                    return;
-
-                if (ModMain.MyMsgBox(
-                        "游戏文件夹结构仍处于实验阶段，切换后可能出现游戏文件缺失、存档或 Mod 不可见等问题。"
-                        + Constants.vbCrLf + "本操作不会移动或删除任何现有文件，只改变启动器查找游戏目录的方式；若遇到异常，切回原来的结构即可恢复。"
-                        + Constants.vbCrLf + Constants.vbCrLf + "是否继续？",
-                        "警告", "我已知晓，继续", "取消", IsWarn: true) == 2)
-                    return;
-
-                Settings.Set("VersionFolderStructure", Result.Value, Instance: PageInstanceLeft.Instance);
-                // 同步旧的布尔开关，保证尚未迁移到结构判定的旧代码路径行为一致
-                Settings.Set("VersionArgumentIndieV2", Result.Value != 0, Instance: PageInstanceLeft.Instance);
-
-                if (Result.Value == ModStore.StructureNext && ModStore.DebugStoreEnabled)
-                {
-                    if (ModStore.EnsureSkeleton(ModMinecraft.McFolderSelected, out string StoreError))
-                        ModMain.Hint("已建立 Next-0.1 结构骨架（store）", ModMain.HintType.Green);
-                    else
-                        ModMain.Hint("建立 Next-0.1 结构骨架失败：" + StoreError, ModMain.HintType.Red);
-                }
-
-                RefreshFolderStructureButton();
-                ModMain.Hint("游戏文件夹结构已切换为：" + ModStore.GetStructureButtonText(Result.Value) + "，重启游戏后生效", ModMain.HintType.Blue);
-            }
-            catch (Exception ex)
-            {
-                Logger.Error(ex, "切换游戏文件夹结构失败", LogBehavior.Toast);
-            }
-        }
 
         // 启动前执行命令
         private void TextAdvanceRun_TextChanged(object sender, TextChangedEventArgs e)

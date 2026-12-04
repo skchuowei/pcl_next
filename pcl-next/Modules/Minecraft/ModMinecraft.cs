@@ -50,6 +50,137 @@ namespace PCL
             Logger.Info($"当前选择的 Minecraft 文件夹：{_McFolderSelected}");
         }
         private static string _McFolderSelected;
+
+        #region 游戏文件夹结构
+
+        /// <summary>
+        /// 默认官方结构：关闭文件隔离，所有版本共用同一个 mods、saves、config 等目录。
+        /// </summary>
+        public const int FolderStructureOfficial = 0;
+        /// <summary>
+        /// 普通目录：开启文件隔离，每个版本使用自己版本文件夹下的 mods、saves、config 等目录。
+        /// </summary>
+        public const int FolderStructureIndie = 1;
+        /// <summary>
+        /// Next-0.1 结构：在普通目录（文件隔离）的基础上启用实例内容库 store。
+        /// </summary>
+        public const int FolderStructureNext = 2;
+
+        /// <summary>
+        /// 按文件夹路径缓存的游戏文件夹结构，值为 FolderStructure* 常量之一。
+        /// </summary>
+        private static readonly Dictionary<string, int> FolderStructureCache = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// 获取指定游戏文件夹的结构。显式设置优先；从未设置过时按目录内容探测，
+        /// 探测结果不写回设置（避免只读判定变成频繁写盘）。
+        /// </summary>
+        public static int GetFolderStructure(string Folder)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(Folder))
+                    return FolderStructureIndie;
+                Folder = PathUtils.AddSlashSuffix(Folder);
+                lock (FolderStructureCache)
+                {
+                    if (FolderStructureCache.TryGetValue(Folder, out int Cached))
+                        return Cached;
+                }
+                int Result = -1;
+                // 显式设置：格式为 "结构>路径|结构>路径"
+                foreach (string Entry in Settings.Get<string>("LaunchFolderStructures").Split('|', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string[] Parts = Entry.Split('>');
+                    if (Parts.Length < 2)
+                        continue;
+                    if (!int.TryParse(Parts[0], out int Value) || Value < FolderStructureOfficial || Value > FolderStructureNext)
+                        continue;
+                    if (PathUtils.IsSame(Parts[1], Folder))
+                    {
+                        Result = Value;
+                        break;
+                    }
+                }
+                if (Result < 0)
+                    Result = DetectFolderStructure(Folder);
+                lock (FolderStructureCache)
+                {
+                    FolderStructureCache[Folder] = Result;
+                }
+                return Result;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, $"读取游戏文件夹结构失败：{Folder}");
+                return FolderStructureIndie;
+            }
+        }
+
+        /// <summary>
+        /// 设置指定游戏文件夹的结构。只写设置，不移动、不删除任何文件。
+        /// </summary>
+        public static void SetFolderStructure(string Folder, int Structure)
+        {
+            if (string.IsNullOrEmpty(Folder))
+                throw new ArgumentException("设置游戏文件夹结构时未提供文件夹路径");
+            if (Structure < FolderStructureOfficial || Structure > FolderStructureNext)
+                throw new ArgumentOutOfRangeException(nameof(Structure), Structure, "无效的游戏文件夹结构");
+            Folder = PathUtils.AddSlashSuffix(Folder);
+            var Entries = new List<string>();
+            foreach (string Entry in Settings.Get<string>("LaunchFolderStructures").Split('|', StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] Parts = Entry.Split('>');
+                if (Parts.Length < 2)
+                    continue;
+                if (PathUtils.IsSame(Parts[1], Folder))
+                    continue;
+                Entries.Add(Entry);
+            }
+            Entries.Add(Structure + ">" + Folder);
+            Settings.Set("LaunchFolderStructures", Entries.Join("|"));
+            lock (FolderStructureCache)
+            {
+                FolderStructureCache[Folder] = Structure;
+            }
+            Logger.Info($"游戏文件夹结构已设置：{Folder} → {Structure}");
+        }
+
+        /// <summary>
+        /// 根据目录内容探测游戏文件夹结构：版本目录下存在非空 mods / saves 视为普通目录（隔离），
+        /// 根目录存在 mods 视为默认官方结构（共享）；两者都没有时按 PCL 历史默认（普通目录）处理。
+        /// </summary>
+        public static int DetectFolderStructure(string Folder)
+        {
+            try
+            {
+                var Versions = DirectoryUtils.GetInfo(Path.Combine(Folder, "versions"));
+                if (Versions.Exists)
+                {
+                    foreach (var VersionDir in Versions.EnumerateDirectories())
+                    {
+                        var Mods = DirectoryUtils.GetInfo(Path.Combine(VersionDir.FullName, "mods"));
+                        if (Mods.Exists && Mods.EnumerateFiles().Any())
+                            return FolderStructureIndie;
+                        var Saves = DirectoryUtils.GetInfo(Path.Combine(VersionDir.FullName, "saves"));
+                        if (Saves.Exists && Saves.EnumerateDirectories().Any())
+                            return FolderStructureIndie;
+                    }
+                }
+                var RootMods = DirectoryUtils.GetInfo(Path.Combine(Folder, "mods"));
+                if (RootMods.Exists && RootMods.EnumerateFiles().Any())
+                    return FolderStructureOfficial;
+                return FolderStructureIndie;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, $"探测游戏文件夹结构失败：{Folder}");
+                return FolderStructureIndie;
+            }
+        }
+
+        #endregion
+
         /// <summary>
     /// 当前的 Minecraft 文件夹列表。
     /// </summary>
@@ -311,91 +442,17 @@ namespace PCL
         /// </summary>
             public string PathVersion { get; private set; }
             /// <summary>
-        /// 游戏文件夹结构。0 = 默认官方结构（关闭文件隔离）；1 = 普通目录（开启文件隔离）；
-        /// 2 = Next-0.1 结构（文件隔离 + 实例内容库 store）。
-        /// 返回 -1 表示该实例尚未显式选择，由 PathIndie 走既有的自动判定逻辑。
-        /// </summary>
-            public int FolderStructure
-            {
-                get
-                {
-                    if (!Settings.HasSaved("VersionFolderStructure", Instance: this))
-                        return -1;
-                    return Settings.Get<int>("VersionFolderStructure", Instance: this);
-                }
-            }
-            /// <summary>
-        /// 该实例是否使用 Next-0.1 结构（文件隔离 + 内容库）。
-        /// </summary>
-            public bool IsStoreStructure => FolderStructure == 2;
-            /// <summary>
-        /// 应用版本隔离后，该版本所对应的 Minecraft 根文件夹，以 \ 结尾。
+        /// 应用游戏文件夹结构后，该版本所对应的 Minecraft 根文件夹，以 \ 结尾。
+        /// 结构由该实例所在的游戏文件夹决定（见 ModMinecraft.GetFolderStructure），与实例自身无关；
+        /// 官方结构返回游戏文件夹根目录，普通目录与 Next-0.1 结构返回版本文件夹。
         /// </summary>
             public string PathIndie
             {
                 get
                 {
-                    // 显式选择的游戏文件夹结构优先。未显式选择（-1）时完全走既有自动判定，
-                    // 保证对已有实例零影响；本分支只改变目录解析，不移动、不删除任何既有文件。
-                    int Structure = FolderStructure;
-                    if (Structure >= 0)
-                    {
-                        if (!IsLoaded)
-                            Load();
-                        return Structure == 0 ? McFolderSelected : PathVersion;
-                    }
-                    if (!Settings.HasSaved("VersionArgumentIndieV2", Instance: this))
-                    {
-                        if (!IsLoaded)
-                            Load();
-                        // 决定该版本是否应该被隔离
-                        bool ShouldBeIndie()
-                        {
-                            // 从老的版本独立设置中迁移：-1 未决定，0 使用全局设置，1 手动开启，2 手动关闭
-                            if (Settings.HasSaved("VersionArgumentIndie", Instance: this) && Settings.Get<int>("VersionArgumentIndie", Instance: this) > 0)
-                            {
-                                Logger.Info($"版本隔离初始化（{Name}）：从老的版本独立设置中迁移");
-                                return Settings.Get<int>("VersionArgumentIndie", Instance: this) == 1;
-                            }
-                            // 若版本文件夹下包含 mods 或 saves 文件夹，则自动开启版本隔离
-                            var ModFolder = DirectoryUtils.GetInfo(PathVersion + @"mods\");
-                            var SaveFolder = DirectoryUtils.GetInfo(PathVersion + @"saves\");
-                            if (ModFolder.Exists && ModFolder.EnumerateFiles().Any() || SaveFolder.Exists && SaveFolder.EnumerateDirectories().Any())
-                            {
-                                Logger.Info($"版本隔离初始化（{Name}）：版本文件夹下存在 mods 或 saves 文件夹，自动开启");
-                                return true;
-                            }
-                            // 根据全局的默认设置决定是否隔离
-                            bool IsRelease = State != McInstanceState.Fool && State != McInstanceState.Old && State != McInstanceState.Snapshot;
-                            Logger.Info($"版本隔离初始化（{Name}）：从全局默认设置中（{Settings.Get<int>("LaunchArgumentIndieV2")}）判断，State {State}，IsRelease {IsRelease}，Modable {Modable}");
-                            switch (Settings.Get<int>("LaunchArgumentIndieV2"))
-                            {
-                                case 0: // 关闭
-                                    {
-                                        return false;
-                                    }
-                                case 1: // 仅隔离可安装 Mod 的版本
-                                    {
-                                        return Modable;
-                                    }
-                                case 2: // 仅隔离非正式版
-                                    {
-                                        return !IsRelease;
-                                    }
-                                case 3: // 隔离非正式版与可安装 Mod 的版本
-                                    {
-                                        return !IsRelease || Modable; // 隔离所有版本
-                                    }
-
-                                default:
-                                    {
-                                        return true;
-                                    }
-                            }
-                        };
-                        Settings.Set("VersionArgumentIndieV2", ShouldBeIndie(), Instance: this);
-                    }
-                    return Settings.Get<bool>("VersionArgumentIndieV2", Instance: this) ? PathVersion : McFolderSelected;
+                    if (!IsLoaded)
+                        Load();
+                    return GetFolderStructure(McFolderSelected) == FolderStructureOfficial ? McFolderSelected : PathVersion;
                 }
             }
 
