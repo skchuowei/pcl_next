@@ -29,7 +29,7 @@
                         </Grid.RowDefinitions>
                         <TextBlock Grid.Row="0" VerticalAlignment="Center" HorizontalAlignment="Left" Text="游戏文件夹结构" Margin="0,0,25,0" />
                         <local:MyButton x:Name="BtnFolderStructure" Grid.Row="0" Grid.ColumnSpan="2" Grid.Column="1"
-                                        Height="28" MinWidth="240" HorizontalAlignment="Left" ColorType="Highlight"
+                                        Height="28" MinWidth="285" HorizontalAlignment="Left" ColorType="Highlight"
                                         Text="默认官方结构（不隔离）"
                                         ToolTip="决定游戏查找 mods、saves、config 等目录的方式。&#xa;点击可在「官方结构 / 普通目录 / Next-0.1 结构」之间切换。&#xa;&#xa;切换只改变启动器的目录解析，不会移动或删除任何既有文件。" />
                         <TextBlock Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Left" Text="游戏窗口标题" Margin="0,0,25,0" />
