@@ -311,12 +311,39 @@ namespace PCL
         /// </summary>
             public string PathVersion { get; private set; }
             /// <summary>
+        /// 游戏文件夹结构。0 = 默认官方结构（关闭文件隔离）；1 = 普通目录（开启文件隔离）；
+        /// 2 = Next-0.1 结构（文件隔离 + 实例内容库 store）。
+        /// 返回 -1 表示该实例尚未显式选择，由 PathIndie 走既有的自动判定逻辑。
+        /// </summary>
+            public int FolderStructure
+            {
+                get
+                {
+                    if (!Settings.HasSaved("VersionFolderStructure", Instance: this))
+                        return -1;
+                    return Settings.Get<int>("VersionFolderStructure", Instance: this);
+                }
+            }
+            /// <summary>
+        /// 该实例是否使用 Next-0.1 结构（文件隔离 + 内容库）。
+        /// </summary>
+            public bool IsStoreStructure => FolderStructure == 2;
+            /// <summary>
         /// 应用版本隔离后，该版本所对应的 Minecraft 根文件夹，以 \ 结尾。
         /// </summary>
             public string PathIndie
             {
                 get
                 {
+                    // 显式选择的游戏文件夹结构优先。未显式选择（-1）时完全走既有自动判定，
+                    // 保证对已有实例零影响；本分支只改变目录解析，不移动、不删除任何既有文件。
+                    int Structure = FolderStructure;
+                    if (Structure >= 0)
+                    {
+                        if (!IsLoaded)
+                            Load();
+                        return Structure == 0 ? McFolderSelected : PathVersion;
+                    }
                     if (!Settings.HasSaved("VersionArgumentIndieV2", Instance: this))
                     {
                         if (!IsLoaded)

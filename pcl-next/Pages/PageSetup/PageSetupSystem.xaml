@@ -6,6 +6,7 @@
     mc:Ignorable="d" x:Class="PCL.PageSetupSystem"
     PanScroll="PanBack">
     <local:MyScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" x:Name="PanBack">
+        <StackPanel>
             <local:MyCard x:Name="CardDebug" Margin="0,0,0,15" Title="调试选项" CanSwap="True" IsSwapped="True">
                 <StackPanel Margin="25,40,25,15">
                     <Grid x:Name="PanDebugAnim" Height="22" Margin="0,0,0,10">
@@ -31,5 +32,29 @@
                     </Grid>
                 </StackPanel>
             </local:MyCard>
+            <local:MyCard x:Name="CardPerfExperiment" Margin="0,0,0,15" Title="性能与目录实验" CanSwap="True">
+                <StackPanel Margin="25,40,25,15">
+                    <local:MyHint Text="以下功能仍处于实验阶段，开发版默认开启，其余版本默认关闭。开启后若出现启动异常，请关闭对应选项并反馈。" Theme="Blue" Margin="0,0,0,12" CanClose="False" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.15*" />
+                            <ColumnDefinition />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="28" />
+                            <RowDefinition Height="28" />
+                        </Grid.RowDefinitions>
+                        <local:MyCheckBox Grid.Row="0" Grid.Column="0" Height="22" Text="启动参数编排（argfile）" x:Name="CheckDebugLaunchCompose" local:SettingService.Key="SystemDebugLaunchCompose"
+                                          ToolTip="把过长的启动参数写入参数文件（@argfile），绕过 Windows 命令行长度限制；同时缓存 classpath 解析结果，减少每次启动的重复扫描。&#xa;需要 Java 9+，Java 8 自动回退为直接拼接。" />
+                        <local:MyCheckBox Grid.Row="0" Grid.Column="1" Height="22" Text="实例内容库（store）" x:Name="CheckDebugStore" local:SettingService.Key="SystemDebugStore"
+                                          ToolTip="在 Next-0.1 结构下启用实例内容库：跨实例重复的只读文件只保留一份实体，其余位置通过硬链接复用。&#xa;不会移动或删除任何现有文件；删除实例时按引用计数回收。" />
+                        <local:MyCheckBox Grid.Row="1" Grid.Column="0" Height="22" Text="类共享加速（AppCDS）" x:Name="CheckDebugAppCds" local:SettingService.Key="SystemDebugAppCds"
+                                          ToolTip="为每个实例按 JDK 与 classpath 指纹生成类共享归档，加快类加载速度。&#xa;首次启动会稍慢（用于生成归档）；检测到 javaagent（登录注入、JLW、LUA）时自动跳过。" />
+                        <local:MyCheckBox Grid.Row="1" Grid.Column="1" Height="22" Text="启动耗时记录" x:Name="CheckDebugTimeline" local:SettingService.Key="SystemDebugTimeline"
+                                          ToolTip="记录每次启动的耗时分解（参数准备、JVM 拉起、类加载等），用于观察优化效果与排查启动变慢。" />
+                    </Grid>
+                </StackPanel>
+            </local:MyCard>
+        </StackPanel>
     </local:MyScrollViewer>
 </local:MyPageRight>
