@@ -1573,6 +1573,9 @@ namespace PCL
             McLaunchLog("=================== 启动参数结束 ===================");
             // 输出
             McLaunchArgument = Argument.TrimEnd();
+            // 启动编排：参数构成概览（仅诊断用途，开关关闭时不输出）
+            if (ModLaunchCompose.Enabled)
+                McLaunchLog("[启动编排] 参数构成：" + ModLaunchCompose.DescribeArguments(McLaunchArgument));
         }
 
         // JVM 部分
@@ -2063,7 +2066,7 @@ namespace PCL
             }
             if (OptiFineCp is not null)
                 Cps.Insert(Cps.Count - 2, OptiFineCp); // OptiFine 的总是需要放到倒数第二位
-            yield return ("${classpath}", Enumerable.Select((IEnumerable<string>)Cps, c => PathUtils.ToShortPath(c)).Join(';'));
+            yield return ("${classpath}", ModLaunchCompose.GetClasspath(Cps, out _));
         }
 
         /// <summary>
@@ -2767,7 +2770,7 @@ namespace PCL
             StartInfo.RedirectStandardOutput = true;
             StartInfo.RedirectStandardError = true;
             StartInfo.CreateNoWindow = true;
-            StartInfo.Arguments = McLaunchArgument;
+            StartInfo.Arguments = ModLaunchCompose.GetProcessArguments(McLaunchArgument, McLaunchJavaSelected?.Version?.Major ?? 0);
 
             // 开始进程
             var GameProcess = ModBase.StartProcess(StartInfo);
