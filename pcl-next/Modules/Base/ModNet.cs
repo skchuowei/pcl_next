@@ -2197,6 +2197,13 @@ namespace PCL
             public ConcurrentDictionary<string, NetFile> AllFiles = new ConcurrentDictionary<string, NetFile>();
 
             /// <summary>
+            /// 保护 AllFiles 登记与清理的互斥锁：网上下载线程按「没有任务」清空 AllFiles 时，
+            /// 不能与另一个加载器「正在登记文件」的过程交叉，否则刚登记的文件会被整表清掉。
+            /// 真机症状：整合包安装中「下载资源包（2 个）」永久停在 1%、下载速度 0 B/s。
+            /// </summary>
+            private readonly object AllFilesLock = new object();
+
+            /// <summary>
         /// 当前的所有下载任务。
         /// </summary>
             public ConcurrentBag<LoaderDownload> Tasks = new ConcurrentBag<LoaderDownload>();
@@ -2283,7 +2290,7 @@ namespace PCL
                 // 为进行中的文件追加线程
                 // 线程种类计数
                 // 新增线程
-                void ThreadStarter(int Id) { try { while (true) { Thread.Sleep(20); var WaitingFiles = new List<NetFile>(); var OngoingFiles = new List<NetFile>(); if (Id == 0 && FileRemain == 0) AllFiles.Clear(); foreach (NetFile File in AllFiles.Values) { if (File.Uuid % 2 == Id) continue; if (File.State == NetState.WaitingToDownload) { WaitingFiles.Add(File); } else if (File.State < NetState.Merging && File.State >= NetState.WaitingToDownload) { OngoingFiles.Add(File); } } bool continueWhile = false; foreach (NetFile File in WaitingFiles) { if (NetTaskThreadCount >= NetTaskThreadLimit) { continueWhile = true; break; } var NewThread = File.TryBeginThread(); if (NewThread is not null && NewThread.Source.Url.Contains("bmclapi")) Thread.Sleep(100); } if (continueWhile) { continue; } if (Speed >= NetTaskSpeedLimitLow) continue; bool continueWhile1 = false; foreach (NetFile File in OngoingFiles) { if (NetTaskThreadCount >= NetTaskThreadLimit) { continueWhile1 = true; break; } int PreparingCount = 0; int DownloadingCount = 0; if (File.Threads is not null) { foreach (NetThread Thread in File.Threads.ToList()) { if (Thread.State < NetState.Downloading) { PreparingCount += 1; } else if (Thread.State == NetState.Downloading) { DownloadingCount += 1; } } } if (PreparingCount > DownloadingCount) continue; var NewThread = File.TryBeginThread(); if (NewThread is not null && NewThread.Source.Url.Contains("bmclapi")) Thread.Sleep(100); } if (continueWhile1) { continue; } } } catch (Exception ex) { Logger.Error(ex, $"下载管理启动线程 {Id} 出错", LogBehavior.AlertThenCrash); } }; // 0 或 1
+                void ThreadStarter(int Id) { try { while (true) { Thread.Sleep(20); var WaitingFiles = new List<NetFile>(); var OngoingFiles = new List<NetFile>(); if (Id == 0 && !AllFiles.IsEmpty) { lock (AllFilesLock) { if (!AllFiles.IsEmpty && !Tasks.Any(t => t.State < ModBase.LoadState.Finished)) AllFiles.Clear(); } } foreach (NetFile File in AllFiles.Values) { if (File.Uuid % 2 == Id) continue; if (File.State == NetState.WaitingToDownload) { WaitingFiles.Add(File); } else if (File.State < NetState.Merging && File.State >= NetState.WaitingToDownload) { OngoingFiles.Add(File); } } bool continueWhile = false; foreach (NetFile File in WaitingFiles) { if (NetTaskThreadCount >= NetTaskThreadLimit) { continueWhile = true; break; } var NewThread = File.TryBeginThread(); if (NewThread is not null && NewThread.Source.Url.Contains("bmclapi")) Thread.Sleep(100); } if (continueWhile) { continue; } if (Speed >= NetTaskSpeedLimitLow) continue; bool continueWhile1 = false; foreach (NetFile File in OngoingFiles) { if (NetTaskThreadCount >= NetTaskThreadLimit) { continueWhile1 = true; break; } int PreparingCount = 0; int DownloadingCount = 0; if (File.Threads is not null) { foreach (NetThread Thread in File.Threads.ToList()) { if (Thread.State < NetState.Downloading) { PreparingCount += 1; } else if (Thread.State == NetState.Downloading) { DownloadingCount += 1; } } } if (PreparingCount > DownloadingCount) continue; var NewThread = File.TryBeginThread(); if (NewThread is not null && NewThread.Source.Url.Contains("bmclapi")) Thread.Sleep(100); } if (continueWhile1) { continue; } } } catch (Exception ex) { Logger.Error(ex, $"下载管理启动线程 {Id} 出错", LogBehavior.AlertThenCrash); } }; // 0 或 1
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              // 若已完成，则清空
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              // 最大线程数检查
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              // 减少 BMCLAPI 请求频率
@@ -2328,29 +2335,34 @@ namespace PCL
                 // 添加每个文件
                 var NewFiles = new List<NetFile>();
                 var NewFilesList = new List<NetFile>();
-                foreach (var File_Iter in Task.Files)
+                // 与清理线程共用 AllFilesLock：整个登记过程必须原子，否则另一加载器收尾时
+                // 按「无任务」触发 AllFiles.Clear()，会把这里刚写进去的文件静默抹掉。
+                lock (AllFilesLock)
                 {
-                    var File = File_Iter;
-                    NetFile OngoingFile = null;
-                    if (AllFiles.TryGetValue(File.LocalPath, out OngoingFile) && OngoingFile.State < NetState.Finished)
+                    Tasks.Add(Task);
+                    foreach (var File_Iter in Task.Files)
                     {
-                        // 该文件正在被另一个任务下载
-                        Logger.Trace(() => $"{File.LocalName}：无需开始，该文件已在下载中，目标 {File.LocalPath}");
-                        File = OngoingFile; // 将列表中的文件替换成下载中的文件，即两个任务指向同一个文件；抛弃现在的 File 对象
+                        var File = File_Iter;
+                        NetFile OngoingFile = null;
+                        if (AllFiles.TryGetValue(File.LocalPath, out OngoingFile) && OngoingFile.State < NetState.Finished)
+                        {
+                            // 该文件正在被另一个任务下载
+                            Logger.Trace(() => $"{File.LocalName}：无需开始，该文件已在下载中，目标 {File.LocalPath}");
+                            File = OngoingFile; // 将列表中的文件替换成下载中的文件，即两个任务指向同一个文件；抛弃现在的 File 对象
+                        }
+                        else
+                        {
+                            // 常规情况（该文件可能已在其他任务中下载完成，但这并不影响）
+                            Logger.Trace(() => $"{File.LocalName}：开始，目标 {File.LocalPath}");
+                            AllFiles[File.LocalPath] = File;
+                            NewFiles.Add(File);
+                            Interlocked.Increment(ref FileRemain);
+                        }
+                        NewFilesList.Add(File);
+                        File.Tasks.Add(Task);
                     }
-                    else
-                    {
-                        // 常规情况（该文件可能已在其他任务中下载完成，但这并不影响）
-                        Logger.Trace(() => $"{File.LocalName}：开始，目标 {File.LocalPath}");
-                        AllFiles[File.LocalPath] = File;
-                        NewFiles.Add(File);
-                        Interlocked.Increment(ref FileRemain);
-                    }
-                    NewFilesList.Add(File);
-                    File.Tasks.Add(Task);
                 }
                 Task.Files = new ConcurrentQueue<NetFile>(NewFilesList);
-                Tasks.Add(Task);
                 return NewFiles;
             }
 
