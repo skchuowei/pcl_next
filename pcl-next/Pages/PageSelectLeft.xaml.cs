@@ -25,6 +25,7 @@ namespace PCL
             // 于是 McFolderListLoader.PreviewFinish 从未挂上 —— 点击左侧文件夹后列表不重建、
             // 勾选状态不刷新、右侧版本列表也跟着不动（2026-11-11 修复）。
             PageSelectLeft_Initialized(this, EventArgs.Empty);
+            ModServerRegistry.RootsChanged += () => { if (ModMain.FrmSelectLeft is not null) ModBase.RunInUiWait(McFolderListUI); };
         }
 
         private void PageSelectLeft_Initialized(object sender, EventArgs e)
@@ -44,7 +45,9 @@ namespace PCL
             {
 
                 // 确认数据有变化
-                if (McFolderListLast is not null && McFolderListLast.SequenceEqual(ModMinecraft.McFolderList))
+                var serverRoots = ModServerRegistry.GetRoots().ToList();
+                var serverSignature = serverRoots.Select(r => $"{r.Name}>{r.Path}").Join("|");
+                if (McFolderListLast is not null && McFolderListLast.SequenceEqual(ModMinecraft.McFolderList) && _lastServerSignature == serverSignature)
                 {
                     bool IsEqual = true;
                     for (int i = 0, loopTo = McFolderListLast.Count - 1; i <= loopTo; i++)
@@ -59,6 +62,7 @@ namespace PCL
                         return;
                 }
                 McFolderListLast = ModMinecraft.McFolderList;
+                _lastServerSignature = serverSignature;
 
                 // 创建 UI
                 ModMain.FrmSelectLeft.PanList.Children.Clear();
@@ -72,7 +76,7 @@ namespace PCL
                     // （Vanilla / RenamedVanilla 漏了 Delete，Custom 漏了 Remove 和 Delete），
                     // 于是 ContMenu.FindName("Delete") 返回 null，AddHandler 抛 NullReferenceException，
                     // 被外层 catch 吞掉后整个文件夹列表一片空白（2026-11-11 修复）。
-                    MyMenuItem ItemRemove = null, ItemRename, ItemOpen, ItemRefresh, ItemDelete, ItemStructure;
+                    MyMenuItem ItemRemove = null, ItemRename, ItemOpen, ItemRefresh, ItemDelete, ItemStructure, ItemStore;
                     ContextMenu ContMenu = new ContextMenu();
                     switch (Folder.Type)
                     {
@@ -82,11 +86,13 @@ namespace PCL
                                 ItemOpen = NewFolderMenuItem("打开", LogoOpen);
                                 ItemRefresh = NewFolderMenuItem("刷新", LogoRefresh);
                                 ItemStructure = NewFolderMenuItem("游戏文件夹结构", LogoRefresh);
+                                ItemStore = NewFolderMenuItem("整理内容库（实验）", LogoRefresh);
                                 ItemDelete = NewFolderMenuItem("删除", LogoDelete, 0d, 2d);
                                 ContMenu.Items.Add(ItemRename);
                                 ContMenu.Items.Add(ItemOpen);
                                 ContMenu.Items.Add(ItemRefresh);
                                 ContMenu.Items.Add(ItemStructure);
+                                ContMenu.Items.Add(ItemStore);
                                 ContMenu.Items.Add(ItemDelete);
                                 break;
                             }
@@ -97,12 +103,14 @@ namespace PCL
                                 ItemOpen = NewFolderMenuItem("打开", LogoOpen);
                                 ItemRefresh = NewFolderMenuItem("刷新", LogoRefresh);
                                 ItemStructure = NewFolderMenuItem("游戏文件夹结构", LogoRefresh);
+                                ItemStore = NewFolderMenuItem("整理内容库（实验）", LogoRefresh);
                                 ItemDelete = NewFolderMenuItem("删除", LogoDelete, 0d, 2d);
                                 ContMenu.Items.Add(ItemRemove);
                                 ContMenu.Items.Add(ItemRename);
                                 ContMenu.Items.Add(ItemOpen);
                                 ContMenu.Items.Add(ItemRefresh);
                                 ContMenu.Items.Add(ItemStructure);
+                                ContMenu.Items.Add(ItemStore);
                                 ContMenu.Items.Add(ItemDelete);
                                 break;
                             }
@@ -112,12 +120,14 @@ namespace PCL
                                 ItemOpen = NewFolderMenuItem("打开", LogoOpen);
                                 ItemRefresh = NewFolderMenuItem("刷新", LogoRefresh);
                                 ItemStructure = NewFolderMenuItem("游戏文件夹结构", LogoRefresh);
+                                ItemStore = NewFolderMenuItem("整理内容库（实验）", LogoRefresh);
                                 ItemRemove = NewFolderMenuItem("移出列表", LogoRemove);
                                 ItemDelete = NewFolderMenuItem("删除", LogoDelete, 0d, 2d);
                                 ContMenu.Items.Add(ItemRename);
                                 ContMenu.Items.Add(ItemOpen);
                                 ContMenu.Items.Add(ItemRefresh);
                                 ContMenu.Items.Add(ItemStructure);
+                                ContMenu.Items.Add(ItemStore);
                                 ContMenu.Items.Add(ItemRemove);
                                 ContMenu.Items.Add(ItemDelete);
                                 break;
@@ -128,11 +138,13 @@ namespace PCL
                                 ItemOpen = NewFolderMenuItem("打开", LogoOpen);
                                 ItemRefresh = NewFolderMenuItem("刷新", LogoRefresh);
                                 ItemStructure = NewFolderMenuItem("游戏文件夹结构", LogoRefresh);
+                                ItemStore = NewFolderMenuItem("整理内容库（实验）", LogoRefresh);
                                 ItemDelete = NewFolderMenuItem("删除", LogoDelete, 0d, 2d);
                                 ContMenu.Items.Add(ItemRename);
                                 ContMenu.Items.Add(ItemOpen);
                                 ContMenu.Items.Add(ItemRefresh);
                                 ContMenu.Items.Add(ItemStructure);
+                                ContMenu.Items.Add(ItemStore);
                                 ContMenu.Items.Add(ItemDelete);
                                 break;
                             }
@@ -147,6 +159,7 @@ namespace PCL
                     ItemRename.Click += Rename_Click;
                     ItemRefresh.Click += Refresh_Click;
                     ItemStructure.Click += Structure_Click;
+                    ItemStore.Click += Store_Click;
                     // 构建框架与图表按钮
                     var NewItem = new MyListItem() { IsScaleAnimationEnabled = false, Type = MyListItem.CheckType.RadioBox, MinPaddingRight = 30, Title = Folder.Name, Info = Folder.Location, Height = 40d, ContextMenu = ContMenu, Tag = Folder };
                     NewItem.Changed += (_, __) => ModMain.FrmSelectLeft.Folder_Change((dynamic)_, (dynamic)__);
@@ -159,6 +172,67 @@ namespace PCL
                     NewItem.Buttons = new[] { NewIconButton };
                     ModMain.FrmSelectLeft.PanList.Children.Add(NewItem);
                     Logger.Info($"有效的 Minecraft 文件夹：{Folder.Name} > {Folder.Location}");
+                }
+
+                // 服务器根目录：只登记根，不写入 LaunchFolders，避免被版本扫描当成 MC 文件夹
+                if (serverRoots.Any())
+                {
+                    ModMain.FrmSelectLeft.PanList.Children.Add(new TextBlock() { Text = "服务器", Margin = new Thickness(13d, 18d, 5d, 4d), Opacity = 0.6d, FontSize = 12d });
+                    foreach (var root in serverRoots)
+                    {
+                        var menu = new ContextMenu();
+                        var itemRename = NewFolderMenuItem("重命名", LogoRename, 2d, 0d);
+                        var itemOpen = NewFolderMenuItem("打开", LogoOpen);
+                        var itemRefresh = NewFolderMenuItem("刷新", LogoRefresh);
+                        var itemRemove = NewFolderMenuItem("移出列表", LogoRemove, 0d, 2d);
+                        menu.Items.Add(itemRename);
+                        menu.Items.Add(itemOpen);
+                        menu.Items.Add(itemRefresh);
+                        menu.Items.Add(itemRemove);
+                        itemRename.Click += (_, _) =>
+                        {
+                            var name = ModMain.MyMsgBoxInput("重命名服务器目录", "输入该服务器目录在左侧列表中显示的名称。", root.Name,
+                                new System.Collections.ObjectModel.Collection<ValidateType> { new ValidateNullOrWhiteSpace(), new ValidateLength(1, 30), new ValidateExcept(new[] { ">", "|" }) });
+                            if (string.IsNullOrWhiteSpace(name)) return;
+                            ModServerRegistry.RenameRoot(root.Path, name);
+                        };
+                        itemOpen.Click += (_, _) => ModBase.StartProcess(new System.Diagnostics.ProcessStartInfo { FileName = root.Path, UseShellExecute = true });
+                        itemRefresh.Click += (_, _) =>
+                        {
+                            ModServerRegistry.Refresh();
+                            ModMain.FrmSelectRight?.ShowServerRoot(root);
+                        };
+                        itemRemove.Click += (_, _) =>
+                        {
+                            if (ModMain.MyMsgBox($"确定把服务器目录 {root.Name} 移出列表吗？\n不会删除磁盘上的任何文件。", "移出服务器目录", "移出", "取消", IsWarn: true) != 1) return;
+                            ModServerRegistry.RemoveRoot(root.Path);
+                        };
+
+                        var item = new MyListItem
+                        {
+                            IsScaleAnimationEnabled = false,
+                            Type = MyListItem.CheckType.RadioBox,
+                            MinPaddingRight = 30,
+                            Title = root.Name,
+                            Info = root.Path,
+                            Height = 40d,
+                            ContextMenu = menu,
+                            Tag = root,
+                            LogoScale = 0.85d,
+                            Logo = "M4 4h16v5H4z M4 15h16v5H4z M7 6.5h2 M7 17.5h2"
+                        };
+                        item.Changed += (_, __) => Folder_Change((MyListItem)_, (ModBase.RouteEventArgs)__);
+                        var btn = new MyIconButton { Logo = ModBase.Logo.IconButtonSetup, LogoScale = 1.1d };
+                        btn.Click += (_, _) =>
+                        {
+                            menu.PlacementTarget = item;
+                            menu.IsOpen = true;
+                        };
+                        item.Buttons = new[] { btn };
+                        ModMain.FrmSelectLeft.PanList.Children.Add(item);
+                        if (ModServerRegistry.BrowsingRoot is not null && PathUtils.IsSame(ModServerRegistry.BrowsingRoot.Path, root.Path))
+                            item.Checked = true;
+                    }
                 }
 
                 // 标题文本
@@ -194,6 +268,20 @@ namespace PCL
                 ModMain.FrmSelectLeft.PanList.Children.Add(ItemAdd);
                 ItemAdd.Click += (_, __) => ModMain.FrmSelectLeft.Add_Click();
 
+                // 添加服务器根目录
+                var ItemAddServer = new MyListItem
+                {
+                    IsScaleAnimationEnabled = false,
+                    Type = MyListItem.CheckType.Clickable,
+                    Title = "添加服务器目录",
+                    Height = 34d,
+                    ToolTip = "将一个已有的服务器根目录添加到「服务器」分组",
+                    LogoScale = 0.9d,
+                    Logo = "M4 4h16v5H4z M4 15h16v5H4z M7 6.5h2 M7 17.5h2"
+                };
+                ModMain.FrmSelectLeft.PanList.Children.Add(ItemAddServer);
+                ItemAddServer.Click += (_, __) => AddServerRoot();
+
                 // 安装按钮
                 var ItemInstall = new MyListItem()
                 {
@@ -211,7 +299,17 @@ namespace PCL
                 // 边距
                 ModMain.FrmSelectLeft.PanList.Children.Add(new FrameworkElement() { Height = 10d, IsHitTestVisible = false });
 
-                // 确认勾选状态
+                // 确认勾选状态：服务器根优先，其次才是游戏文件夹
+                if (ModServerRegistry.BrowsingRoot is not null)
+                {
+                    var rootItem = ModMain.FrmSelectLeft.PanList.Children.OfType<MyListItem>()
+                        .FirstOrDefault(item => item.Tag is ModServerRoot root && PathUtils.IsSame(root.Path, ModServerRegistry.BrowsingRoot.Path));
+                    if (rootItem is not null)
+                    {
+                        rootItem.Checked = true;
+                        return;
+                    }
+                }
                 for (int i = 0, loopTo1 = ModMinecraft.McFolderList.Count - 1; i <= loopTo1; i++)
                 {
                     if (PathUtils.IsSame(ModMinecraft.McFolderList[i].Location, ModMinecraft.McFolderSelected))
@@ -220,24 +318,27 @@ namespace PCL
                         return;
                     }
                 }
-                if (!ModMinecraft.McFolderList.Any())
-                {
-                    throw new ArgumentNullException("没有可用的 Minecraft 文件夹");
-                }
-                else
+                if (ModMinecraft.McFolderList.Any())
                 {
                     ModMinecraft.McFolderSelected = ModMinecraft.McFolderList.First().Location;
                     ((MyListItem)ModMain.FrmSelectLeft.PanList.Children[1]).Checked = true;
                 }
+                else
+                {
+                    // 只有服务器、没有游戏文件夹时不再抛异常（原先会中断整个左侧列表）
+                    ModMinecraft.McFolderSelected = "";
+                }
             }
-
             catch (Exception ex)
             {
                 Logger.Error(ex, "构建 Minecraft 文件夹列表 UI 出错");
             }
             finally
             {
-                ModLoader.LoaderFolderRun(ModMinecraft.McInstanceListLoader, ModMinecraft.McFolderSelected, ModLoader.LoaderFolderRunType.RunOnUpdated, MaxDepth: 1, ExtraPath: @"versions\"); // 刷新版本列表
+                if (ModServerRegistry.BrowsingRoot is not null)
+                    ModMain.FrmSelectRight?.ShowServerRoot(ModServerRegistry.BrowsingRoot);
+                else if (!string.IsNullOrEmpty(ModMinecraft.McFolderSelected))
+                    ModLoader.LoaderFolderRun(ModMinecraft.McInstanceListLoader, ModMinecraft.McFolderSelected, ModLoader.LoaderFolderRunType.RunOnUpdated, MaxDepth: 1, ExtraPath: @"versions\"); // 刷新版本列表
             }
         }
         // ── 文件夹右键菜单 ────────────────────────────────────────────────────────
@@ -254,6 +355,7 @@ namespace PCL
         }
 
         private List<ModMinecraft.McFolder> McFolderListLast;
+        private string _lastServerSignature = "";
 
         // 添加游戏文件夹
         public void Add_Click()
@@ -353,6 +455,25 @@ namespace PCL
             // 提示
             // 结构由调用方通过 Structure 参数写入（-1 表示不改动既有设置）
             ModBase.RunInThread(() => { try { FolderPath = PathUtils.AddSlashSuffix(FolderPath); if (!ModBase.CheckPermission(FolderPath)) { if (ShowHint) { ModMain.Hint("添加文件夹失败：PCL Next 没有访问该文件夹的权限！", ModMain.HintType.Red); return; } else { throw new Exception("PCL Next 没有访问文件夹的权限：" + FolderPath); } } if (!ModBase.CheckPermission(FolderPath + @"versions\")) { foreach (var Folder in DirectoryUtils.EnumerateDirectories(FolderPath, true)) { if (ModBase.CheckPermission(Folder + @"\versions\")) { FolderPath = Folder + @"\"; break; } } } var Folders = new List<string>(Settings.Get<string>("LaunchFolders").Split("|")); bool IsAdded = false; bool IsReplace = false; for (int i = 0, loopTo = Folders.Count - 1; i <= loopTo; i++) { string Folder = Folders[i]; if (string.IsNullOrEmpty(Folder)) continue; var folderParts = Folder.Split(">"); if (folderParts.Length < 2) continue; if (PathUtils.IsSame(folderParts[1], FolderPath)) { IsAdded = true; if ((folderParts[0] ?? "") == (DisplayName ?? "")) { if (ShowHint) ModMain.Hint("此文件夹已在列表中！", ModMain.HintType.Blue); return; } else { Folders[i] = DisplayName + ">" + FolderPath; IsReplace = true; if (ShowHint) ModMain.Hint("文件夹名称已更新为 " + DisplayName + " ！", ModMain.HintType.Green); } break; } } if (!IsAdded) Folders.Add(DisplayName + ">" + FolderPath); Settings.Set("LaunchFolders", Folders.Join("|")); if (Structure >= 0) ModMinecraft.SetFolderStructure(FolderPath, Structure); ModMinecraft.McFolderSelected = FolderPath; ModMinecraft.McFolderListLoader.Start(IsForceRestart: true); if (IsReplace) return; if (ShowHint) ModMain.Hint("文件夹 " + DisplayName + " 已添加！", ModMain.HintType.Green); } catch (Exception ex) { Logger.Error(ex, "向文件夹列表中添加新文件夹失败"); } });
+        }
+
+        // 添加服务器根目录
+        public void AddServerRoot()
+        {
+            try
+            {
+                var folder = Dialogs.SelectFolder("选择服务器根目录", false).FirstOrDefault();
+                if (folder is null) return;
+                var name = PathUtils.GetLastPart(folder);
+                if (string.IsNullOrWhiteSpace(name)) name = "服务器";
+                ModServerRegistry.AddRoot(name, folder);
+                ModMain.Hint($"服务器目录 {name} 已添加！", ModMain.HintType.Green);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "添加服务器目录失败");
+                ModMain.Hint("添加服务器目录失败：" + ex.Message, ModMain.HintType.Red);
+            }
         }
 
         // 创建文件夹
@@ -505,6 +626,129 @@ namespace PCL
                 Logger.Error(ex, "修改游戏文件夹结构失败", LogBehavior.Toast);
             }
         }
+
+        /// <summary>
+        /// 整理实例内容库：把跨实例重复的只读资源文件替换为硬链接，磁盘上只保留一份实体。
+        /// 先只读扫描出报告，用户确认后才执行；全程不覆盖、不删除任何未被成功链接的文件。
+        /// </summary>
+        public void Store_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                ModMinecraft.McFolder Target = (ModMinecraft.McFolder)((MyListItem)((System.Windows.Controls.Primitives.Popup)((ContextMenu)((dynamic)sender).Parent).Parent).PlacementTarget).Tag;
+                if (ModMinecraft.McInstanceLock.IsAnyLocked || ModNet.HasDownloadingTask())
+                {
+                    ModMain.Hint("请在其他任务完成后，再整理内容库！", ModMain.HintType.Red);
+                    return;
+                }
+                if (ModMinecraft.GetFolderStructure(Target.Location) != ModMinecraft.FolderStructureNext)
+                {
+                    ModMain.Hint("请先把该游戏文件夹切换为「Next-0.1 结构目录」", ModMain.HintType.Red);
+                    return;
+                }
+                if (!ModStore.DebugStoreEnabled)
+                {
+                    ModMain.Hint("需先在 设置 → 系统 → 调试选项 中开启「实例内容库」", ModMain.HintType.Red);
+                    return;
+                }
+
+                string Folder = Target.Location;
+                var Progress = CreateThrottledHint();
+                ModMain.Hint("正在扫描内容库，请稍候…", ModMain.HintType.Blue);
+                ModBase.RunInThread(() =>
+                {
+                    try
+                    {
+                        var Scan = ModStore.Scan(Folder, Progress);
+                        ModBase.RunInUi(() => ConfirmAndApplyStore(Folder, Scan));
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        ModMain.Hint("已取消内容库扫描", ModMain.HintType.Blue);
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Error(ex, "扫描实例内容库失败", LogBehavior.Toast);
+                    }
+                }, "Store Scan");
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "整理实例内容库失败", LogBehavior.Toast);
+            }
+        }
+
+        private static IProgress<string> CreateThrottledHint()
+        {
+            long LastHint = 0;
+            return new Progress<string>(Message =>
+            {
+                long Now = Environment.TickCount64;
+                if (Now - LastHint < 800)
+                    return;
+                LastHint = Now;
+                ModMain.Hint(Message, ModMain.HintType.Blue);
+            });
+        }
+
+        private static void ConfirmAndApplyStore(string Folder, ModStore.StoreScanResult Scan)
+        {
+            if (Scan.Files.Count == 0)
+            {
+                ModMain.MyMsgBox("没有找到可管理的文件。" + Constants.vbCrLf
+                    + "内容库只处理 mods / resourcepacks / shaderpacks 目录下的 jar、zip、litemod 文件，存档与配置永远不会被动。", "内容库扫描");
+                return;
+            }
+            string Summary = $"扫描完成：{Scan.Files.Count} 个文件，共 {FormatBytes(Scan.TotalBytes)}。";
+            if (Scan.DuplicateFiles == 0)
+            {
+                ModMain.MyMsgBox(Summary + Constants.vbCrLf + "没有发现可复用的重复副本。", "内容库扫描");
+                return;
+            }
+            Summary += Constants.vbCrLf + $"其中 {Scan.DuplicateFiles} 个重复副本可被复用，预计节省 {FormatBytes(Scan.ReclaimBytes)}。";
+            if (ModMain.MyMsgBox(
+                Summary + Constants.vbCrLf + Constants.vbCrLf
+                + "执行整理会把重复文件替换为指向内容库实体的硬链接：文件仍在原位置、内容不变，只是磁盘上只保留一份实体。"
+                + Constants.vbCrLf + "建议先关闭正在运行的游戏。" + Constants.vbCrLf + Constants.vbCrLf + "是否继续？",
+                "整理实例内容库", "开始整理", "取消") != 1)
+                return;
+
+            var Progress = CreateThrottledHint();
+            ModMain.Hint("正在整理内容库，请稍候…", ModMain.HintType.Blue);
+            ModBase.RunInThread(() =>
+            {
+                try
+                {
+                    var Result = ModStore.Apply(Folder, Scan, Progress);
+                    ModBase.RunInUi(() =>
+                    {
+                        string Text = $"整理完成：建立链接 {Result.Linked} 个，复制入库 {Result.Copied} 个，失败 {Result.Failed} 个。"
+                            + Constants.vbCrLf + $"本次节省空间约 {FormatBytes(Result.ReclaimedBytes)}。";
+                        if (Result.Failed > 0)
+                        {
+                            Text += Constants.vbCrLf + Constants.vbCrLf + "失败项（文件内容不受影响）：" + Constants.vbCrLf
+                                + string.Join(Constants.vbCrLf, Result.Messages.Where(m => m.StartsWith("链接失败") || m.StartsWith("入库失败")).Take(10));
+                        }
+                        ModMain.MyMsgBox(Text, "整理实例内容库");
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error(ex, "整理实例内容库失败", LogBehavior.Toast);
+                }
+            }, "Store Apply");
+        }
+
+        private static string FormatBytes(long Bytes)
+        {
+            if (Bytes >= 1024L * 1024 * 1024)
+                return (Bytes / 1024d / 1024 / 1024).ToString("0.00") + " GB";
+            if (Bytes >= 1024L * 1024)
+                return (Bytes / 1024d / 1024).ToString("0.0") + " MB";
+            if (Bytes >= 1024)
+                return (Bytes / 1024d).ToString("0.0") + " KB";
+            return Bytes + " B";
+        }
         public void RefreshCurrent()
         {
             RefreshCurrent(ModMinecraft.McFolderSelected);
@@ -578,8 +822,18 @@ namespace PCL
                 e.Handled = true;
                 return;
             }
+            if (sender.Tag is ModServerRoot root)
+            {
+                ModServerRegistry.BrowsingRoot = root;
+                ModServerRegistry.ExitManagement();
+                ModMain.FrmSelectRight?.ShowServerRoot(root);
+                return;
+            }
+            if (sender.Tag is not ModMinecraft.McFolder folder)
+                return;
             // 更换
-            ModMinecraft.McFolderSelected = ((ModMinecraft.McFolder)sender.Tag).Location;
+            ModServerRegistry.BrowsingRoot = null;
+            ModMinecraft.McFolderSelected = folder.Location;
             ModMinecraft.McFolderListLoader.Start(IsForceRestart: true);
             ModLoader.LoaderFolderRun(ModMinecraft.McInstanceListLoader, ModMinecraft.McFolderSelected, ModLoader.LoaderFolderRunType.RunOnUpdated, MaxDepth: 1, ExtraPath: @"versions\"); // 刷新版本列表
         }
