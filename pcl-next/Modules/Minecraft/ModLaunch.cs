@@ -1548,6 +1548,9 @@ namespace PCL
             // 获取基础参数
             var Arguments = new List<string>();
             McLaunchLog("参数获取开始");
+            // 启动编排：本次启动的支持库列表缓存从这里开始生效（下载补全已完成，文件状态稳定）
+            if (ModLaunchCompose.Enabled)
+                ModLaunchCompose.ResetLibraries();
             Arguments.AddRange(McLaunchArgumentsJVM()); // JVM 参数
             Arguments.Add((string)ModMinecraft.McInstanceSelected.JsonObject["mainClass"]); // mainClass
             Arguments.AddRange(McLaunchArgumentsGame()); // 游戏参数
@@ -1709,7 +1712,7 @@ namespace PCL
             McLaunchLog("使用 JLW：" + UseJLW);
 
             // LUA
-            bool UseLUA = !Settings.Get<bool>("LaunchAdvanceDisableLUA") && !Settings.Get<bool>("VersionAdvanceDisableLUA", ModMinecraft.McInstanceSelected) && ModMinecraft.McLibListGet(ModMinecraft.McInstanceSelected, false).Select(e => e.OriginalName).Contains("org.lwjgl:lwjgl:3.4.1");
+            bool UseLUA = !Settings.Get<bool>("LaunchAdvanceDisableLUA") && !Settings.Get<bool>("VersionAdvanceDisableLUA", ModMinecraft.McInstanceSelected) && ModLaunchCompose.GetLibraries(false).Select(e => e.OriginalName).Contains("org.lwjgl:lwjgl:3.4.1");
             if (UseLUA)
                 Args.Add($"-javaagent:\"{LaunchUtils.ExtractPatch(@"Launch\LwjglUnsafeAgent.jar", ModBase.PathPure.Value)}\"");
             McLaunchLog("使用 LUA：" + UseLUA);
@@ -2051,7 +2054,7 @@ namespace PCL
             // 支持库
             var Cps = new List<string>();
             string OptiFineCp = null;
-            foreach (ModMinecraft.McLibEntry Library in ModMinecraft.McLibListGet(ModMinecraft.McInstanceSelected, true))
+            foreach (ModMinecraft.McLibEntry Library in ModLaunchCompose.GetLibraries(true))
             {
                 if (Library.IsNatives)
                     continue;
@@ -2188,7 +2191,7 @@ namespace PCL
             // 解压文件
             McLaunchLog("正在解压 Natives 文件");
             var ExistFiles = new List<string>();
-            foreach (ModMinecraft.McLibEntry Native in ModMinecraft.McLibListGet(ModMinecraft.McInstanceSelected, true))
+            foreach (ModMinecraft.McLibEntry Native in ModLaunchCompose.GetLibraries(true))
             {
                 if (!Native.IsNatives)
                     continue;

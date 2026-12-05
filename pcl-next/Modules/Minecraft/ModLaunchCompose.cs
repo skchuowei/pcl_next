@@ -193,5 +193,54 @@ namespace PCL
         }
 
         #endregion
+
+        #region 支持库列表复用
+
+        private static object LibraryCacheInstance;
+        private static List<ModMinecraft.McLibEntry> LibraryCacheWithMainJar;
+        private static List<ModMinecraft.McLibEntry> LibraryCacheWithoutMainJar;
+
+        /// <summary>
+        /// 清空本次启动的支持库列表缓存。每次「获取启动参数」开始时调用一次，
+        /// 保证跨启动不复用旧结果（游戏文件可能在两次启动之间被更新）。
+        /// </summary>
+        public static void ResetLibraries()
+        {
+            LibraryCacheInstance = null;
+            LibraryCacheWithMainJar = null;
+            LibraryCacheWithoutMainJar = null;
+        }
+
+        /// <summary>
+        /// 取支持库列表。开关开启时，同一实例 + 同一「是否包含主 Jar」在一次启动内只真正计算一次：
+        /// McLibListGet 会解析整条 inherit 链的 JSON、逐项判断规则并检查本地文件是否存在，
+        /// 而「获取启动参数」到「解压 Natives」这几步会在几十毫秒内连调三次、结果必然相同。
+        /// 返回的列表仅作只读使用，调用方不得修改；任何异常都回退到直接获取。
+        /// </summary>
+        public static List<ModMinecraft.McLibEntry> GetLibraries(bool IncludeMainJar)
+        {
+            if (!Enabled)
+                return ModMinecraft.McLibListGet(ModMinecraft.McInstanceSelected, IncludeMainJar);
+            try
+            {
+                object Instance = ModMinecraft.McInstanceSelected;
+                if (!ReferenceEquals(Instance, LibraryCacheInstance))
+                {
+                    LibraryCacheInstance = Instance;
+                    LibraryCacheWithMainJar = null;
+                    LibraryCacheWithoutMainJar = null;
+                }
+                if (IncludeMainJar)
+                    return LibraryCacheWithMainJar ??= ModMinecraft.McLibListGet(ModMinecraft.McInstanceSelected, true);
+                return LibraryCacheWithoutMainJar ??= ModMinecraft.McLibListGet(ModMinecraft.McInstanceSelected, false);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "[启动编排] 复用支持库列表失败，回退直接获取");
+                return ModMinecraft.McLibListGet(ModMinecraft.McInstanceSelected, IncludeMainJar);
+            }
+        }
+
+        #endregion
     }
 }
