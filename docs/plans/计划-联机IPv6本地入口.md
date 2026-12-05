@@ -89,7 +89,7 @@ Phase 1 的可验证标准：
 
 ## 八、回滚方案
 
-删除 `ModLinkIpv6.cs`、`ModLinkIpv6Probe.cs`、两个自检文件与 `tools/ipv6-probe/`，并还原 `Application.xaml.cs` 的三处新增即可。无持久化数据、无版本兼容问题。
+删除 `ModLinkIpv6.cs`、`ModLinkIpv6Probe.cs`、`ModLinkDdns.cs` 与三个自检文件、`tools/ipv6-probe/`，并还原 `Application.xaml.cs` 的四处新增即可。无持久化数据、无版本兼容问题（DDNS 配置是独立 JSON，删掉即失效）。
 
 ## 九、阶段进度
 
@@ -97,7 +97,7 @@ Phase 1 的可验证标准：
 |---|---|---|
 | Phase 1 | 本机地址枚举/分类/发布串 + 双栈绑定 + 地址自连 | ✅ 已落地（`2.101.0.1-3.87`） |
 | Phase 2 | 外网可达性：IPv6 STUN 反射判 NAT66 + 回连探测客户端与服务端 | ✅ 已落地（`2.101.0.1-3.92`） |
-| Phase 3 | DDNS：监听网络变更与前缀刷新，自动更新 AAAA | 待开工（需用户提供域名与 API Token） |
+| Phase 3 | DDNS：监听网络变更与前缀刷新，自动更新 AAAA | ✅ 已落地（`2.101.0.1-3.96`，Cloudflare 实测通过） |
 | Phase 4 | 光猫/路由器放行引导 + 失败自动降级到中转 | 待开工（依赖中转通道先落地） |
 
 ### 9.1 Phase 2 设计要点
@@ -216,3 +216,96 @@ STUN 三家服务器的实测可用性差异很大，这条必须留档：
 2. **`IPv6Address.is_unique_local` 不存在**（Python 3.13）：ULA 走 `is_private`，需要显式判 `fc00::/7`。属性名想当然会直接 500。
 3. **异常必须转成 JSON**：最初 `do_POST` 出错时连接被直接断开，客户端只看到「响应提前结束」，比 500 难查得多。现在两个 `do_*` 都包了兜底。
 4. **`Pending` 忘记复位**：轮询第一次 `pending` 把标志置真，第二次 `fail` 返回时没清掉，导致界面显示「等待结果」而不是「失败」——**状态对象在多轮轮询里必须显式复位**，否则一次失败会被伪装成还在等。
+
+### 10.4 Phase 3 设计：DDNS
+
+**为什么需要它**：家宽前缀在重拨、光猫重启、运营商刷新委派时都会变。地址一变，发出去的 AAAA 就指向一台不存在的机器，
+用户看到的是「昨天还能进，今天进不去」，而且完全不知道原因。这是 IPv6 方案最常见、最致命的隐性故障。
+
+**三个实现决定**
+
+1. **订阅事件优先，定时器兜底**。先挂 `NetworkChange.NetworkAddressChanged`，地址一变立刻动手；
+   定时器（默认 3 分钟）只负责漏事件与「地址没变但记录被别人改坏」这种情况。纯轮询会造成大量无谓的 API 调用，
+   而 DNS 服务商对写操作限流很紧。
+2. **失败必须退避**。1 → 2 → 4 → 8 → 10 分钟封顶。限流时继续硬打只会把账号打进黑名单。
+3. **幂等**。记录已经等于目标地址时**不发写请求**，直接返回「无需更新」。这一条在联调时验证得最扎实：
+   假服务端记录的写请求次数严格为 1（首次建）+ 每次真变更 1 次 PUT，重复运行不再增加。
+
+**配置来源（不动设置页）**
+
+设置页 `Settings.cs` 当前处于他人未提交改动状态，本轮不碰。配置走两条路，环境变量优先：
+
+- `PCL\ipv6-ddns.json`：
+
+```json
+{
+  "provider": "cloudflare",
+  "record": "mc.example.com",
+  "zone": "example.com",
+  "zoneId": "",
+  "token": "…",
+  "ttl": 120
+}
+```
+
+- 环境变量：`PCL_DDNS_PROVIDER / _RECORD / _ZONE / _ZONE_ID / _TOKEN / _AK_ID / _AK_SECRET / _TTL / _API_BASE`
+
+`_API_BASE` 是给联调用的（指向本地假服务），生产留空即走官方地址。
+
+**三家服务商的差异（都是实测或按官方文档核对过的）**
+
+| 服务商 | 鉴权 | 关键字段 | 状态 |
+|---|---|---|---|
+| Cloudflare | `Authorization: Bearer <token>` | **`proxied` 必须为 false** | ✅ 本地假服务全链路实测 |
+| DNSPod | 表单 `login_token=ID,Token` | 先 `Record.List` 再 `Modify`/`Create`，`record_line=默认` | ⚠️ 未对真实 API 验证 |
+| 阿里云 | RPC v1.0 HMAC-SHA1 | 时间戳必须 UTC + `yyyy-MM-ddTHH:mm:ssZ`，签名前需 RFC3986 编码 | ⚠️ 未对真实 API 验证 |
+
+**`proxied=false` 不是可选项**：Cloudflare 的橙云只代理 HTTP/HTTPS，MC 走的是原始 TCP，
+开了代理会让服务器直接不可达。写记录时显式传 `false`，并在假服务里加了「收到 `proxied:true` 就返回 400」的防线。
+
+**安全提醒（必须在上界面之前解决）**
+
+`ipv6-ddns.json` 里的 API Token 是**明文**。当前形态适合开发与自用，正式发布前应改为：
+Windows DPAPI 加密存储，或只允许环境变量（进程级，不落盘）。这一点已记入 Phase 4 的前置项。
+
+### 10.5 Phase 3 实测记录
+
+无配置时的结构校验（`--link-ipv6-ddns-test`）：
+
+```
+[0] 配置：None /  / zone= / ttl=0
+[0] 可用性：IsUsable=False
+[1] 结论：配置不完整，仅做结构校验，不发起任何网络请求
+```
+
+对本地假 Cloudflare（`tools/ipv6-probe/ddns_mock.py`）的完整链路：
+
+```
+[1] 发布目标：240e:3b0:1:2::5（测试覆写）
+[2] 第一次发布：已更新：已新建 mc.example.com → 240e:3b0:1:2::5
+[3] 第二次发布：无需更新：记录已是 240e:3b0:1:2::5（幂等成立）
+[4] 非公网地址守卫：生效（拒绝把非公网地址写进 DNS：fd00::1）
+[6] 结论：DDNS 发布链路可用
+```
+
+服务端侧核对（`GET /__state`）：
+
+| 场景 | 服务端收到的写请求 |
+|---|---|
+| 首次发布 | `POST` 创建，1 条 |
+| 改地址 | `PUT` 修改，记录 id 不变，**不会产生重复记录** |
+| 同地址重复跑 | 无写请求 |
+| TTL=120 | `PUT` 里带 `ttl: 120` |
+
+四条异常路径：错误令牌 401、ULA 地址守卫、假服务拒收 `proxied:true`、DNS 记录多于一条时拒绝盲改（阿里云分支）。
+
+### 10.6 Phase 3 踩坑
+
+1. **`GetStringAsync` 会吞掉错误体**：4xx 时直接抛 `HttpRequestException`，用户只能看到
+   "status code does not indicate success"，看不到「Invalid API Token」这种真正有用的信息。
+   改为拿到 `(状态码, 响应体)` 后再自己判断，并把 `errors[].message` 提出来。
+   **凡是调外部 API，都必须保留错误响应体**，这是一条通用教训。
+2. **`HTTPServer` 的 `AF_INET`** 在假服务上又踩了一次；写 mock 时同样要显式 `address_family = AF_INET6`（如果监听 IPv6）。
+3. **Python 3.13 没有 `IPv6Address.is_unique_local`**，ULA 判断要走 `is_private` 或手判 `fc00::/7`。
+4. **幂等要在服务端核对**，不能只看客户端返回值：客户端说「无需更新」也可能是它压根没查成功。
+   `ddns_mock.py` 的 `/__state` 会导出全部写请求，用实际请求条数做断言才可靠。

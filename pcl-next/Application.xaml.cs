@@ -207,6 +207,7 @@ namespace PCL
                     string.Equals(arg, "--link-probe-test", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(arg, "--link-ipv6-test", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(arg, "--link-ipv6-probe-test", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(arg, "--link-ipv6-ddns-test", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(arg, "--link-diag-test", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(arg, "--link-owner-test", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(arg, "--link-close-test", StringComparison.OrdinalIgnoreCase));
@@ -332,6 +333,14 @@ namespace PCL
                     {
                         Logger.Info("开始 IPv6 外网可达性自检（--link-ipv6-probe-test）");
                         ModLinkIpv6ProbeSelfTest.Run();
+                        Environment.Exit(0);
+                    }
+                    // --link-ipv6-ddns-test：DDNS 发布自检（无配置时只做结构校验，不联网）
+                    if (Environment.GetCommandLineArgs().Any(arg =>
+                            string.Equals(arg, "--link-ipv6-ddns-test", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        Logger.Info("开始 IPv6 DDNS 自检（--link-ipv6-ddns-test）");
+                        ModLinkDdnsSelfTest.Run();
                         Environment.Exit(0);
                     }
                     // --link-diag-test：进服失败分析自检（离线，验规则分类与「是否真的建连」判据）
