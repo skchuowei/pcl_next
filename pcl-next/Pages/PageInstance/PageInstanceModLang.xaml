@@ -38,6 +38,8 @@
                             <local:MyButton x:Name="BtnStart" Text="整理并统一翻译" MinWidth="140" Height="35" Padding="13,0" Margin="0,0,12,10" ColorType="Highlight" IsEnabled="False" />
                             <local:MyButton x:Name="BtnRepack" Text="按当前译文重新打包 jar" MinWidth="180" Height="35" Padding="13,0" Margin="0,0,12,10" IsEnabled="False"
                                              ToolTip="只写入下方对照表中当前的译文；未填写的条目保留英文。" />
+                            <local:MyButton x:Name="BtnPreview" Text="翻译对照表" MinWidth="130" Height="35" Padding="13,0" Margin="0,0,12,10"
+                                             ToolTip="查看并逐条修改整理出来的英文/中文对照。" />
                             <local:MyButton x:Name="BtnOpenBackup" Text="打开备份文件夹" MinWidth="130" Height="35" Padding="13,0" Margin="0,0,12,10" />
                         </WrapPanel>
                         <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Opacity="0.55" FontSize="12"
@@ -53,9 +55,9 @@
                     </StackPanel>
                 </local:MyCard>
 
-                <local:MyCard x:Name="CardPreview" Visibility="Collapsed" Margin="0,0,0,15" Title="翻译对照表">
+                <local:MyCard x:Name="CardPreview" Visibility="Visible" Margin="0,0,0,15" Title="翻译对照表">
                     <StackPanel Margin="25,30,25,15">
-                        <TextBlock x:Name="LabPreviewSummary" TextWrapping="Wrap" FontWeight="Bold" Text="尚未翻译。" />
+                        <TextBlock x:Name="LabPreviewSummary" TextWrapping="Wrap" FontWeight="Bold" Text="尚未整理。点击「整理并统一翻译」后，这里会列出全部可编辑词条。" />
                         <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.6" FontSize="12"
                                    Text="左列是 Mod、语言键与英文原文，右列可直接修改中文译文。修改只保存在当前页面，点「按当前译文重新打包 jar」后才会写入。" />
                         <ListBox x:Name="ListPreview" Height="380" Margin="0,12,0,0" HorizontalContentAlignment="Stretch"

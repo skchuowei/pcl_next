@@ -34,6 +34,7 @@ namespace PCL
             this.BtnScan.Click += (_, __) => Reload();
             this.BtnStart.Click += (_, __) => StartTranslate();
             this.BtnRepack.Click += (_, __) => StartRepack();
+            this.BtnPreview.Click += (_, __) => ShowPreview();
             this.BtnOpenBackup.Click += (_, __) => OpenBackup();
             this.BtnWenyan.Click += (_, __) => StartWenyan();
             this.CheckOverwrite.Change += (_, __) =>
@@ -355,12 +356,22 @@ namespace PCL
             ModMain.MyMsgBox("重新打包失败：" + error, "Mod 汉化失败", IsWarn: true);
         }
 
+        private void ShowPreview()
+        {
+            this.CardPreview.Visibility = Visibility.Visible;
+            this.CardPreview.BringIntoView();
+            if (_session is null)
+            {
+                ModMain.Hint("还没有整理词条。点「整理并统一翻译」后，这里会出现可编辑对照表。", ModMain.HintType.Blue);
+            }
+        }
+
         private void ShowSession(ModLangSession session)
         {
             _session = session;
             var rows = session.Entries.Where(e => e.Translatable).ToList();
             this.ListPreview.ItemsSource = rows;
-            this.CardPreview.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            this.CardPreview.Visibility = Visibility.Visible;
             this.LabPreviewSummary.Text = rows.Count > 0
                 ? $"{session.ModCount} 个 Mod，{rows.Count} 条可编辑译文（共 {session.Entries.Count} 条词条）。直接修改右列后重新打包。"
                 : $"没有需要机器翻译的英文词条（共 {session.Entries.Count} 条）。";
@@ -374,8 +385,8 @@ namespace PCL
         {
             _session = null;
             this.ListPreview.ItemsSource = null;
-            this.CardPreview.Visibility = Visibility.Collapsed;
-            this.LabPreviewSummary.Text = "尚未翻译。";
+            this.CardPreview.Visibility = Visibility.Visible;
+            this.LabPreviewSummary.Text = "尚未整理。点击「整理并统一翻译」后，这里会列出全部可编辑词条。";
             this.BtnRepack.IsEnabled = false;
         }
 
