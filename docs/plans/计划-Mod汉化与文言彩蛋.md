@@ -38,7 +38,8 @@
    - 实例左侧导航新增「Mod 汉化」一项（仅可装 Mod 的实例显示）；
    - Mod 管理页工具栏新增「汉化」按钮，点击直达该页；
    - 页面展示：当前实例、Mod 总数、含语言文件数、已有中文数、待汉化数、含文言数、逐 Mod 状态列表；
-   - 开始后有不可关闭的进度弹窗 + 任务栏条目，结束有结果提示与备份路径。
+   - 开始后进入任务管理器后台执行，不弹模态进度框；汉化期间「启动游戏」按钮不可按；
+   - 先整理全部词条为可编辑对照表，再统一去重翻译；支持按当前对照表重新打包 jar；结束有结果提示与备份路径。
 5. **彩蛋**
    - `§` 连点 5 次才出现「文言文彩蛋」卡片（有二次确认）；
    - 能处理 Mod 内 `lzh.json`；能探测 MC 本体客户端 jar 内的 `assets/minecraft/lang/lzh.json`；
@@ -93,7 +94,8 @@
 | `PCL.Download/ModLang/ModLangWenyan.cs` | `lzh.json` → `zh_cn.json` 补丁（繁转简由回调注入） |
 | `PCL.Download.Tests/ModLangTests.cs` | 扫描/读写/占位符/写回备份/文言转换的 xUnit 用例 |
 | `pcl-next/Modules/Minecraft/ModLangService.cs` | GUI 侧服务：翻译通道（Bing/MyMemory）、缓存、原版词表、实例级流程 |
-| `pcl-next/Pages/PageInstance/PageInstanceModLang.xaml(.cs)` | 「Mod 汉化」页面（选项、扫描列表、执行、彩蛋） |
+| `pcl-next/Modules/Minecraft/ModLangSession.cs` | 可编辑翻译会话：`ModLangEntry`（Mod / Key / 英文 / 中文双向绑定）与 `ModLangSession`（实例、选项、Mod、词条、失败） |
+| `pcl-next/Pages/PageInstance/PageInstanceModLang.xaml(.cs)` | 「Mod 汉化」页面（选项、扫描列表、对照表、后台任务、重打包、彩蛋） |
 | `docs/plans/计划-Mod汉化与文言彩蛋.md` | 本文 |
 
 ### 4.2 修改
@@ -104,12 +106,13 @@
 | `pcl-next/Pages/PageInstance/PageInstanceMod.xaml(.cs)` | 工具栏第 5 列新增「汉化」按钮，点击跳转 |
 | `pcl-next/FormMain.xaml.cs` | `PageSubType` 新增 `InstanceModLang = 8` |
 | `pcl-next/Modules/ModMain.cs` | 新增 `FrmInstanceModLang` 页面缓存字段 |
+| `pcl-next/Pages/PageLaunch/PageLaunchLeft.xaml.cs` | 订阅 `ModLangService.BusyChanged`；汉化任务期间禁用「启动游戏」并改文案为「Mod 汉化中」 |
 
 ### 4.3 明确不做
 
 - 不内置、不分发 CFPA 等第三方汉化包（避免 CC BY-NC-SA 义务与体积膨胀）；
-- 不做人工润色/术语编辑器 UI（首版只做自动翻译 + 内置术语表）；
-- 不改 Mod 逻辑、不调整资源包优先级、不生成资源包（首版按用户要求写回 jar）；
+- 不做术语库管理、批量导入/导出或翻译记忆编辑；首版只做逐条对照表编辑 + 内置术语表；
+- 不改 Mod 逻辑；Mod 写回 jar，MC 本体彩蛋生成资源包并尝试自动启用（不直接改本体 jar）；
 - 不处理 `.jar.disabled`、不处理存档/数据包/光影包；
 - 不做 Linux / Android 线；
 - 不改配色、主题、侧栏底色等视觉资源（遵循 AGENTS §十一）；
@@ -158,14 +161,15 @@
 ### 5.2 GUI：翻译服务
 
 - **通道**
-  - `Bing`：先 GET `https://cn.bing.com/translator`，正则取 `params_AbusePreventionHelper=[key,"token"]`；POST 表单到 `/ttranslatev3`，`to=zh-Hans`；批量用 `\n\u241E\n` 拼接，单次 ≤40 条且 ≤2000 字符；token 缓存 8 分钟，403/解析失败时刷新一次。
-  - `MyMemory`：GET `api.mymemory.translated.net/get`，单次 ≤400 字符；响应 `quotaFinished=true` 时停止并报告。
+  - `Bing`：先 GET `https://cn.bing.com/translator`，正则取 `params_AbusePreventionHelper=[key,"token"]`；POST 表单到 `/ttranslatev3`，`to=zh-Hans`；批量用 `\n\u241E\n` 拼接，首选 **12 条 / 900 字符**（降批减少分隔符丢失）；返回条数不符时先按换行兜底，再二分降级。token 缓存 8 分钟，403/解析失败时刷新一次。
+  - `MyMemory`：GET `api.mymemory.translated.net/get`，单次 **8 条 / 350 字符**；响应 `quotaFinished=true` 时停止并报告。
   - 顺序：`Auto = Bing → MyMemory`；任一通道失败自动降级；全部失败则该 Mod 标记失败、继续下一个。
 - **缓存**：`ModBase.PathTemp + "Cache\ModLangCache.json"`，键为英文原文、值为中文；每处理完一个 Mod 落盘（临时文件 + 替换）。缓存命中直接复用，保证「统一」。
 - **原版词表**：若能在候选 jar 中找到 `assets/minecraft/lang/en_us.json` + `zh_cn.json`，把「英文值 → 中文值」作为高优先级精确匹配种子（只在内存，不落盘）。
 - **内置术语表**：约 40–60 条，仅做**整串精确匹配**（如 `Creeper → 苦力怕`、`Durability → 耐久度`、`Ancient Debris → 远古残骸`），不做子串替换，避免把句子改坏。
 - **超时/取消**：每个请求 25s；`CancellationToken` 在每批请求前检查；任务取消后停止写盘。
-- **进度**：按 Mod 序号 + 文件内批次汇报 `0~1`；文案「正在汉化 12/52：xxx.jar」。
+- **进度**：收集阶段按 jar 汇报 `0~12%`；统一翻译按批汇报 `12%~94%`，结束时 `100%`；重打包按 Mod 汇报。全部走任务管理器。
+- **多线程**：英文按全局去重，分 `2–4` 组（`ProcessorCount / 2`，上限 4）并行；每组独立翻译链，共享线程安全缓存；对照结果只回写 `ModLangEntry.Chinese`。
 
 ### 5.3 UI
 
@@ -173,9 +177,10 @@
 - **Mod 管理页**：工具栏第 5 列「汉化」→ `ModMain.FrmInstanceLeft.ItemModLang.Checked = true`。
 - **页面结构**
   1. 顶部卡片：实例名、说明、风险提示；
-  2. 扫描结果卡片：统计、`重新扫描` / `开始汉化` / `打开备份文件夹`、`覆盖已有 zh_cn` 复选框、Mod 状态列表（只列含语言文件的 Mod，其余汇总）；
-  3. 彩蛋：右下角半透明 `§`，连点 5 次展开「文言文彩蛋」卡片（说明 + 二次确认按钮）。
-- **执行**：按钮在 UI 线程做二次确认，实际扫描/翻译放到 `Task.Run` 后台线程（`ModNet` 会拒绝在 UI 线程发起网络请求），`ModMain.MyMsgProgress` 显示不可关闭的进度弹窗；结束后 `MyMsgBox` 汇报成功/失败/备份路径，并重新扫描刷新列表。
+  2. 扫描结果卡片：统计、`重新扫描` / `整理并统一翻译` / `按当前译文重新打包 jar` / `打开备份文件夹`、`覆盖已有 zh_cn` 复选框、Mod 状态列表（只列含语言文件的 Mod，其余汇总）；
+  3. 翻译对照表：虚拟化 `ListBox`，每行显示 Mod、语言键、英文原文与可编辑中文；修改即时写回 `ModLangEntry.Chinese`；
+  4. 彩蛋：右下角半透明 `§`，连点 5 次展开「文言文彩蛋」卡片（说明 + 二次确认按钮）。
+- **执行**：按钮在 UI 线程做二次确认，实际收集/翻译/重打包放到 `ModLoader.LoaderTask` + `LoaderCombo`，由 `ModLoader.LoaderTaskbarAdd` 进入任务管理器；**不再使用 `MyMsgProgress` 模态框**。任务运行期间 `ModLangService.IsBusy=true`，启动页「启动游戏」按钮禁用并显示「Mod 汉化中」；任务结束/取消/失败后恢复。PC 端网络请求由任务线程发起，可取消。
 - **刷新**：页面 `Loaded` 时重新扫描当前实例，避免跨实例残留旧列表。
 
 ### 5.4 调用链
@@ -186,8 +191,12 @@ PageInstanceMod.BtnModLang
   → PageInstanceLeft.PageChange(InstanceModLang)
   → PageInstanceModLang.Loaded
   → ModLangService.Scan(instance)
-  → ModLangService.Translate(...)  (Task.Run + MyMsgProgress)
-      → ModLangScanner / ModLangDocument / Bing|MyMemory / ModLangApplier
+  → BtnStart → RunBackgroundTask（LoaderTask + LoaderCombo → 任务管理器）
+      → ModLangService.CollectSession(...)   仅整理全部词条，不写 jar
+      → ModLangService.TranslateSession(...) 全局去重、多线程翻译，只回写对照表
+  → ShowSession → 用户逐条修改 Chinese
+  → BtnRepack → RunBackgroundTask
+      → ModLangService.ApplySession(...)     按当前对照表备份并重新打包 jar
   → 结果提示 + 刷新列表
 ```
 
@@ -202,7 +211,8 @@ PageInstanceMod.BtnModLang
   - 写坏 jar → 临时副本 + 备份 + 失败回滚；
   - 翻译通道失效 → 三级降级 + 明确失败提示；
   - 覆盖人工汉化 → 默认跳过已有 `zh_cn`，覆盖需显式勾选；
-  - 长任务卡界面 → 模态进度 + 任务栏，网络请求可取消；
+  - 长任务卡界面 → 任务管理器后台任务 + 可取消；汉化期间禁用启动；
+  - 翻译通道批量串行过慢 → 全局去重 + 2–4 组并行 + 线程安全缓存 + 按批进度；
   - 本体 jar 被多实例共享 → 彩蛋二次确认，并提示「会影响所有使用该版本的实例」。
 
 ---
@@ -274,4 +284,27 @@ PageInstanceMod.BtnModLang
 - **导航顺序修正**：`PageInstanceLeft` 的 `PanItem.Children[(int)SubType]` 依赖子项顺序，`ItemModLang` 必须排在第 9 位（索引 8 / Tag 8），已置于 `ItemPreserve` 之后。
 - **本体探测修正**：`FindVanillaJarWithLzh` 只扫各版本文件夹顶层的版本 jar，不递归进 `mods/`，避免把带 `lzh.json` 的 Mod 误认成 MC 本体二次写回；真实实例实测返回 `NULL`。
 - **未做**：未在真实窗口内逐按钮点击（用户已有 PCL Next 实例在运行，避免干扰）；页面 XAML、导航构造与服务调用均已分别验证。
+
+---
+
+## 11. 第二轮改造（2026-12-06，后台任务 / 对照表 / 多线程 / 重打包）
+
+### 11.1 新需求与实现
+
+1. **后台任务化**：新增 `ModLangSession.cs`；`PageInstanceModLang` 改用 `ModLoader.LoaderTask<bool,bool>` + `LoaderCombo<bool>`，由 `LoaderTaskbarAdd` 进任务管理器；删除 `MyMsgProgress` 调用，不再模态阻塞。
+2. **启动按钮门禁**：`ModLangService` 新增 `IsBusy` / `BusyChanged` / `SetBusy`；`PageLaunchLeft` 订阅事件，`RefreshButtonsUI()` 的 `ExitRefresh` 后统一处理 busy：`CurrentState == 3` 时按钮显示「Mod 汉化中」并禁用，任务结束/取消/失败后恢复「启动游戏」。`LaunchButtonClick()` 入口也做二次拦截。
+3. **先整理后翻译**：`CollectSession` 只扫描并整理所有待译词条（按 target 是否存在、`OverwriteExisting`、`IncludeDisabled` 过滤），不翻译不写 jar；`TranslateSession` 再按英文全局去重后统一翻译；`ApplySession` 只按当前对照表重新打包。
+4. **多线程**：翻译按 `2–4` 组并行（`ProcessorCount / 2`，上限 4），每组独立 `ModLangTranslatorChain`；`ModLangCache` 加锁成为线程安全缓存；结果只回写 `ModLangEntry.Chinese`。
+5. **对照表 UI**：新增 `CardPreview` / `ListPreview` / `LabPreviewSummary`，虚拟化 `ListBox` 每行 Mod、Key、English 与可编辑 `TextBox`（`Chinese` 双向绑定）；修改只保存在当前页面。
+6. **按当前译文重新打包**：`BtnRepack` → `ApplySession`，按当前 `session.Entries`（含用户修改）重新生成 `zh_cn` 并备份写回；未填译文保留英文。
+7. **进度可见**：收集 `0–12%`，统一翻译按批 `12–94%`，结束 `100%`；重打包按 Mod 汇报。
+8. **批量稳定性**：Bing 降到 `12 条 / 900 字符`，MyMemory `8 条 / 350 字符`；返回条数不符时先按换行兜底，再二分降级，避免单批过大导致 14k 词条逐条重试。
+9. **MC 本体文言**：新增 `FindVanillaSource` / `FindVanillaAssetSource` / `ApplyVanillaAsset` / `WriteResourcePack` / `TryEnableResourcePack`；1.20.1 从 `assets/indexes/5.json` + `assets/objects` 读取 `lzh` / `zh_cn`，生成 `resourcepacks/PCL_ModLang_Vanilla.zip` 并尝试写入 `options.txt`（先备份）。
+
+### 11.2 当前构建与验证状态
+
+- 最新可编译构建：`2.101.0.1-4.89`（提交后干净构建；`dotnet build pcl-next.csproj -c Release -r win-x64 --self-contained -p:PclChannel=Dev`，0 错误；多文件构建）。
+- 已观察：任务管理器出现「Mod 汉化：整理并翻译」，启动页按钮变「Mod 汉化中」且禁用；任务管理器取消后按钮恢复「启动游戏」。
+- **未完成**：真实实例 93 个 jar / 约 14k 条词条的完整网络翻译未跑完（已取消）；对照表编辑后重打包、MC 本体资源包实机加载仍待用户测试。
+- 本轮未再运行单元测试/UI 测试，按用户指示交由用户测试。
 

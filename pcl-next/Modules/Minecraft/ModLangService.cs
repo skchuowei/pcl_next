@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 using MeloongCore;
 using Microsoft.VisualBasic;
 using PCL.Download;
@@ -61,6 +64,30 @@ public static class ModLangService
     private static readonly Regex PlaceholderRegex = new(@"%(?:\d+\$)?[sdf]|%%", RegexOptions.Compiled);
     private static readonly Dictionary<string, string?> VanillaLzhCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly object VanillaLzhLock = new();
+    private static int _busy;
+
+    /// <summary>是否有 Mod 汉化后台任务正在运行；用于禁用全局启动按钮。</summary>
+    public static bool IsBusy => Volatile.Read(ref _busy) != 0;
+
+    /// <summary>后台任务忙碌状态变化。可能在任意线程触发，订阅方需自行切回 UI 线程。</summary>
+    public static event Action? BusyChanged;
+
+    public static void SetBusy(bool busy)
+    {
+        int next = busy ? 1 : 0;
+        if (Interlocked.Exchange(ref _busy, next) == next) return;
+        BusyChanged?.Invoke();
+    }
+
+    /// <summary>MC 本体文言来源：旧版在 jar 内，1.17+ 通常在 assets 对象的语言文件里。</summary>
+    private sealed class VanillaLzhSource
+    {
+        public string Kind { get; init; } = "jar";
+        public string? JarPath { get; init; }
+        public string? IndexId { get; init; }
+        public string? LzhPath { get; init; }
+        public string? ZhCnPath { get; init; }
+    }
 
     /// <summary>实例的 mods 文件夹（带结尾斜杠）。</summary>
     public static string GetModsFolder(ModMinecraft.McInstance instance) =>
@@ -216,6 +243,253 @@ public static class ModLangService
     }
 
     /// <summary>
+    /// 第一阶段：只读取并整理所有待译词条，不翻译、不写 jar。
+    /// 这样可以在真正发起翻译前拿到完整词表，并按全局去重后再统一翻译。
+    /// </summary>
+    public static ModLangSession CollectSession(ModMinecraft.McInstance instance, IReadOnlyList<ModLangMod> mods,
+        ModLangOptions options, Action<double, string>? report, CancellationToken cancellationToken)
+    {
+        var session = new ModLangSession { Instance = instance, Options = options };
+        var work = mods
+            .Where(m => m.Sources.Any(s => !s.TargetExists || options.OverwriteExisting))
+            .ToList();
+        if (work.Count == 0)
+        {
+            report?.Invoke(1d, "没有需要整理的 Mod。");
+            return session;
+        }
+
+        int doneMods = 0;
+        foreach (var mod in work)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            bool any = false;
+            foreach (var source in mod.Sources)
+            {
+                if (source.TargetExists && !options.OverwriteExisting) continue;
+                string label = $"{mod.FileName} · {Path.GetFileName(source.EntryPath)}";
+                try
+                {
+                    if (source.KeyCount < 0)
+                    {
+                        session.Failures.Add($"{label}：读取失败（{source.Error ?? "未知错误"}）");
+                        continue;
+                    }
+
+                    var english = ModLangScanner.ReadEntryFromJar(mod.FullPath, source.EntryPath, source.Kind);
+                    if (english.Count == 0) continue;
+                    any = true;
+                    foreach (var pair in english)
+                    {
+                        session.Entries.Add(new ModLangEntry
+                        {
+                            Mod = mod,
+                            Source = source,
+                            Key = pair.Key,
+                            English = pair.Value,
+                            Chinese = pair.Value,
+                            Translatable = ModLangDocument.ShouldTranslate(pair.Value),
+                        });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    session.Failures.Add($"{label}：{ex.Message}");
+                    Logger.Warn(ex, $"Mod 汉化读取词条失败：{mod.FileName}");
+                }
+            }
+
+            if (any) session.Mods.Add(mod);
+            doneMods++;
+            report?.Invoke(0.12 * doneMods / Math.Max(1, work.Count),
+                $"整理词条：{mod.FileName}（已收集 {session.Entries.Count} 条）");
+        }
+
+        report?.Invoke(0.12, $"整理完成：{session.Mods.Count} 个 Mod，{session.Entries.Count} 条词条，其中 {session.TranslatableCount} 条待翻译。");
+        Logger.Info($"Mod 汉化词条整理完成：{session.Mods.Count} 个 Mod，{session.Entries.Count} 条词条");
+        return session;
+    }
+
+    /// <summary>
+    /// 第二阶段：把所有 Mod 的英文词条全局去重后统一翻译，结果只写入会话，不碰 jar。
+    /// 多线程按分片并行请求；每个分片独立持有翻译链，避免共享 token 状态。
+    /// </summary>
+    public static void TranslateSession(ModLangSession session, Action<double, string>? report,
+        CancellationToken cancellationToken)
+    {
+        var values = session.Entries
+            .Where(e => e.Translatable)
+            .Select(e => e.English)
+            .Where(v => !string.IsNullOrWhiteSpace(v))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (values.Count == 0)
+        {
+            report?.Invoke(1d, "没有需要翻译的英文词条。");
+            return;
+        }
+
+        report?.Invoke(0.12, $"正在统一翻译 {values.Count} 条英文词条……");
+        var cache = new ModLangCache(Path.Combine(ModBase.PathTemp, "Cache", "ModLangCache.json"));
+        var vanilla = TryLoadVanillaMap(session.Instance);
+        int shardCount = Math.Clamp(Math.Max(2, Environment.ProcessorCount / 2), 2, 4);
+        if (values.Count < 32) shardCount = 1;
+
+        var shards = new List<Dictionary<string, string>>(shardCount);
+        for (int i = 0; i < shardCount; i++) shards.Add(new Dictionary<string, string>(StringComparer.Ordinal));
+        for (int i = 0; i < values.Count; i++) shards[i % shardCount][values[i]] = values[i];
+
+        var translated = new Dictionary<string, string>(values.Count, StringComparer.Ordinal);
+        var estimateChain = new ModLangTranslatorChain(session.Options.Provider);
+        int estimatedBatches = Math.Max(1,
+            (values.Count + estimateChain.MaxBatchItems - 1) / Math.Max(1, estimateChain.MaxBatchItems));
+        int knownBatches = 0;
+        int doneBatches = 0;
+        int lastPercent = 12;
+        object progressLock = new();
+        Action<int, int> batchReport = (done, total) =>
+        {
+            lock (progressLock)
+            {
+                if (done == 1) knownBatches += total;
+                doneBatches++;
+                int denominator = Math.Max(estimatedBatches, Math.Max(knownBatches, doneBatches));
+                int percent = Math.Min(94, 12 + (int)(82.0 * doneBatches / Math.Max(1, denominator)));
+                if (percent > lastPercent) lastPercent = percent;
+                report?.Invoke(lastPercent / 100d,
+                    $"统一翻译中：{doneBatches}/{denominator} 批（{shardCount} 组并行）……");
+            }
+        };
+        var options = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = shardCount,
+            CancellationToken = cancellationToken,
+        };
+
+        Parallel.ForEach(shards, options, shard =>
+        {
+            if (shard.Count == 0) return;
+            var stats = new TranslateStats();
+            var chain = new ModLangTranslatorChain(session.Options.Provider);
+            var local = TranslateEntries(shard, cache, vanilla, chain, cancellationToken, stats, batchReport);
+            lock (translated)
+            {
+                foreach (var pair in local) translated[pair.Key] = pair.Value;
+            }
+        });
+
+        report?.Invoke(0.94, $"统一翻译完成，正在合并 {values.Count} 条词条的译文……");
+
+        cache.Save(true);
+        int changed = 0;
+        foreach (var entry in session.Entries)
+        {
+            if (translated.TryGetValue(entry.English, out string? value) && !string.IsNullOrWhiteSpace(value))
+            {
+                entry.Chinese = value;
+                if (!string.Equals(value, entry.English, StringComparison.Ordinal)) changed++;
+            }
+        }
+
+        report?.Invoke(1d, $"翻译完成：{changed} 条已翻译，{session.TranslatableCount - changed} 条保留英文。");
+        Logger.Info($"Mod 汉化统一翻译完成：{values.Count} 条唯一英文，{changed} 条得到中文");
+    }
+
+    /// <summary>
+    /// 第三阶段：按会话中当前的对照表（含用户手工修改）重新打包 jar。
+    /// 只有这一步会创建备份并写回。
+    /// </summary>
+    public static ModLangRunResult ApplySession(ModLangSession session, Action<double, string>? report,
+        CancellationToken cancellationToken)
+    {
+        var result = new ModLangRunResult
+        {
+            TotalJars = CountModJars(session.Instance),
+            ModsWithSource = session.Mods.Count,
+            ModsWithLzh = session.Mods.Count(m => m.HasLzh),
+        };
+        if (session.Mods.Count == 0)
+        {
+            result.Summary = BuildSummary(result, "没有可写回的 Mod。");
+            return result;
+        }
+
+        string backupRoot = CreateBackupRoot(session.Instance);
+        result.BackupRoot = backupRoot;
+        var applier = new ModLangApplier(backupRoot);
+        int doneMods = 0;
+
+        foreach (var mod in session.Mods)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var modEntries = session.Entries.Where(e => string.Equals(e.Mod.FullPath, mod.FullPath, StringComparison.OrdinalIgnoreCase)).ToList();
+            var patches = new List<ModLangPatch>();
+            foreach (var group in modEntries.GroupBy(e => e.Source.EntryPath, StringComparer.Ordinal))
+            {
+                var first = group.First();
+                var entries = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var entry in group)
+                {
+                    string value = string.IsNullOrWhiteSpace(entry.Chinese) ? entry.English : entry.Chinese;
+                    entries[entry.Key] = value;
+                }
+
+                patches.Add(new ModLangPatch
+                {
+                    SourceEntryPath = first.Source.EntryPath,
+                    TargetEntryPath = first.Source.TargetEntryPath,
+                    Kind = first.Source.Kind,
+                    Entries = entries,
+                });
+            }
+
+            int modTranslated = modEntries.Count(e => e.Translatable && !string.Equals(e.Chinese, e.English, StringComparison.Ordinal));
+            int modSkipped = modEntries.Count(e => e.Translatable && string.Equals(e.Chinese, e.English, StringComparison.Ordinal));
+            if (patches.Count == 0)
+            {
+                doneMods++;
+                continue;
+            }
+
+            try
+            {
+                var applied = applier.Apply(mod.FullPath, patches, "mods\\" + mod.FileName);
+                if (applied.Ok)
+                {
+                    result.ModsTranslated++;
+                    result.FilesWritten += applied.WrittenFiles;
+                    result.StringsTranslated += modTranslated;
+                    result.StringsSkipped += modSkipped;
+                    Logger.Info($"Mod 汉化重新打包成功：{mod.FileName}，{applied.WrittenFiles} 个语言文件，{modTranslated} 条译文");
+                }
+                else
+                {
+                    result.ModsFailed++;
+                    result.Failures.Add($"{mod.FileName}：写回失败（{applied.Error}）");
+                    Logger.Warn($"Mod 汉化重新打包失败：{mod.FileName}，{applied.Error}");
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                result.ModsFailed++;
+                result.Failures.Add($"{mod.FileName}：{ex.Message}");
+                Logger.Warn(ex, $"Mod 汉化重新打包失败：{mod.FileName}");
+            }
+
+            doneMods++;
+            report?.Invoke((double)doneMods / Math.Max(1, session.Mods.Count), $"正在重新打包：{mod.FileName}");
+        }
+
+        result.Summary = BuildSummary(result, "已按当前对照表重新打包 jar。");
+        report?.Invoke(1d, "重新打包完成");
+        return result;
+    }
+
+    /// <summary>
     /// 文言彩蛋：Mod 的 lzh.json + MC 本体 lzh.json 逐条繁转简，写为 zh_cn.json。
     /// </summary>
     public static ModLangRunResult ApplyWenyan(ModMinecraft.McInstance instance, Action<double, string>? report,
@@ -228,19 +502,19 @@ public static class ModLangService
         result.ModsWithLzh = lzhMods.Count;
 
         report?.Invoke(0.02d, "正在寻找 MC 本体的文言语言文件……");
-        string? vanillaJar = FindVanillaJarWithLzh(instance);
+        VanillaLzhSource? vanilla = FindVanillaSource(instance);
 
-        if (lzhMods.Count == 0 && vanillaJar is null)
+        if (lzhMods.Count == 0 && vanilla is null)
         {
             result.Summary = "没有找到任何文言（lzh）语言文件。\n" +
-                             "需要 MC 1.17+ 的版本 jar 或带 lzh.json 的 Mod。";
+                             "需要 MC 1.17+ 的完整资源文件，或带 lzh.json 的 Mod。";
             return result;
         }
 
         string backupRoot = CreateBackupRoot(instance);
         result.BackupRoot = backupRoot;
         var applier = new ModLangApplier(backupRoot);
-        int totalUnits = lzhMods.Count + (vanillaJar is null ? 0 : 1);
+        int totalUnits = lzhMods.Count + (vanilla is null ? 0 : 1);
         int done = 0;
 
         foreach (var mod in lzhMods)
@@ -286,28 +560,45 @@ public static class ModLangService
             }
         }
 
-        if (vanillaJar is not null)
+        if (vanilla is not null)
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                report?.Invoke(0.95d, "正在把 MC 本体的文言转成简体（会备份原 jar）……");
-                var patch = ModLangWenyan.BuildPatch(vanillaJar, "assets/minecraft/lang/lzh.json", ToSimplified);
-                string relative = string.IsNullOrWhiteSpace(ModMinecraft.McFolderSelected)
-                    ? Path.Combine("versions", instance.Name, Path.GetFileName(vanillaJar))
-                    : Path.GetRelativePath(ModMinecraft.McFolderSelected, vanillaJar);
-                if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar))
-                    relative = Path.Combine("versions", instance.Name, Path.GetFileName(vanillaJar));
-                var applied = applier.Apply(vanillaJar, [patch], relative);
-                if (applied.Ok)
+                if (vanilla.Kind == "asset")
                 {
-                    result.FilesWritten += applied.WrittenFiles;
-                    result.LzhFilesWritten += applied.WrittenFiles;
-                    result.LzhStrings += patch.Entries.Count;
+                    report?.Invoke(0.95d, "正在把 MC 本体的文言转成简体（生成资源包）……");
+                    var assetApply = ApplyVanillaAsset(instance, vanilla, backupRoot);
+                    if (assetApply.Written)
+                    {
+                        result.FilesWritten++;
+                        result.LzhFilesWritten++;
+                        result.LzhStrings += assetApply.Strings;
+                    }
+                    if (assetApply.Error is not null)
+                        result.Failures.Add("MC 本体资源包：" + assetApply.Error);
                 }
                 else
                 {
-                    result.Failures.Add($"MC 本体写回失败：{applied.Error}");
+                    string jar = vanilla.JarPath!;
+                    report?.Invoke(0.95d, "正在把 MC 本体的文言转成简体（会备份原 jar）……");
+                    var patch = ModLangWenyan.BuildPatch(jar, "assets/minecraft/lang/lzh.json", ToSimplified);
+                    string relative = string.IsNullOrWhiteSpace(ModMinecraft.McFolderSelected)
+                        ? Path.Combine("versions", instance.Name, Path.GetFileName(jar))
+                        : Path.GetRelativePath(ModMinecraft.McFolderSelected, jar);
+                    if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar))
+                        relative = Path.Combine("versions", instance.Name, Path.GetFileName(jar));
+                    var applied = applier.Apply(jar, [patch], relative);
+                    if (applied.Ok)
+                    {
+                        result.FilesWritten += applied.WrittenFiles;
+                        result.LzhFilesWritten += applied.WrittenFiles;
+                        result.LzhStrings += patch.Entries.Count;
+                    }
+                    else
+                    {
+                        result.Failures.Add($"MC 本体写回失败：{applied.Error}");
+                    }
                 }
             }
             catch (OperationCanceledException)
@@ -321,7 +612,7 @@ public static class ModLangService
             }
         }
 
-        result.Summary = BuildWenyanSummary(result, vanillaJar);
+        result.Summary = BuildWenyanSummary(result, vanilla);
         report?.Invoke(1d, "文言彩蛋完成");
         return result;
     }
@@ -352,6 +643,239 @@ public static class ModLangService
 
         if (found is not null) Logger.Info($"找到 MC 本体文言文件：{found}");
         return found;
+    }
+
+    /// <summary>优先从 assets 索引找 MC 本体 lzh；老版本再回退到版本 jar。</summary>
+    private static VanillaLzhSource? FindVanillaSource(ModMinecraft.McInstance instance)
+    {
+        VanillaLzhSource? asset = FindVanillaAssetSource(instance);
+        if (asset is not null) return asset;
+
+        string? jar = FindVanillaJarWithLzh(instance);
+        return jar is null ? null : new VanillaLzhSource { Kind = "jar", JarPath = jar };
+    }
+
+    /// <summary>从 assets/indexes/*.json + assets/objects 找 lzh.json，兼容 1.17+ 的原版资源布局。</summary>
+    private static VanillaLzhSource? FindVanillaAssetSource(ModMinecraft.McInstance instance)
+    {
+        string root = ModMinecraft.McFolderSelected;
+        if (string.IsNullOrWhiteSpace(root)) return null;
+
+        string assetsRoot = Path.Combine(root, "assets");
+        string indexesRoot = Path.Combine(assetsRoot, "indexes");
+        if (!Directory.Exists(indexesRoot)) return null;
+
+        var ids = new List<string>();
+        try
+        {
+            string versionJson = Path.Combine(instance.PathVersion, instance.Name + ".json");
+            if (File.Exists(versionJson))
+            {
+                var versionNode = JsonNode.Parse(File.ReadAllText(versionJson, Encoding.UTF8));
+                string? id = versionNode?["assetIndex"]?["id"]?.GetValue<string>();
+                if (!string.IsNullOrWhiteSpace(id)) ids.Add(id);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn($"读取实例资源索引 ID 失败：{ex.Message}");
+        }
+
+        foreach (string file in Directory.EnumerateFiles(indexesRoot, "*.json"))
+        {
+            string id = Path.GetFileNameWithoutExtension(file);
+            if (!ids.Contains(id, StringComparer.OrdinalIgnoreCase)) ids.Add(id);
+        }
+
+        foreach (string id in ids)
+        {
+            try
+            {
+                string indexPath = Path.Combine(indexesRoot, id + ".json");
+                if (!File.Exists(indexPath)) continue;
+
+                var indexNode = JsonNode.Parse(File.ReadAllText(indexPath, Encoding.UTF8));
+                string? lzhHash = indexNode?["objects"]?["minecraft/lang/lzh.json"]?["hash"]?.GetValue<string>();
+                string? lzhPath = AssetObjectPath(assetsRoot, lzhHash);
+                if (lzhPath is null || !File.Exists(lzhPath)) continue;
+
+                string? zhHash = indexNode?["objects"]?["minecraft/lang/zh_cn.json"]?["hash"]?.GetValue<string>();
+                string? zhPath = AssetObjectPath(assetsRoot, zhHash);
+                if (zhPath is not null && !File.Exists(zhPath)) zhPath = null;
+
+                Logger.Info($"找到 MC 本体文言资源：index={id}，对象 {lzhHash}");
+                return new VanillaLzhSource
+                {
+                    Kind = "asset",
+                    IndexId = id,
+                    LzhPath = lzhPath,
+                    ZhCnPath = zhPath,
+                };
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"解析资源索引 {id}.json 失败：{ex.Message}");
+            }
+        }
+
+        return null;
+    }
+
+    private static string? AssetObjectPath(string assetsRoot, string? hash)
+    {
+        if (string.IsNullOrWhiteSpace(hash) || hash.Length != 40 || !hash.All(Uri.IsHexDigit)) return null;
+        return Path.Combine(assetsRoot, "objects", hash[..2], hash);
+    }
+
+    private static Dictionary<string, string> ReadJsonFile(string path)
+    {
+        using FileStream stream = File.OpenRead(path);
+        return ModLangDocument.ReadJson(stream);
+    }
+
+    /// <summary>把原版 lzh 转成简体，生成一个覆盖 zh_cn 的资源包，并尝试写入 options.txt 启用。</summary>
+    private static (bool Written, int Strings, string? Error) ApplyVanillaAsset(
+        ModMinecraft.McInstance instance, VanillaLzhSource source, string backupRoot)
+    {
+        string temp = "";
+        try
+        {
+            var lzh = ReadJsonFile(source.LzhPath!);
+            if (lzh.Count == 0) return (false, 0, "lzh.json 为空");
+
+            Dictionary<string, string> merged = source.ZhCnPath is not null && File.Exists(source.ZhCnPath)
+                ? ReadJsonFile(source.ZhCnPath)
+                : new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var pair in lzh)
+            {
+                if (!string.IsNullOrWhiteSpace(pair.Value))
+                    merged[pair.Key] = ToSimplified(pair.Value);
+            }
+
+            string packDir = Path.Combine(instance.PathIndie, "resourcepacks");
+            Directory.CreateDirectory(packDir);
+            const string packName = "PCL_ModLang_Vanilla.zip";
+            string packPath = Path.Combine(packDir, packName);
+            temp = packPath + ".tmp";
+            if (File.Exists(temp)) File.Delete(temp);
+            WriteResourcePack(temp, merged);
+
+            if (File.Exists(packPath))
+            {
+                string backupDir = Path.Combine(backupRoot, "resourcepacks");
+                Directory.CreateDirectory(backupDir);
+                File.Copy(packPath, Path.Combine(backupDir, packName), true);
+                File.Replace(temp, packPath, null);
+            }
+            else
+            {
+                File.Move(temp, packPath);
+            }
+            temp = "";
+
+            string? enableError = TryEnableResourcePack(instance, packName, backupRoot);
+            return (true, lzh.Count, enableError);
+        }
+        catch (Exception ex)
+        {
+            return (false, 0, ex.Message);
+        }
+        finally
+        {
+            if (!string.IsNullOrEmpty(temp))
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { /* 清理临时文件失败不影响结果 */ }
+            }
+        }
+    }
+
+    private static void WriteResourcePack(string path, IReadOnlyDictionary<string, string> entries)
+    {
+        using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
+        var meta = zip.CreateEntry("pack.mcmeta", CompressionLevel.Optimal);
+        using (var writer = new StreamWriter(meta.Open(), new UTF8Encoding(false)))
+        {
+            writer.Write("{\"pack\":{\"pack_format\":15,\"description\":\"PCL ModLang 文言转简体\"}}");
+        }
+
+        var lang = zip.CreateEntry("assets/minecraft/lang/zh_cn.json", CompressionLevel.Optimal);
+        using (var writer = new StreamWriter(lang.Open(), new UTF8Encoding(false)))
+        {
+            writer.Write(ModLangDocument.WriteJson(entries));
+        }
+    }
+
+    private static string? TryEnableResourcePack(ModMinecraft.McInstance instance, string packName, string backupRoot)
+    {
+        try
+        {
+            string optionsPath = Path.Combine(instance.PathIndie, "options.txt");
+            string packId = "file/" + packName;
+            var lines = File.Exists(optionsPath) ? File.ReadAllLines(optionsPath).ToList() : new List<string>();
+            if (File.Exists(optionsPath))
+            {
+                Directory.CreateDirectory(backupRoot);
+                File.Copy(optionsPath, Path.Combine(backupRoot, "options.txt"), true);
+            }
+
+            if (!TryUpsertPackLine(lines, "resourcePacks", packId, true))
+                return "options.txt 的 resourcePacks 格式无法解析，请在游戏里手动启用 PCL_ModLang_Vanilla.zip";
+            if (!TryUpsertPackLine(lines, "incompatibleResourcePacks", packId, false))
+                return "options.txt 的 incompatibleResourcePacks 格式无法解析，请在游戏里手动启用 PCL_ModLang_Vanilla.zip";
+
+            File.WriteAllLines(optionsPath, lines, new UTF8Encoding(false));
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return "资源包已生成，但自动启用失败：" + ex.Message;
+        }
+    }
+
+    private static bool TryUpsertPackLine(List<string> lines, string key, string packId, bool includeVanilla)
+    {
+        int index = lines.FindIndex(line => line.StartsWith(key + ":", StringComparison.Ordinal));
+        if (index < 0)
+        {
+            var created = new JsonArray();
+            if (includeVanilla) created.Add(JsonValue.Create("vanilla"));
+            created.Add(JsonValue.Create(packId));
+            lines.Add(key + ":" + created.ToJsonString());
+            return true;
+        }
+
+        string json = lines[index].Substring(key.Length + 1).Trim();
+        JsonArray? parsed;
+        try
+        {
+            parsed = JsonNode.Parse(json) as JsonArray;
+        }
+        catch
+        {
+            return false;
+        }
+        if (parsed is null) return false;
+
+        bool Has(string id)
+        {
+            foreach (JsonNode? node in parsed)
+            {
+                try
+                {
+                    if (node?.GetValue<string>() == id) return true;
+                }
+                catch
+                {
+                    // 非字符串元素忽略；只要不是结构损坏，仍可继续补我们的项。
+                }
+            }
+            return false;
+        }
+
+        if (includeVanilla && !Has("vanilla")) parsed.Insert(0, JsonValue.Create("vanilla"));
+        if (!Has(packId)) parsed.Add(JsonValue.Create(packId));
+        lines[index] = key + ":" + parsed.ToJsonString();
+        return true;
     }
 
     /// <summary>备份根目录（用于 UI 展示/打开）；未执行任务时返回时间戳目录，不保证存在。</summary>
@@ -437,7 +961,7 @@ public static class ModLangService
         }
 
         int batchCount = 0;
-        int totalBatches = Math.Max(1, CountBatches(pending, chain.MaxBatchChars));
+        int totalBatches = Math.Max(1, CountBatches(pending, chain.MaxBatchChars, chain.MaxBatchItems));
         var batch = new List<PendingValue>();
         int chars = 0;
 
@@ -490,7 +1014,7 @@ public static class ModLangService
 
         foreach (var item in pending)
         {
-            if (batch.Count >= 40 || (batch.Count > 0 && chars + item.Shielded.Length + 3 > chain.MaxBatchChars))
+            if (batch.Count >= chain.MaxBatchItems || (batch.Count > 0 && chars + item.Shielded.Length + 3 > chain.MaxBatchChars))
             {
                 Flush();
             }
@@ -532,14 +1056,14 @@ public static class ModLangService
         }
     }
 
-    private static int CountBatches(List<PendingValue> pending, int maxChars)
+    private static int CountBatches(List<PendingValue> pending, int maxChars, int maxItems)
     {
         int batches = 0;
         int chars = 0;
         int count = 0;
         foreach (var item in pending)
         {
-            if (count >= 40 || (count > 0 && chars + item.Shielded.Length + 3 > maxChars))
+            if (count >= maxItems || (count > 0 && chars + item.Shielded.Length + 3 > maxChars))
             {
                 batches++;
                 chars = 0;
@@ -700,14 +1224,16 @@ public static class ModLangService
         return builder.ToString().TrimEnd();
     }
 
-    private static string BuildWenyanSummary(ModLangRunResult result, string? vanillaJar)
+    private static string BuildWenyanSummary(ModLangRunResult result, VanillaLzhSource? vanilla)
     {
         var builder = new StringBuilder();
         builder.AppendLine("文言文彩蛋（lzh → 简体）：");
         builder.AppendLine($"处理 {result.LzhFilesWritten} 个语言文件，转换 {result.LzhStrings} 条文本；失败 {result.ModsFailed} 个。");
-        builder.AppendLine(vanillaJar is null
-            ? "MC 本体：未找到 lzh.json（该版本低于 1.17，或语言文件不在本地）。"
-            : $"MC 本体：{Path.GetFileName(vanillaJar)}");
+        builder.AppendLine(vanilla is null
+            ? "MC 本体：未找到 lzh.json（该版本低于 1.17，或资源文件不完整）。"
+            : vanilla.Kind == "asset"
+                ? $"MC 本体：已生成资源包 PCL_ModLang_Vanilla.zip（资源索引 {vanilla.IndexId}），并尝试自动启用。"
+                : $"MC 本体：已写回 {Path.GetFileName(vanilla.JarPath)}");
         if (!string.IsNullOrEmpty(result.BackupRoot)) builder.AppendLine($"原文件备份：{result.BackupRoot}");
         if (result.Failures.Count > 0)
         {

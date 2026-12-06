@@ -33,6 +33,7 @@ internal interface IModLangTranslator
 {
     string Name { get; }
     int MaxBatchChars { get; }
+    int MaxBatchItems { get; }
     string[] Translate(IReadOnlyList<string> texts, CancellationToken cancellationToken);
 }
 
@@ -49,7 +50,8 @@ internal sealed class BingTranslator : IModLangTranslator
     private DateTime _lastRequest = DateTime.MinValue;
 
     public string Name => "Bing";
-    public int MaxBatchChars => 1800;
+    public int MaxBatchChars => 900;
+    public int MaxBatchItems => 12;
 
     public string[] Translate(IReadOnlyList<string> texts, CancellationToken cancellationToken)
     {
@@ -124,7 +126,17 @@ internal sealed class BingTranslator : IModLangTranslator
         string[] parts = text.Split(Separator);
         if (parts.Length != expected)
         {
-            throw new FormatException($"Bing 批量译文数量不一致（期望 {expected}，实际 {parts.Length}）");
+            // Bing 偶尔会把分隔符吞掉或改写，只留下换行。若逐行数量对得上就按行接收。
+            var lines = text.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(p => p.Trim())
+                .Where(p => p.Length > 0)
+                .ToArray();
+            if (lines.Length != expected)
+            {
+                throw new FormatException($"Bing 批量译文数量不一致（期望 {expected}，实际 {parts.Length}）");
+            }
+
+            parts = lines;
         }
 
         return parts.Select(p => p.Trim('\r', '\n', ' ')).ToArray();
@@ -187,6 +199,7 @@ internal sealed class MyMemoryTranslator : IModLangTranslator
     private const string Separator = "\u241E";
     public string Name => "MyMemory";
     public int MaxBatchChars => 350;
+    public int MaxBatchItems => 8;
 
     public string[] Translate(IReadOnlyList<string> texts, CancellationToken cancellationToken)
     {
@@ -225,7 +238,16 @@ internal sealed class MyMemoryTranslator : IModLangTranslator
         string[] parts = text.Split(Separator);
         if (parts.Length != texts.Count)
         {
-            throw new FormatException($"MyMemory 批量译文数量不一致（期望 {texts.Count}，实际 {parts.Length}）");
+            var lines = text.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(p => p.Trim())
+                .Where(p => p.Length > 0)
+                .ToArray();
+            if (lines.Length != texts.Count)
+            {
+                throw new FormatException($"MyMemory 批量译文数量不一致（期望 {texts.Count}，实际 {parts.Length}）");
+            }
+
+            parts = lines;
         }
 
         return parts.Select(p => p.Trim('\r', '\n', ' ')).ToArray();
@@ -253,6 +275,9 @@ internal sealed class ModLangTranslatorChain
 
     /// <summary>按首选通道的批量上限切分，降级到 MyMemory 时由二分逻辑兜底。</summary>
     public int MaxBatchChars => _providers[0].MaxBatchChars;
+
+    /// <summary>单批最多条目数；过大时网页翻译容易丢失分隔符。</summary>
+    public int MaxBatchItems => _providers[0].MaxBatchItems;
 
     public string[] Translate(IReadOnlyList<string> texts, CancellationToken cancellationToken)
     {
@@ -296,6 +321,7 @@ internal sealed class ModLangCache
 {
     private readonly string _path;
     private readonly Dictionary<string, string> _entries = new(StringComparer.Ordinal);
+    private readonly object _lock = new();
     private int _dirty;
 
     public ModLangCache(string path)
@@ -304,37 +330,61 @@ internal sealed class ModLangCache
         Load();
     }
 
-    public int Count => _entries.Count;
-    public int Dirty => _dirty;
+    public int Count
+    {
+        get
+        {
+            lock (_lock) return _entries.Count;
+        }
+    }
 
-    public bool TryGet(string key, out string value) => _entries.TryGetValue(key, out value!);
+    public int Dirty
+    {
+        get
+        {
+            lock (_lock) return _dirty;
+        }
+    }
+
+    public bool TryGet(string key, out string value)
+    {
+        lock (_lock) return _entries.TryGetValue(key, out value!);
+    }
 
     public void Put(string key, string value)
     {
         if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(value)) return;
-        if (_entries.TryGetValue(key, out var existing) && existing == value) return;
-        _entries[key] = value;
-        _dirty++;
+        lock (_lock)
+        {
+            if (_entries.TryGetValue(key, out var existing) && existing == value) return;
+            _entries[key] = value;
+            _dirty++;
+        }
     }
 
     public void Save(bool force = false)
     {
-        if (_dirty == 0 && !force) return;
         try
         {
             string? dir = Path.GetDirectoryName(_path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
-            var json = new JObject
+            string json;
+            lock (_lock)
             {
-                ["version"] = 1,
-                ["updated"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
-                ["entries"] = JObject.FromObject(_entries),
-            };
+                if (_dirty == 0 && !force) return;
+                json = new JObject
+                {
+                    ["version"] = 1,
+                    ["updated"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+                    ["entries"] = JObject.FromObject(_entries),
+                }.ToString(Newtonsoft.Json.Formatting.None);
+                _dirty = 0;
+            }
+
             string temp = _path + ".tmp";
-            File.WriteAllText(temp, json.ToString(Newtonsoft.Json.Formatting.None), new UTF8Encoding(false));
+            File.WriteAllText(temp, json, new UTF8Encoding(false));
             File.Move(temp, _path, true);
-            _dirty = 0;
         }
         catch (Exception ex)
         {

@@ -33,6 +33,7 @@ namespace PCL
             this.BtnVersion.Click += (p1, p2) => BtnVersion_Click();
             this.BtnLaunch.Click += (p1, p2) => LaunchButtonClick();
             this.BtnLaunch.Loaded += (p1, p2) => RefreshButtonsUI();
+            ModLangService.BusyChanged += () => ModBase.RunInUi(RefreshButtonsUI);
             this.BtnCancel.Click += (p1, p2) => BtnCancel_Click();
             this.BtnMore.Click += (p1, p2) => BtnMore_Click();
             // 联机大厅三入口（房间里才显示）
@@ -1736,6 +1737,11 @@ namespace PCL
         // 启动按钮
         public void LaunchButtonClick()
         {
+            if (ModLangService.IsBusy)
+            {
+                ModMain.Hint("Mod 汉化任务正在进行，完成前不能启动游戏。", ModMain.HintType.Blue);
+                return;
+            }
             if (ModLaunch.McLaunchLoader.State == ModBase.LoadState.Loading || !this.BtnLaunch.IsEnabled || ModMain.FrmMain.PageRight is not null && ModMain.FrmMain.PageRight.PageState != MyPageRight.PageStates.ContentStay && ModMain.FrmMain.PageRight.PageState != MyPageRight.PageStates.ContentEnter)
                 return;
             // 愚人节处理
@@ -1838,6 +1844,22 @@ namespace PCL
 
         ExitRefresh:
             ;
+
+            // Mod 汉化后台任务运行期间禁止启动，避免边写 jar 边启动读到半成品。
+            // 这里必须放在 ExitRefresh 之后：状态未变化时上面的 switch 会被提前跳过。
+            if (CurrentState == 3)
+            {
+                if (ModLangService.IsBusy)
+                {
+                    ModMain.FrmLaunchLeft.BtnLaunch.Text = "Mod 汉化中";
+                    ModMain.FrmLaunchLeft.BtnLaunch.IsEnabled = false;
+                }
+                else if (ModMain.FrmLaunchLeft.BtnLaunch.Text == "Mod 汉化中")
+                {
+                    ModMain.FrmLaunchLeft.BtnLaunch.Text = "启动游戏";
+                    ModMain.FrmLaunchLeft.BtnLaunch.IsEnabled = true;
+                }
+            }
 
             // 功能隐藏
             // 联机成员态下版本选择 / 版本设置要让位给联机入口面板，这里的复位同样要遵守，

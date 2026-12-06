@@ -12,7 +12,7 @@
                         <TextBlock x:Name="LabInstance" FontSize="16" FontWeight="Bold" Text="当前实例：未知" TextTrimming="CharacterEllipsis" />
                         <TextBlock x:Name="LabSummary" Margin="0,8,0,0" TextWrapping="Wrap" Opacity="0.75" Text="正在准备……" />
                         <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.55" FontSize="12"
-                                   Text="只读取 mods 文件夹中 jar 内的英文语言文件（en_us.json / en_us.lang），把机器译文写成简体中文语言文件（zh_cn）并放回原 jar。原 jar 会先备份到实例的 PCL\ModLangBackup 下。" />
+                                   Text="只读取 mods 文件夹中 jar 内的英文语言文件（en_us.json / en_us.lang）：先把全部词条整理成对照表，统一去重翻译，再按你确认/修改后的译文重新打包为简体中文语言文件（zh_cn）放回原 jar。原 jar 会先备份到实例的 PCL\ModLangBackup 下。" />
                     </StackPanel>
                 </local:MyCard>
 
@@ -35,11 +35,13 @@
                         <local:MyCheckBox x:Name="CheckDisabled" Text="包含已禁用的 Mod（.jar.disabled）" Margin="0,8,0,0" />
                         <WrapPanel Margin="0,16,0,0">
                             <local:MyButton x:Name="BtnScan" Text="重新扫描" MinWidth="110" Height="35" Padding="13,0" Margin="0,0,12,10" />
-                            <local:MyButton x:Name="BtnStart" Text="开始汉化" MinWidth="110" Height="35" Padding="13,0" Margin="0,0,12,10" ColorType="Highlight" IsEnabled="False" />
+                            <local:MyButton x:Name="BtnStart" Text="整理并统一翻译" MinWidth="140" Height="35" Padding="13,0" Margin="0,0,12,10" ColorType="Highlight" IsEnabled="False" />
+                            <local:MyButton x:Name="BtnRepack" Text="按当前译文重新打包 jar" MinWidth="180" Height="35" Padding="13,0" Margin="0,0,12,10" IsEnabled="False"
+                                             ToolTip="只写入下方对照表中当前的译文；未填写的条目保留英文。" />
                             <local:MyButton x:Name="BtnOpenBackup" Text="打开备份文件夹" MinWidth="130" Height="35" Padding="13,0" Margin="0,0,12,10" />
                         </WrapPanel>
                         <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Opacity="0.55" FontSize="12"
-                                   Text="机器翻译需要联网；写回会改变 jar 的哈希值，服务器完整性校验可能不通过。建议先在整合包副本上试用。" />
+                                   Text="机器翻译需要联网；汉化会作为后台任务出现在任务管理器中，期间不能启动游戏。写回会改变 jar 的哈希值，服务器完整性校验可能不通过。建议先在整合包副本上试用。" />
                     </StackPanel>
                 </local:MyCard>
 
@@ -51,12 +53,43 @@
                     </StackPanel>
                 </local:MyCard>
 
+                <local:MyCard x:Name="CardPreview" Visibility="Collapsed" Margin="0,0,0,15" Title="翻译对照表">
+                    <StackPanel Margin="25,30,25,15">
+                        <TextBlock x:Name="LabPreviewSummary" TextWrapping="Wrap" FontWeight="Bold" Text="尚未翻译。" />
+                        <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.6" FontSize="12"
+                                   Text="左列是 Mod、语言键与英文原文，右列可直接修改中文译文。修改只保存在当前页面，点「按当前译文重新打包 jar」后才会写入。" />
+                        <ListBox x:Name="ListPreview" Height="380" Margin="0,12,0,0" HorizontalContentAlignment="Stretch"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="{Binding ModName}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Key}" FontSize="11" Opacity="0.55" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                                            <TextBlock Text="{Binding English}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                        </StackPanel>
+                                        <TextBox Grid.Column="2" Text="{Binding Chinese, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 TextWrapping="Wrap" AcceptsReturn="True" MinHeight="46" Padding="6,4"
+                                                 VerticalScrollBarVisibility="Auto" Background="Transparent" BorderBrush="#40808080" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </StackPanel>
+                </local:MyCard>
+
                 <local:MyCard x:Name="CardWenyan" Visibility="Collapsed" Margin="0,0,0,15" Title="彩蛋">
                     <StackPanel Margin="25,30,25,15">
                         <TextBlock TextWrapping="Wrap"
-                                   Text="文言文彩蛋：MC 1.17+ 自带「文言（華夏）」语言文件（lzh.json），内容是繁体汉字。这里会把它逐条转成简体，写为 zh_cn.json；带 lzh.json 的 Mod 也会一起处理。" />
+                                   Text="文言文彩蛋：MC 1.17+ 的「文言（華夏）」是繁体汉字（lzh）。这里会逐条转成简体：带 lzh.json 的 Mod 直接写回 zh_cn.json；MC 本体生成 PCL_ModLang_Vanilla 资源包并尝试自动启用。" />
                         <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" Opacity="0.6" FontSize="12"
-                                   Text="会覆盖这些 Mod 已有的中文语言文件；MC 本体 jar 若被多个实例共享，所有使用该版本的实例都会受影响。原 jar 会先备份。" />
+                                   Text="会覆盖这些 Mod 已有的中文语言文件；资源包会覆盖原版中文文本。原 jar 与 options.txt 会先备份。" />
                         <local:MyButton x:Name="BtnWenyan" Text="把文言转成简体" MinWidth="150" Height="35" Padding="13,0" Margin="0,16,0,0" HorizontalAlignment="Left" ColorType="Highlight" />
                     </StackPanel>
                 </local:MyCard>
