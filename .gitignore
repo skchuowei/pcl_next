@@ -346,6 +346,10 @@ MaskFiles/
 # pcl-next（net10）构建输出
 bin-net10/
 
+# pcl-next 构建号缓存（pcl-build.small / seq / uuid）
+# 放在 obj 外，避免 dotnet clean / 清理 obj 时把本机编译序号一起删掉
+pcl-next/.build-cache/
+
 # pcl-next 单文件发布配置（不含凭据，需要入库；上面的 *.pubxml 规则会把同类文件当机密忽略）
 !pcl-next/Properties/PublishProfiles/*.pubxml
 

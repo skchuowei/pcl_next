@@ -56,6 +56,21 @@ public class InstallLayoutTests
     }
 
     [Fact]
+    public void Create_加载器版本为空串时按未选择处理()
+    {
+        // 历史安装页用 "" 表示没选 LiteLoader；空串若按「已选择」推导，
+        // 会生成 versions/26.3-LiteLoader 这类目录，让合并阶段去读一份不存在的 profile。
+        var layout = Create(forge: "", neoForge: " ", liteLoader: "", fabric: "");
+
+        Assert.Null(layout.ForgeFolder);
+        Assert.Null(layout.NeoForgeFolder);
+        Assert.Null(layout.LiteLoaderFolder);
+        Assert.Null(layout.FabricFolder);
+        Assert.False(layout.OptiFineAsMod);
+        Assert.Empty(layout.LogLines());
+    }
+
+    [Fact]
     public void Create_只选OptiFine时落在versions下的实例目录()
     {
         var layout = Create(optiFineInstanceName: "1.12.2-OptiFine_HD_U_G5");

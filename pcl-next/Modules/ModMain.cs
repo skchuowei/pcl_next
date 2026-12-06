@@ -592,6 +592,11 @@ namespace PCL
         public static PageDownloadShader FrmDownloadShader;
         public static PageDownloadResourcePack FrmDownloadResourcePack;
         public static PageDownloadExt FrmDownloadExt;
+        public static PageDownloadServer FrmDownloadServer;
+
+        // 服务器页面声明
+        public static PageServerLeft FrmServerLeft;
+        public static PageServerRight FrmServerRight;
 
         // 设置页面声明
         public static PageSetupLeft FrmSetupLeft;

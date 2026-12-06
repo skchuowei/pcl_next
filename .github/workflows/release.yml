@@ -104,7 +104,7 @@ jobs:
         # 发布构建必须与制品名里的构建号同源，否则目录名与 exe 名会对不上。
         & "${{ GITHUB.WORKSPACE }}\scripts\Get-BuildSmallVersion.ps1" `
             -RepoRoot "${{ GITHUB.WORKSPACE }}" `
-            -CacheFile "${{ GITHUB.WORKSPACE }}\pcl-next\obj\pcl-build.small"
+            -CacheFile "${{ GITHUB.WORKSPACE }}\pcl-next\.build-cache\pcl-build.small"
 
     - name: Publish win-x64 (self-contained single file)
       # 入口工程必须显式带 -r：pubxml 内的 RuntimeIdentifier 是后期属性，
@@ -269,7 +269,7 @@ jobs:
         # 与 build-linux 护栏同源：MSBuild 求值期不能跑 git，先落盘构建号
         pwsh -File scripts/Get-BuildSmallVersion.ps1 \
           -RepoRoot "$GITHUB_WORKSPACE" \
-          -CacheFile "$GITHUB_WORKSPACE/pcl-next/obj/pcl-build.small"
+          -CacheFile "$GITHUB_WORKSPACE/pcl-next/.build-cache/pcl-build.small"
 
     - name: Build kernel + CLI (linux-x64)
       shell: bash

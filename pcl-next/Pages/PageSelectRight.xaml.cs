@@ -18,6 +18,8 @@ namespace PCL
 {
     public partial class PageSelectRight
     {
+        private FormMain.PageSubType _emptyDownloadPage = FormMain.PageSubType.DownloadInstall;
+
         public PageSelectRight()
         {
             InitializeComponent();
@@ -32,12 +34,33 @@ namespace PCL
             // 曾经漏掉它 → PageLoaderInit 从未执行 → PanLoad 与 PanEmpty 同时可见（页面重叠）、
             // 「正在获取版本列表」卡片永不消失、版本列表一直是空白（2026-11-11 修复）。
             LoaderInit();
+            IsVisibleChanged += (_, _) =>
+            {
+                if (!IsVisible) return;
+                if (ModServerRegistry.BrowsingRoot is not null)
+                    ShowServerRoot(ModServerRegistry.BrowsingRoot);
+                else if (!string.IsNullOrEmpty(ModMinecraft.McFolderSelected))
+                {
+                    _emptyDownloadPage = FormMain.PageSubType.DownloadInstall;
+                    ModLoader.LoaderFolderRun(ModMinecraft.McInstanceListLoader, ModMinecraft.McFolderSelected, ModLoader.LoaderFolderRunType.RunOnUpdated, MaxDepth: 1, ExtraPath: @"versions\");
+                }
+                else ShowNoFolderState();
+            };
         }
 
         // 窗口基础
         private void PageSelectRight_Loaded(object sender, RoutedEventArgs e)
         {
-            ModLoader.LoaderFolderRun(ModMinecraft.McInstanceListLoader, ModMinecraft.McFolderSelected, ModLoader.LoaderFolderRunType.RunOnUpdated, MaxDepth: 1, ExtraPath: @"versions\");
+            if (ModServerRegistry.BrowsingRoot is not null)
+            {
+                ShowServerRoot(ModServerRegistry.BrowsingRoot);
+            }
+            else if (!string.IsNullOrEmpty(ModMinecraft.McFolderSelected))
+            {
+                _emptyDownloadPage = FormMain.PageSubType.DownloadInstall;
+                ModLoader.LoaderFolderRun(ModMinecraft.McInstanceListLoader, ModMinecraft.McFolderSelected, ModLoader.LoaderFolderRunType.RunOnUpdated, MaxDepth: 1, ExtraPath: @"versions\");
+            }
+            else ShowNoFolderState();
             this.PanBack.ScrollToHome();
         }
         private void LoaderInit()
@@ -62,6 +85,10 @@ namespace PCL
 
         private void McInstanceListUI(ModLoader.LoaderTask<string, int> Loader)
         {
+            // 服务器根被选中时，后台的版本扫描可能晚到，不能覆盖服务器列表。
+            if (ModServerRegistry.BrowsingRoot is not null) return;
+            _emptyDownloadPage = FormMain.PageSubType.DownloadInstall;
+            BtnEmptyDownload.Text = "下载游戏";
             try
             {
                 // 加载 UI
@@ -291,9 +318,107 @@ namespace PCL
             }
         }
 
+        /// <summary>没有任何游戏文件夹时，右侧给出服务器下载入口，避免空白页。</summary>
+        private void ShowNoFolderState()
+        {
+            this.PanMain.Children.Clear();
+            this.PanLoad.Visibility = Visibility.Collapsed;
+            this.PanEmpty.Visibility = Visibility.Visible;
+            this.PanBack.Visibility = Visibility.Collapsed;
+            this.LabEmptyTitle.Text = "还没有游戏文件夹";
+            this.LabEmptyContent.Text = "左边还没有可用的 Minecraft 文件夹。" + Constants.vbCrLf +
+                                        "你可以先下载一个服务端，或在左侧添加游戏文件夹。";
+            this.BtnEmptyDownload.Text = "下载服务端";
+            this.BtnEmptyDownload.Visibility = ModDownloadPolicy.RestrictMcDownload ? Visibility.Collapsed : Visibility.Visible;
+            _emptyDownloadPage = FormMain.PageSubType.DownloadServer;
+        }
+
+        /// <summary>右侧切换为服务器列表（复用游戏列表的卡片视觉结构）。</summary>
+        public void ShowServerRoot(ModServerRoot root)
+        {
+            try
+            {
+                var servers = ModServerRegistry.ScanServers(root);
+                _emptyDownloadPage = FormMain.PageSubType.DownloadServer;
+                this.PanMain.Children.Clear();
+                this.PanLoad.Visibility = Visibility.Collapsed;
+
+                if (servers.Count == 0)
+                {
+                    this.PanEmpty.Visibility = Visibility.Visible;
+                    this.PanBack.Visibility = Visibility.Collapsed;
+                    this.LabEmptyTitle.Text = "无服务器";
+                    this.LabEmptyContent.Text = "这个服务器目录里还没有可识别的服务器。" + Constants.vbCrLf +
+                                                "请在下载页的「服务端」中下载一个服务端，或把已有的服务器文件夹放进该目录。";
+                    this.BtnEmptyDownload.Text = "下载服务端";
+                    this.BtnEmptyDownload.Visibility = ModDownloadPolicy.RestrictMcDownload ? Visibility.Collapsed : Visibility.Visible;
+                    return;
+                }
+
+                this.PanEmpty.Visibility = Visibility.Collapsed;
+                this.PanBack.Visibility = Visibility.Visible;
+                var card = new MyCard
+                {
+                    Title = $"服务器 ({servers.Count})",
+                    Margin = new Thickness(0d, 0d, 0d, 15d)
+                };
+                var stack = new StackPanel
+                {
+                    Margin = new Thickness(20d, MyCard.SwapedHeight, 18d, 0d),
+                    VerticalAlignment = VerticalAlignment.Top,
+                    RenderTransform = new TranslateTransform(0d, 0d)
+                };
+                card.Children.Add(stack);
+                card.SwapControl = stack;
+                card.SetContentBuilder(servers, ServerToListItem);
+                card.BuildContent();
+                this.PanMain.Children.Add(card);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "构建服务器列表 UI 出错");
+                ModMain.Hint("读取服务器列表失败：" + ex.Message, ModMain.HintType.Red);
+            }
+        }
+
+        private MyListItem ServerToListItem(ModServer server)
+        {
+            var item = new MyListItem
+            {
+                Title = server.Name,
+                Info = server.Info,
+                Height = 48d,
+                Type = MyListItem.CheckType.Clickable,
+                Tag = server,
+                Logo = server.LogoPath,
+                LogoScale = 0.9d
+            };
+            item.Click += (_, _) =>
+            {
+                ModServerRegistry.Select(server);
+                ModMain.FrmMain.PageChange(FormMain.PageType.Launch);
+            };
+
+            var btnSetup = new MyIconButton { Logo = ModBase.Logo.IconButtonSetup, LogoScale = 1.1d };
+            btnSetup.Click += (_, _) =>
+            {
+                ModServerRegistry.Select(server);
+                ModMain.FrmMain.PageChange(FormMain.PageType.Launch);
+                ModMain.FrmServerRight?.SelectTab(3);
+            };
+            var btnOpen = new MyIconButton
+            {
+                Logo = "F1 M 19,50L 28,34L 63,34L 54,50L 19,50 Z M 19,28.0001L 35,28C 36,25 37.4999,24.0001 37.4999,24.0001L 48.75,24C 49.3023,24 50,24.6977 50,25.25L 50,28L 54,28.0001L 54,32L 27,32L 19,46.4L 19,28.0001 Z",
+                LogoScale = 0.9d
+            };
+            btnOpen.Click += (_, _) => ModBase.StartProcess(new System.Diagnostics.ProcessStartInfo { FileName = server.Path, UseShellExecute = true });
+            item.Buttons = new[] { btnSetup, btnOpen };
+            return item;
+        }
+
         private void BtnDownload_Click(object sender, EventArgs e)
         {
-            ModMain.FrmMain.PageChange((FormMain.PageStackData)FormMain.PageType.Download, FormMain.PageSubType.DownloadInstall);
+            ModMain.FrmMain.PageChange((FormMain.PageStackData)FormMain.PageType.Download, _emptyDownloadPage);
         }
 
         // 修改此代码时，同时修改 PageInstanceOverall 中的代码

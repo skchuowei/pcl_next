@@ -253,6 +253,16 @@ namespace PCL
             ModLinkSession.Role role = ModLinkSession.CurrentRole;
             bool host = role == ModLinkSession.Role.Host;
 
+            // 房主建房时游戏已经在跑（互通大厅甚至要求先开局域网再建房）：
+            // OnGameLaunched 早就过去了，这里补挂端口探测与联机包生成，否则成员永远下不到包
+            if (host && stage == ModLinkSession.Stage.Ready)
+            {
+                ModLinkRuntime.TryPublishPrebuiltPackage();   // 启动前打好的包：进大厅就放给成员
+                ModLinkRuntime.EnsureHostReadyForRunningGame();
+            }
+            else if (stage == ModLinkSession.Stage.Ready)
+                _ = ModLinkSession.RefreshHostServerPortAsync();   // 成员：房主后开局域网时补端口
+
             // 左列变窄后，状态行只放短词，完整状态文案挂到 ToolTip，避免被截成半句
             this.ItemStatus.Title = stage switch
             {

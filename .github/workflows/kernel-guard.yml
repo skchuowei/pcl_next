@@ -73,7 +73,7 @@ jobs:
         # 而 MSBuild 求值期不能跑 git，故先由脚本落盘。
         pwsh -File scripts/Get-BuildSmallVersion.ps1 \
           -RepoRoot "$GITHUB_WORKSPACE" \
-          -CacheFile "$GITHUB_WORKSPACE/pcl-next/obj/pcl-build.small"
+          -CacheFile "$GITHUB_WORKSPACE/pcl-next/.build-cache/pcl-build.small"
 
     - name: Build download engine
       run: dotnet build PCL.Download/PCL.Download.csproj -c Release -r linux-x64

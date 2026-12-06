@@ -1194,6 +1194,19 @@ namespace PCL
             }
         }
 
+        /// <summary>带线程名的重载，供需要区分后台任务的调用点使用。</summary>
+        public static void RunInThread(Action Action, string ThreadName)
+        {
+            if (RunInUi())
+            {
+                RunInNewThread(Action, ThreadName);
+            }
+            else
+            {
+                Action();
+            }
+        }
+
         /// <summary>
     /// 按照既定的函数进行选择排序。
     /// 返回第一个对象是否应该排在前面（a > b）。

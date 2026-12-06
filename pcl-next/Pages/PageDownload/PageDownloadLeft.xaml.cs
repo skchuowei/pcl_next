@@ -24,6 +24,7 @@ namespace PCL
             // VB 原版 Handles ItemInstall.Click：再次点击已选中的「原版游戏」要退出选择页，
             // 迁移后没订阅，导致安装流程里点这个条目无法返回（2026-11-11 修复）。
             this.ItemInstall.Click += (p1, p2) => ItemInstall_Click(p1, p2);
+            this.ItemServer.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
             this.ItemMod.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
             this.ItemPack.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
             this.ItemResourcePack.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
@@ -33,6 +34,8 @@ namespace PCL
             if (!ModDownloadPolicy.RestrictMcDownload)
                 return;
             this.ItemInstall.Visibility = Visibility.Collapsed;
+            this.LabServer.Visibility = Visibility.Collapsed;
+            this.ItemServer.Visibility = Visibility.Collapsed;
             this.LabResource.Visibility = Visibility.Collapsed;
             PageID = FormMain.PageSubType.DownloadMod;
             this.ItemMod.Checked = true;
@@ -66,6 +69,12 @@ namespace PCL
                         if (ModMain.FrmDownloadMod is null)
                             ModMain.FrmDownloadMod = new PageDownloadMod();
                         return ModMain.FrmDownloadMod;
+                    }
+                case FormMain.PageSubType.DownloadServer:
+                    {
+                        if (ModMain.FrmDownloadServer is null)
+                            ModMain.FrmDownloadServer = new PageDownloadServer();
+                        return ModMain.FrmDownloadServer;
                     }
                 case FormMain.PageSubType.DownloadPack:
                     {
@@ -189,6 +198,12 @@ namespace PCL
                             ModMain.FrmDownloadMod.PageLoaderRestart();
                         }
                         this.ItemMod.Checked = true;
+                        break;
+                    }
+                case FormMain.PageSubType.DownloadServer:
+                    {
+                        ModMain.FrmDownloadServer?.ReloadFromOutside();
+                        this.ItemServer.Checked = true;
                         break;
                     }
                 case FormMain.PageSubType.DownloadPack:

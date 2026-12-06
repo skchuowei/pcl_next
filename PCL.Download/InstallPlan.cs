@@ -248,6 +248,14 @@ public static class InstallPlanner
         var steps = new List<InstallPlanStep>();
         bool modable = request.HasAnyModLoader;
 
+        // 空白版本串按「未选择」处理：历史安装页曾用 "" 表示没选 LiteLoader，
+        // 若照 IsNot Nothing 判断会多出一步，随后因缺少条目在装配时空引用。
+        // 这里在纯决策层收敛，保证「有步骤」与「有版本」始终一致。
+        var forgeVersion = BlankToNull(request.ForgeVersion);
+        var neoForgeVersion = BlankToNull(request.NeoForgeVersion);
+        var liteLoaderVersion = BlankToNull(request.LiteLoaderVersion);
+        var fabricVersion = BlankToNull(request.FabricVersion);
+
         // 添加忽略标识（原 LoaderTask，VB 仅设 Show = False，其余取 LoaderBase 默认值）
         steps.Add(new InstallPlanStep(InstallStepKind.IgnoreMarker, "添加忽略标识", 1, block: true, show: false));
 
@@ -278,34 +286,34 @@ public static class InstallPlanner
         }
 
         // Forge
-        if (request.ForgeVersion is not null)
+        if (forgeVersion is not null)
         {
             // Block = FabricVersion Is Nothing AndAlso Request.LiteLoaderEntry Is Nothing AndAlso Request.NeoForgeEntry Is Nothing
-            bool forgeBlock = request.FabricVersion is null && !request.HasLiteLoaderEntry && !request.HasNeoForgeEntry;
-            steps.Add(new InstallPlanStep(InstallStepKind.Forge, "下载 Forge " + request.ForgeVersion, 25, forgeBlock, show: false));
+            bool forgeBlock = fabricVersion is null && !request.HasLiteLoaderEntry && !request.HasNeoForgeEntry;
+            steps.Add(new InstallPlanStep(InstallStepKind.Forge, "下载 Forge " + forgeVersion, 25, forgeBlock, show: false));
         }
 
         // NeoForge
-        if (request.NeoForgeVersion is not null)
+        if (neoForgeVersion is not null)
         {
             // Block = Request.ForgeEntry Is Nothing AndAlso FabricVersion Is Nothing AndAlso Request.LiteLoaderEntry Is Nothing
-            bool neoForgeBlock = !request.HasForgeEntry && request.FabricVersion is null && !request.HasLiteLoaderEntry;
-            steps.Add(new InstallPlanStep(InstallStepKind.NeoForge, "下载 NeoForge " + request.NeoForgeVersion, 25, neoForgeBlock, show: false));
+            bool neoForgeBlock = !request.HasForgeEntry && fabricVersion is null && !request.HasLiteLoaderEntry;
+            steps.Add(new InstallPlanStep(InstallStepKind.NeoForge, "下载 NeoForge " + neoForgeVersion, 25, neoForgeBlock, show: false));
         }
 
         // LiteLoader
-        if (request.LiteLoaderVersion is not null)
+        if (liteLoaderVersion is not null)
         {
             // Block = FabricVersion Is Nothing
-            bool liteLoaderBlock = request.FabricVersion is null;
+            bool liteLoaderBlock = fabricVersion is null;
             steps.Add(new InstallPlanStep(InstallStepKind.LiteLoader, "下载 LiteLoader " + request.MinecraftVersion, 1, liteLoaderBlock, show: false));
         }
 
         // Fabric
-        if (request.FabricVersion is not null)
+        if (fabricVersion is not null)
         {
             // Block 恒为 True
-            steps.Add(new InstallPlanStep(InstallStepKind.Fabric, "下载 Fabric " + request.FabricVersion, 2, block: true, show: false));
+            steps.Add(new InstallPlanStep(InstallStepKind.Fabric, "下载 Fabric " + fabricVersion, 2, block: true, show: false));
         }
 
         // 安装游戏（原 LoaderTask，VB 设 Block = True，Show 取默认值 True）
@@ -327,4 +335,8 @@ public static class InstallPlanner
         plan.AttachDescriptors(request);
         return plan;
     }
+
+    /// <summary>把空串 / 全空白版本串统一视为「未选择」。</summary>
+    private static string? BlankToNull(string? version)
+        => string.IsNullOrWhiteSpace(version) ? null : version;
 }

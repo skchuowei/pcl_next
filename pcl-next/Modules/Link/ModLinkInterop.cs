@@ -148,17 +148,18 @@ namespace PCL
         /// <para>
         /// PCL2-CE 的现行建房码是 Scaffolding 的 U/ 码（网名与密钥都从码里切出来，码内不含端口），
         /// 所以这里也生成同构的 U/ 码；旧数字码只在解析侧保留。
+        /// 互通建房（CE / 陶瓦）必须带端口：CE 客户端连上大厅时只取一次端口，取不到就不认房。
         /// </para>
         /// </summary>
         /// <param name="kind">互通目标。</param>
         /// <param name="serverPort">房主本机的 MC 服务器端口。</param>
         public static (LobbyTarget Target, string Code) BuildHost(LobbyKind kind, ushort serverPort)
         {
-            // 端口只在「端口写进码里」的大厅（陶瓦 / 旧数字码）才是必需参数：
-            // pcl-next 与 PCL2-CE 的 Scaffolding 大厅由房主在网内发布端口，
-            // 建房时可以先不知道端口（0），等游戏开局域网后再由 ModLinkSession 发布。
-            if (serverPort == 0 && kind != LobbyKind.PclNext && kind != LobbyKind.PclCeScaffold)
-                throw new ArgumentException("服务器端口不能为 0");
+            // 端口在「互通」大厅里是必需参数：PCL2-CE 的 U/ 码本身不含端口，但 CE 客户端只在连上大厅那一刻
+            // 取一次端口，房主建房时拿不出端口，对方就直接判定「房主没开服」而不认这个房间。
+            // 只有 pcl-next 自研大厅可以先建房、后开服（端口由房主在网内补发）。
+            if (serverPort == 0 && kind != LobbyKind.PclNext)
+                throw new ArgumentException("与 PCL2-CE / 陶瓦 互通时，建房必须提供 MC 局域网端口");
             if (kind == LobbyKind.Terracotta && serverPort < 100)
                 throw new ArgumentException("陶瓦大厅要求服务器端口不小于 100");
 

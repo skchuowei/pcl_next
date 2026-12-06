@@ -88,7 +88,7 @@ if (Test-Path -LiteralPath $RidCacheFile) { [System.IO.File]::WriteAllText($RidC
 # 目录名里带构建号（bin-net10\<代号>\<版本>-<构建号>\<RID>\），而 MSBuild 求值期
 # 不能跑 git，所以必须**在这里**先把编号落到缓存文件，再让第 2 步去查 OutputPath。
 # 顺序不能颠倒：先查路径后刷缓存，查到的是上一次的编号。
-$CacheFile = Join-Path $RepoRoot 'pcl-next\obj\pcl-build.small'
+$CacheFile = Join-Path $RepoRoot 'pcl-next\.build-cache\pcl-build.small'
 $BuildInfo = (& (Join-Path $PSScriptRoot 'Get-BuildSmallVersion.ps1') `
         -RepoRoot $RepoRoot -CacheFile $CacheFile -Json) | ConvertFrom-Json
 $BuildSmall = $BuildInfo.BuildSmall

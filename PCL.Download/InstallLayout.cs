@@ -136,9 +136,16 @@ public sealed class InstallLayout
         var versionsRoot = WithSeparator(Path.Combine(tempFolder, "versions"));
         var modsRoot = WithSeparator(Path.Combine(tempFolder, "mods"));
 
+        // 空白版本串按「未选择」处理：否则会生成 forge- / fabric-loader-- 这类空版本目录，
+        // 后续合并读不到 profile，只在启动时暴露成「少了几条库」。
+        var forgeVersion = BlankToNull(request.ForgeVersion);
+        var neoForgeVersion = BlankToNull(request.NeoForgeVersion);
+        var liteLoaderVersion = BlankToNull(request.LiteLoaderVersion);
+        var fabricVersion = BlankToNull(request.FabricVersion);
+
         var hasModLoader = request.HasAnyModLoader
-            ?? (request.ForgeVersion is not null || request.NeoForgeVersion is not null
-                || request.LiteLoaderVersion is not null || request.FabricVersion is not null);
+            ?? (forgeVersion is not null || neoForgeVersion is not null
+                || liteLoaderVersion is not null || fabricVersion is not null);
 
         // OptiFine 只有在「同时选了 Mod 加载器」时才退化成 Mod；否则参与版本合并。
         var optiFineAsMod = request.OptiFineInstanceName is not null && hasModLoader;
@@ -150,7 +157,7 @@ public sealed class InstallLayout
         else if (optiFineAsMod)
         {
             // #8147：LiteLoader 的 Mod 只会从 mods/{MC版本}/ 里读，放 mods 根目录加载不到。
-            optiFineFolder = request.LiteLoaderVersion is not null
+            optiFineFolder = liteLoaderVersion is not null
                 ? Path.Combine(tempFolder, "mods", request.MinecraftVersion)
                 : Path.Combine(tempFolder, "mods");
         }
@@ -165,20 +172,24 @@ public sealed class InstallLayout
             modsRoot,
             optiFineFolder,
             optiFineAsMod,
-            forgeFolder: request.ForgeVersion is null
+            forgeFolder: forgeVersion is null
                 ? null
-                : Path.Combine(tempFolder, "versions", "forge-" + request.ForgeVersion),
-            neoForgeFolder: request.NeoForgeVersion is null
+                : Path.Combine(tempFolder, "versions", "forge-" + forgeVersion),
+            neoForgeFolder: neoForgeVersion is null
                 ? null
-                : Path.Combine(tempFolder, "versions", "neoforge-" + request.NeoForgeVersion),
-            liteLoaderFolder: request.LiteLoaderVersion is null
+                : Path.Combine(tempFolder, "versions", "neoforge-" + neoForgeVersion),
+            liteLoaderFolder: liteLoaderVersion is null
                 ? null
                 : Path.Combine(tempFolder, "versions", request.MinecraftVersion + "-LiteLoader"),
-            fabricFolder: request.FabricVersion is null
+            fabricFolder: fabricVersion is null
                 ? null
                 : Path.Combine(tempFolder, "versions",
-                    $"fabric-loader-{request.FabricVersion}-{request.MinecraftVersion}"));
+                    $"fabric-loader-{fabricVersion}-{request.MinecraftVersion}"));
     }
+
+    /// <summary>把空串 / 全空白版本串统一视为「未选择」。</summary>
+    private static string? BlankToNull(string? version)
+        => string.IsNullOrWhiteSpace(version) ? null : version;
 
     private static string TrimTrailingSeparators(string path)
         => path.TrimEnd('\\', '/');

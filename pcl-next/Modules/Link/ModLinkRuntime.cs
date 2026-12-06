@@ -47,6 +47,14 @@ namespace PCL
         /// <summary>联机导入包状态文案。</summary>
         public static string PackageState { get; private set; } = "";
 
+        /// <summary>更新联机包状态，并把同一句话发给成员（成员那边下载失败时能看到房主卡在哪一步）。</summary>
+        private static void SetPackageState(string state)
+        {
+            PackageState = state;
+            if (ModLinkSession.IsHost)
+                ModLinkSession.PublishHostPackState(state);
+        }
+
         /// <summary>
         /// 房主侧探测到、但还没确认开放的端口；0 表示没有待确认端口。
         /// 探测到端口时先弹窗问「是否立即向成员开放」，确认后才真正发布给成员。
@@ -64,6 +72,12 @@ namespace PCL
         private static int _pid;
         private static ModMinecraft.McInstance _instance;
         private static bool _packaging;
+        /// <summary>本次游戏进程是否已经补挂过「端口探测 + 联机包生成」（建房时游戏已经在跑的情况）。</summary>
+        private static bool _autoPackRequested;
+        /// <summary>是否正在扫描实例文件（防止清单还没写出来时被重复触发）。</summary>
+        private static bool _recording;
+        /// <summary>已经放出给成员的联机包路径（避免大厅每轮刷新重复起直传服务）。</summary>
+        private static string _publishedPath = "";
         private static readonly HashSet<string> PackagedInstances = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         #endregion
@@ -108,23 +122,34 @@ namespace PCL
             PendingPort = 0;
             PendingSource = "";
             AskedPorts.Clear();
-            ManifestPath = "";
-            ManifestFiles = 0;
-            PackagePath = "";
-            PackageState = "";
+            // 启动前已经打好包（PackBeforeLaunch）：不要在这里清掉，否则等于白打一次
+            bool prebuilt = !string.IsNullOrEmpty(PackagePath) && File.Exists(PackagePath)
+                && InstanceName.Equals(instance.Name, StringComparison.OrdinalIgnoreCase);
+            if (!prebuilt)
+            {
+                ManifestPath = "";
+                ManifestFiles = 0;
+                PackagePath = "";
+                PackageState = "";
+            }
             Logger.Info($"联机：记录实际启动实例 {InstanceName}（{VersionText}，PID {_pid}）");
             StartExitWatch(process);
             if (ModLinkSession.IsHost)
             {
                 StartWatchPort();
+                if (prebuilt)
+                {
+                    SetPackageState("已生成（未分发），进入大厅后自动放出");
+                    Logger.Info($"联机：本次启动使用启动前已生成的联机包 {Path.GetFileName(PackagePath)}");
+                }
                 // 联机设置：关掉自动打包后只记录清单，房主可以在大厅里手动「生成并分发」
-                if (Settings.Get<bool>("LinkAutoPack"))
+                else if (Settings.Get<bool>("LinkAutoPack"))
                 {
                     StartRecordFiles();
                 }
                 else
                 {
-                    PackageState = "未自动生成（可在联机大厅里手动生成）";
+                    SetPackageState("未自动生成（可在联机大厅里手动生成）");
                     Logger.Info("联机：已关闭自动生成联机包，等待房主手动生成");
                 }
             }
@@ -146,6 +171,7 @@ namespace PCL
             PendingPort = 0;
             PendingSource = "";
             AskedPorts.Clear();
+            _autoPackRequested = false;
             if (ModLinkSession.IsHost)
                 ModLinkSession.ClearGamePort();
             RaiseChanged();
@@ -261,6 +287,66 @@ namespace PCL
             ModLinkProbe.Watch(InstancePath, _pid, new[] { ModLinkTransfer.DefaultPort }, ApplyPort);
         }
 
+        /// <summary>
+        /// 房主建房时游戏已经在跑（尤其是互通大厅：必须先开局域网、再填端口建房）：
+        /// <see cref="OnGameLaunched"/> 早就过去了，端口探测与联机包生成都没人触发，
+        /// 这里补挂一次，否则成员会一直看到「房主还没有放出联机包」。
+        /// 每个游戏进程只补一次。
+        /// </summary>
+        public static void EnsureHostReadyForRunningGame()
+        {
+            if (_autoPackRequested || !ModLinkSession.IsHost || !HasGame || _pid <= 0)
+                return;
+            if (string.IsNullOrEmpty(InstancePath) || !Directory.Exists(InstancePath))
+                return;
+            if (_recording || _packaging || !string.IsNullOrEmpty(ManifestPath) || !string.IsNullOrEmpty(PackagePath))
+            {
+                // 已经有一轮扫描 / 打包在跑（游戏本来就是在大厅里启动的），不用再来一遍
+                _autoPackRequested = true;
+                return;
+            }
+            _autoPackRequested = true;
+            Logger.Info("联机：建房时游戏已在运行，补挂端口探测与联机包生成");
+            new Thread(() =>
+            {
+                try
+                {
+                    // 游戏在开始盯梢之前就开了局域网：一次性把端口捞回来，别等日志里下一次开服
+                    if (LanPort <= 0)
+                    {
+                        int port = ModLinkProbe.DetectNow(InstancePath, _pid,
+                            new[] { ModLinkTransfer.DefaultPort }, out string source);
+                        if (port > 0)
+                            ApplyPort(port, source);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn(ex, "联机：补探测游戏端口失败");
+                }
+                try
+                {
+                    StartWatchPort();
+                    if (Settings.Get<bool>("LinkAutoPack"))
+                    {
+                        StartRecordFiles();
+                    }
+                    else
+                    {
+                        SetPackageState("未自动生成（可在联机大厅里手动生成）");
+                        RaiseChanged();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn(ex, "联机：补生成联机包失败");
+                    SetPackageState("生成失败：" + ex.Message);
+                    RaiseChanged();
+                }
+            })
+            { IsBackground = true }.Start();
+        }
+
         private static string SafeVersionText(ModMinecraft.McInstance instance)
         {
             try
@@ -294,6 +380,77 @@ namespace PCL
 
         #endregion
 
+        #region 启动前打包（同步，打包完再继续启动）
+
+        /// <summary>
+        /// 点击「启动游戏」时、进程还没起来的阶段先把联机包打好：
+        /// 此时 world 的 session.lock、日志文件都还没被 MC 打开，不会再撞共享冲突；
+        /// 打完只是落盘，等进了大厅（<see cref="ModLinkSession.Stage.Ready"/>）再由
+        /// <see cref="TryPublishPrebuiltPackage"/> 放给成员。
+        /// 只对房主且开了自动打包的实例生效；失败不阻断启动，只提示。
+        /// </summary>
+        public static void PackBeforeLaunch(ModMinecraft.McInstance instance)
+        {
+            if (instance is null || !ModLinkSession.IsHost)
+                return;
+            if (!Settings.Get<bool>("LinkAutoPack"))
+            {
+                Logger.Info("联机：已关闭自动生成联机包，启动前不打包");
+                return;
+            }
+            string instancePath = instance.PathIndie ?? "";
+            if (string.IsNullOrEmpty(instancePath) || !Directory.Exists(instancePath))
+                return;
+            if (!string.IsNullOrEmpty(PackagePath) && File.Exists(PackagePath)
+                && InstanceName.Equals(instance.Name, StringComparison.OrdinalIgnoreCase))
+                return;
+            Logger.Info($"联机：启动前生成联机包（实例 {instance.Name}）");
+            SetPackageState("正在生成联机包（启动前）…");
+            RaiseChanged();
+            try
+            {
+                InstanceName = instance.Name;
+                InstancePath = instancePath;
+                VersionText = SafeVersionText(instance);
+                ModBackup.BackupContext context = ModBackup.ContextFromInstance(instance);
+                ModBackup.BackupItem item = ModBackup.CreateLinkPack(context, instance, CancellationToken.None, null);
+                PackagePath = item.FilePath;
+                PackagedInstances.Add(instance.Name);
+                SetPackageState("已生成（未分发），进入大厅后自动放出");
+                Logger.Info($"联机：启动前已生成联机包 {PackagePath}（{item.Size / 1024d / 1024d:0.0} MB）");
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "联机：启动前生成联机包失败");
+                SetPackageState("生成失败：" + ex.Message);
+                string message = "联机包生成失败：" + ex.Message + "\n游戏仍会继续启动，成员这次拿不到联机包。";
+                ModBase.RunInUi(() => ModMain.Hint(message, ModMain.HintType.Red));
+            }
+            finally
+            {
+                RaiseChanged();
+            }
+        }
+
+        /// <summary>大厅就绪后，把启动前打好的包放出去（只放一次）。</summary>
+        public static void TryPublishPrebuiltPackage()
+        {
+            if (!ModLinkSession.IsHost || ModLinkSession.CurrentStage != ModLinkSession.Stage.Ready)
+                return;
+            if (_packaging)
+                return;
+            string path = PackagePath;
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+                return;
+            if (_publishedPath.Equals(path, StringComparison.OrdinalIgnoreCase) || ModLinkPack.HostPackageReady)
+                return;
+            _publishedPath = path;
+            Logger.Info($"联机：大厅已就绪，放出启动前生成的联机包 {Path.GetFileName(path)}");
+            ModLinkPack.PublishHostPackage(path);
+        }
+
+        #endregion
+
         #region 文件记录与联机包
 
         /// <summary>
@@ -304,11 +461,14 @@ namespace PCL
         {
             if (string.IsNullOrEmpty(InstancePath) || !Directory.Exists(InstancePath))
                 return;
+            if (_recording)
+                return;
+            _recording = true;
             string instanceName = InstanceName;
             string instancePath = InstancePath;
             ModMinecraft.McInstance instance = _instance;
             int pid = _pid;
-            PackageState = "正在记录文件…";
+            SetPackageState("正在记录文件…");
             new Thread(() =>
             {
                 try
@@ -322,15 +482,19 @@ namespace PCL
                     ModLinkSync.SaveManifest(manifest, path);
                     ManifestPath = path;
                     ManifestFiles = manifest.Files.Count;
-                    PackageState = "清单已生成，准备打包…";
+                    SetPackageState("清单已生成，准备打包…");
                     RaiseChanged();
                     PreparePackage(instance);
                 }
                 catch (Exception ex)
                 {
                     Logger.Warn(ex, "联机：记录实例文件失败");
-                    PackageState = "记录文件失败：" + ex.Message;
+                    SetPackageState("记录文件失败：" + ex.Message);
                     RaiseChanged();
+                }
+                finally
+                {
+                    _recording = false;
                 }
             })
             { IsBackground = true }.Start();
@@ -348,22 +512,22 @@ namespace PCL
             if (PackagedInstances.Contains(instance.Name))
             {
                 if (string.IsNullOrEmpty(PackageState))
-                    PackageState = "已生成（未分发）";
+                    SetPackageState("已生成（未分发）");
                 RaiseChanged();
                 return;
             }
             _packaging = true;
             string instanceName = instance.Name;
-            PackageState = "正在生成联机包…";
+            SetPackageState("正在生成联机包…");
             RaiseChanged();
             new Thread(() =>
             {
                 try
                 {
                     ModBackup.BackupContext context = ModBackup.ContextFromInstance(instance);
-                    ModBackup.BackupItem item = ModBackup.CreateImportPack(context, instance, CancellationToken.None, null);
+                    ModBackup.BackupItem item = ModBackup.CreateLinkPack(context, instance, CancellationToken.None, null);
                     PackagePath = item.FilePath;
-                    PackageState = "已生成（未分发）";
+                    SetPackageState("已生成（未分发）");
                     PackagedInstances.Add(instanceName);
                     Logger.Info($"联机：已生成联机导入包 {PackagePath}（{item.Size / 1024d / 1024d:0.0} MB）");
                     // 房主只把整包放出来，不做清单对比 / 逐文件授权；成员整包下载后走常规导入
@@ -372,7 +536,7 @@ namespace PCL
                 catch (Exception ex)
                 {
                     Logger.Warn(ex, "联机：生成联机包失败");
-                    PackageState = "生成失败：" + ex.Message;
+                    SetPackageState("生成失败：" + ex.Message);
                 }
                 finally
                 {

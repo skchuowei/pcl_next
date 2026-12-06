@@ -1054,7 +1054,8 @@ namespace PCL
                                         ["name"] = pack?.Name ?? "",
                                         ["size"] = pack?.Size ?? 0,
                                         ["sha256"] = pack?.Sha256 ?? "",
-                                        ["port"] = pack?.Port ?? 0
+                                        ["port"] = pack?.Port ?? 0,
+                                        ["state"] = pack?.State ?? ""
                                     }.ToString(Formatting.None));
                                     break;
                                 case TypeJoinReport:
@@ -1321,6 +1322,33 @@ namespace PCL
             }
 
             /// <summary>
+            /// 宽松版本：房主还没开局域网时 <c>c:server_port</c> 回状态 32，这里当成「端口 0」而不是错误。
+            /// <para>
+            /// 只有 pcl-next 大厅允许「先建房、后开服」，加入者要能先进大厅等端口；
+            /// 被踢（255）仍然照常向上抛，不能把「房间已解散」也吞成 0。
+            /// </para>
+            /// </summary>
+            /// <returns>拿到有效端口返回 true；房主暂未开服返回 false，<paramref name="port"/> 为 0。</returns>
+            public bool TryGetServerPort(out ushort port)
+            {
+                try
+                {
+                    port = GetServerPort();
+                    return port > 0;
+                }
+                catch (LinkKickedException)
+                {
+                    throw;
+                }
+                catch (IOException ex)
+                {
+                    Logger.Info("联机：房主暂未提供 MC 端口（" + ex.Message + "），先当 0 处理");
+                    port = 0;
+                    return false;
+                }
+            }
+
+            /// <summary>
             /// 查询房主当前游戏槽位；房主不是 pcl-next 时不认识该类型，返回 32 → 这里返回 null。
             /// </summary>
             public GameSlotInfo GetGameInfo()
@@ -1363,7 +1391,8 @@ namespace PCL
                         Name = (string)json["name"] ?? "",
                         Size = (long?)json["size"] ?? 0,
                         Sha256 = (string)json["sha256"] ?? "",
-                        Port = (int?)json["port"] ?? 0
+                        Port = (int?)json["port"] ?? 0,
+                        State = (string)json["state"] ?? ""
                     };
                 }
                 catch (IOException)
@@ -1547,5 +1576,7 @@ namespace PCL
         public string Sha256 { get; init; } = "";
         /// <summary>房主只读直传端口。</summary>
         public int Port { get; init; }
+        /// <summary>房主侧的联机包状态文案（如「正在生成…」「生成失败：…」），用于给成员解释为什么还下不了。</summary>
+        public string State { get; init; } = "";
     }
 }

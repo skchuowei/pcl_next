@@ -363,6 +363,10 @@
             <Style TargetType="local:MyComboBox">
                 <Setter Property="OverridesDefaultStyle" Value="True" />
                 <Setter Property="SnapsToDevicePixels" Value="True" />
+                <!-- 与 MyTextBox 模板的 RowDefinition MinHeight="28" 对齐：
+                     没有最小高度时，放在 Auto 行或 VerticalAlignment=Center 的容器里，
+                     下拉框会塌到内容高度（约 17px），比 13px 文字还紧，文字直接压到边框上。 -->
+                <Setter Property="MinHeight" Value="28" />
                 <Setter Property="Foreground" Value="{DynamicResource ColorBrushBg0}" />
                 <Setter Property="Background" Value="{DynamicResource ColorBrushInput}" />
                 <Setter Property="FocusVisualStyle" Value="{x:Null}" />

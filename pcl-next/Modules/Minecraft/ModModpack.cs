@@ -34,6 +34,8 @@ namespace PCL
             public string ProjectId;
             public string VersionId;
             public string VersionName;
+            /// <summary>配置来源时使用的页面链接，便于之后重新解析或修改。</summary>
+            public string Url;
         }
 
         // 触发整合包安装的外部接口

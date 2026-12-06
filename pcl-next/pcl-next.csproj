@@ -235,14 +235,15 @@
     <PropertyGroup>
       <_PclBuildInfoFile>$(IntermediateOutputPath)PclBuildInfo.g.cs</_PclBuildInfoFile>
       <!--
-        缓存文件固定放在 obj\pcl-build.small（不带配置层），与 Directory.Build.props 的
-        PclBuildCacheFile 必须完全一致，否则求值期读的和这里写的不是同一个文件。
+        缓存文件路径由 Directory.Build.props 的 PclBuildCacheFile 统一给出（pcl-next\.build-cache\pcl-build.small），
+        这里不再手写第二份路径，避免求值期读的和构建结束时写的不是同一个文件。
+        放在 obj 外：dotnet clean / 清理 obj 不会把构建号计数缓存一起删掉（2026-12-05）。
         顺带在这里刷新缓存：IDE 里直接编译（没走 Build.ps1、也没装钩子）时，
         本次目录名可能仍用旧值，但下一次就正确了，不会长期缺段。
       -->
-      <_PclBuildCacheFile>$(MSBuildProjectDirectory)\obj\pcl-build.small</_PclBuildCacheFile>
+      <_PclBuildCacheFile>$(PclBuildCacheFile)</_PclBuildCacheFile>
     </PropertyGroup>
-    <Exec Command="&quot;$(PclPowerShell)&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\scripts\Get-BuildSmallVersion.ps1&quot; -RepoRoot &quot;$(MSBuildProjectDirectory)\..&quot; -OutFile &quot;$(_PclBuildInfoFile)&quot; -CacheFile &quot;$(_PclBuildCacheFile)&quot;" IgnoreExitCode="false" StandardOutputImportance="low" StandardErrorImportance="low" />
+    <Exec Command="&quot;$(PclPowerShell)&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\scripts\Get-BuildSmallVersion.ps1&quot; -RepoRoot &quot;$(MSBuildProjectDirectory)\..&quot; -OutFile &quot;$(_PclBuildInfoFile)&quot; -CacheFile &quot;$(_PclBuildCacheFile)&quot; -UseSmall &quot;$(PclBuildSmall)&quot;" IgnoreExitCode="false" StandardOutputImportance="low" StandardErrorImportance="low" />
     <ItemGroup>
       <Compile Include="$(_PclBuildInfoFile)" Condition="Exists('$(_PclBuildInfoFile)')" />
     </ItemGroup>
@@ -253,7 +254,7 @@
     改它会导致图片等资源全部加载失败。版本名读产物自身的 FileVersion，构建号读 git，
     两者都不需要额外维护。规则见《分支与发布规范》§5.2.1 / §5.3。
   -->
-  <Target Name="PclVersionedArtifact" AfterTargets="Build">
+  <Target Name="PclVersionedArtifact" AfterTargets="Build" Condition="'$(MSBuildProjectName)' == 'pcl-next'">
     <!--
       C# 工程里 $(TargetPath) 指向托管程序集 pcl-next.dll（VB 工程才指向 .exe），
       真正的可执行入口是 apphost $(TargetDir)$(AssemblyName).exe，必须显式拼出来，
@@ -266,7 +267,7 @@
   </Target>
   <!--
     构建号「每次编译 +0.01」（2026-11-14 用户裁决，规则见《分支与发布规范》§5.2.1）：
-    构建**成功结束后**把本机累计编译次数加 1 并写回 obj\pcl-build.seq / pcl-build.small，
+    构建**成功结束后**把本机累计编译次数加 1 并写回 .build-cache\pcl-build.seq / pcl-build.small，
     下一次编译换用下一个编号，同一提交下反复编译不再共用同一个 M.mm。
 
     为什么放在「结束」而不是「开始」：
@@ -279,7 +280,7 @@
     且发布号要回到纯提交语义（与 tag 对齐）；Directory.Build.props 检测到 PublishProfile 时
     也会自动置 PclNoBump=true。
   -->
-  <Target Name="PclBuildSeqBump" AfterTargets="PclVersionedArtifact" Condition="'$(PclNoBump)' != 'true'">
-    <Exec Command="&quot;$(PclPowerShell)&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\scripts\Get-BuildSmallVersion.ps1&quot; -RepoRoot &quot;$(MSBuildProjectDirectory)\..&quot; -BumpSeq" IgnoreExitCode="false" StandardOutputImportance="low" StandardErrorImportance="low" />
+  <Target Name="PclBuildSeqBump" AfterTargets="PclVersionedArtifact" Condition="'$(MSBuildProjectName)' == 'pcl-next' And '$(PclNoBump)' != 'true'">
+    <Exec Command="&quot;$(PclPowerShell)&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\scripts\Get-BuildSmallVersion.ps1&quot; -RepoRoot &quot;$(MSBuildProjectDirectory)\..&quot; -BumpSeq -CacheFile &quot;$(PclBuildCacheFile)&quot; -UseSmall &quot;$(PclBuildSmall)&quot;" IgnoreExitCode="false" StandardOutputImportance="low" StandardErrorImportance="low" />
   </Target>
 </Project>

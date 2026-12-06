@@ -144,9 +144,16 @@ namespace PCL
 
         /// <summary>本次建房已经自动重启过几次联机模块。</summary>
         private static int _restartCount;
+        /// <summary>成员侧补查房主 MC 端口是否正在执行（避免大厅 0.5 秒刷新叠出多个查询）。</summary>
+        private static bool _portRefreshBusy;
+        private static DateTime _portRefreshAt = DateTime.MinValue;
 
         /// <summary>PCL2-CE 协议（Scaffolding）：房主侧服务实例。</summary>
         private static ModLinkScaffold.Server _scaffoldServer;
+        /// <summary>房主侧最近一次登记的联机包元信息（用于只改状态文案时保留可下载字段）。</summary>
+        private static LinkPackInfo _lastPack;
+        /// <summary>加入侧：联机包下载用过的 overlay 端口转发（远端端口 → 本地端口）。</summary>
+        private static readonly Dictionary<int, int> _packForwardPorts = new Dictionary<int, int>();
         /// <summary>PCL2-CE 协议（Scaffolding）：加入侧客户端实例。</summary>
         private static ModLinkScaffold.Client _scaffoldClient;
 
@@ -235,8 +242,9 @@ namespace PCL
 
         /// <summary>创建房间（本机作为房主）。</summary>
         /// <remarks>
-        /// 不再要求先知道 MC 端口：房间与游戏实例解耦，建房成功后再去启动游戏、
+        /// 仅 <b>pcl-next 自研大厅</b> 可以先建房后开服：房间与游戏实例解耦，建房成功后再去启动游戏、
         /// 由 <see cref="PublishGamePort"/> 把探测到的端口统一发布给成员。
+        /// 互通大厅（PCL2-CE / 陶瓦）必须自带端口，走 <see cref="CreateAsync"/>。
         /// </remarks>
         public static Task CreateRoomAsync()
         {
@@ -287,26 +295,81 @@ namespace PCL
         }
 
         /// <summary>房主侧：把联机包元信息登记到协议服务，成员即可看到「可下载」。</summary>
-        public static void PublishHostPackageInfo(string name, long size, string sha256, int port)
+        /// <param name="state">可选的状态文案（未就绪原因），成员侧会把它显示出来，方便远程定位房主侧卡在哪。</param>
+        public static void PublishHostPackageInfo(string name, long size, string sha256, int port, string state = "")
         {
             if (!IsHost)
                 return;
             try
             {
-                _scaffoldServer?.SetPackInfo(new LinkPackInfo
+                _lastPack = new LinkPackInfo
                 {
                     Available = !string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(sha256) && port > 0,
                     Name = name ?? "",
                     Size = size,
                     Sha256 = sha256 ?? "",
-                    Port = port
-                });
+                    Port = port,
+                    State = state ?? ""
+                };
+                _scaffoldServer?.SetPackInfo(_lastPack);
             }
             catch (Exception ex)
             {
                 Logger.Warn(ex, "联机：登记联机包元信息失败");
             }
             RaiseChanged();
+        }
+
+        /// <summary>
+        /// 房主侧：只更新联机包的状态文案（不动可下载元信息），成员侧能因此看到「正在生成 / 生成失败：…」。
+        /// 房主侧打包流程没有日志可查时，这条文案就是唯一能远程传递的线索。
+        /// </summary>
+        public static void PublishHostPackState(string state)
+        {
+            if (!IsHost)
+                return;
+            LinkPackInfo last = _lastPack;
+            _lastPack = new LinkPackInfo
+            {
+                Available = last?.Available ?? false,
+                Name = last?.Name ?? "",
+                Size = last?.Size ?? 0,
+                Sha256 = last?.Sha256 ?? "",
+                Port = last?.Port ?? 0,
+                State = state ?? ""
+            };
+            try
+            {
+                _scaffoldServer?.SetPackInfo(_lastPack);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "联机：更新联机包状态失败");
+            }
+        }
+
+        /// <summary>
+        /// 加入侧：为下载联机包补一条 overlay 端口转发，返回可以直接连的本地地址。
+        /// <para>
+        /// EasyTier 用的是 <c>--no-tun</c>，本机没有 overlay 路由，直连 10.x 的 25566 会一直超时；
+        /// 协议端口与 MC 端口都是靠 <c>port-forward</c> 转出来的，联机包直传口也必须照做。
+        /// </para>
+        /// </summary>
+        public static async Task<string> EnsureHostPackEndpointAsync(int remotePort, CancellationToken ct)
+        {
+            string ip = HostOverlayIp;
+            if (string.IsNullOrEmpty(ip))
+                throw new Exception("还没有连上房主，拿不到 overlay 地址");
+            lock (_packForwardPorts)
+            {
+                if (_packForwardPorts.TryGetValue(remotePort, out int cached))
+                    return "127.0.0.1:" + cached;
+            }
+            int local = ModLinkEasyTier.FindFreePort();
+            await ModLinkEasyTier.AddPortForwardAsync(_rpcPort, "tcp", local, ip, remotePort, ct).ConfigureAwait(false);
+            lock (_packForwardPorts)
+                _packForwardPorts[remotePort] = local;
+            return "127.0.0.1:" + local;
         }
 
         /// <summary>加入侧：向房主询问联机包元信息；房主不是 pcl-next 时返回 null。</summary>
@@ -410,6 +473,8 @@ namespace PCL
             // 客人是 5 秒一次轮询的，直接关服务只会让它们看到连接错误，界面上延迟还可能是正常的。
             ModLinkScaffold.Server closingServer = _scaffoldServer;
             _scaffoldServer = null;
+            _lastPack = null;
+            lock (_packForwardPorts) _packForwardPorts.Clear();
             bool notifyGuests = closingServer is not null && CurrentRole == Role.Host && closingServer.GuestCount > 0;
             if (notifyGuests)
                 closingServer.NotifyRoomClosed("房主已关闭房间，房间已解散");
@@ -880,12 +945,18 @@ namespace PCL
                             throw;
                     }
                 }
-                ushort mcPort = _scaffoldClient.GetServerPort();
-                if (mcPort == 0)
-                    throw new Exception("房主没有给出有效的服务器端口");
+                // pcl-next 允许「先建房、后开服」：房主此刻没开局域网时 c:server_port 回 32，
+                // 加入者不能因此整个加入失败，先以端口 0 进大厅，等房主开放后自动补上。
+                // PCL2-CE / 陶瓦 的码里必须带端口，没有端口就是真错误。
+                bool pclNextRoom = _target.Kind == LobbyKind.PclNext;
+                ushort mcPort = _scaffoldClient.TryGetServerPort(out ushort reportedPort) ? reportedPort : (ushort)0;
+                if (mcPort == 0 && !pclNextRoom)
+                    throw new Exception("房主没有给出有效的服务器端口（PCL2-CE / 陶瓦 大厅建房时必须先开局域网，请让房主开放后重发邀请码）");
                 HostServerPort = mcPort;
                 GamePort = mcPort;
-                GamePortSource = "协议";
+                GamePortSource = mcPort > 0 ? "协议" : "";
+                if (mcPort == 0)
+                    SetStatus("房主还没开局域网：已先进入大厅，房主开放后会自动补上端口");
                 PCL.Core.Link.PclLinkScaffoldClient.GateInfo gate = _scaffoldClient.GetGate();
                 if (gate is not null && gate.Port > 0 && !string.IsNullOrEmpty(gate.Ticket))
                 {
@@ -899,9 +970,13 @@ namespace PCL
                 else
                 {
                     // 未启用网关（老房间 / 其他大厅）：沿用直接转发
-                    SetStatus($"房主服务器端口为 {mcPort}，正在建立游戏端口转发…");
-                    await ModLinkEasyTier.AddPortForwardAsync(_rpcPort, "tcp", LocalJoinPort, host.Value.Ip, mcPort, ct).ConfigureAwait(false);
-                    await ModLinkEasyTier.AddPortForwardAnyAsync(_rpcPort, "udp", LocalJoinPort, host.Value.Ip, mcPort, ct).ConfigureAwait(false);
+                    if (mcPort > 0)
+                    {
+                        SetStatus($"房主服务器端口为 {mcPort}，正在建立游戏端口转发…");
+                        await ModLinkEasyTier.AddPortForwardAsync(_rpcPort, "tcp", LocalJoinPort, host.Value.Ip, mcPort, ct).ConfigureAwait(false);
+                        await ModLinkEasyTier.AddPortForwardAnyAsync(_rpcPort, "udp", LocalJoinPort, host.Value.Ip, mcPort, ct).ConfigureAwait(false);
+                    }
+                    // 端口为 0 时先不建转发，等 RefreshHostServerPortAsync 拿到端口再补
                 }
             }
             catch
@@ -910,9 +985,66 @@ namespace PCL
                 throw;
             }
             MarkReady();
-            SetStatus($"已加入房间（{_target.KindName}，房主 MC 端口 {HostServerPort}）。在游戏里连接 127.0.0.1:{LocalJoinPort} 即可进入房主的服务器。");
+            SetStatus(HostServerPort > 0
+                ? $"已加入房间（{_target.KindName}，房主 MC 端口 {HostServerPort}）。在游戏里连接 127.0.0.1:{LocalJoinPort} 即可进入房主的服务器。"
+                : $"已加入房间（{_target.KindName}）。房主还没开局域网，开放后这里会自动拿到端口。");
             RefreshJoinerPlayers();
             StartRoomTick(ct, false);
+        }
+
+        /// <summary>
+        /// 成员侧：房主还没开局域网时周期性补问 <c>c:server_port</c>。
+        /// <para>
+        /// pcl-next 允许「先建房、后开服」，加入时拿到 0 不算失败；房主开放局域网后这里补到端口，
+        /// 需要直连时顺手补上游戏端口转发，大厅卡片随之从「等待房主开局域网」变成可连接。
+        /// </para>
+        /// </summary>
+        public static async Task RefreshHostServerPortAsync()
+        {
+            if (CurrentRole != Role.Joiner || _target is null || _target.Kind != LobbyKind.PclNext)
+                return;
+            if (GamePort > 0 || _scaffoldClient is null || _rpcPort <= 0)
+                return;
+            if (_portRefreshBusy || (DateTime.UtcNow - _portRefreshAt).TotalSeconds < 3)
+                return;
+            _portRefreshBusy = true;
+            _portRefreshAt = DateTime.UtcNow;
+            try
+            {
+                if (!_scaffoldClient.TryGetServerPort(out ushort port) || port == 0)
+                    return;
+                HostServerPort = port;
+                GamePort = port;
+                GamePortSource = "协议";
+                string ip = HostOverlayIp;
+                if (_gateClient is null && !string.IsNullOrEmpty(ip))
+                {
+                    try
+                    {
+                        await ModLinkEasyTier.AddPortForwardAsync(_rpcPort, "tcp", LocalJoinPort, ip, port, CancellationToken.None).ConfigureAwait(false);
+                        await ModLinkEasyTier.AddPortForwardAnyAsync(_rpcPort, "udp", LocalJoinPort, ip, port, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Warn(ex, "联机：补建游戏端口转发失败");
+                    }
+                }
+                Logger.Info($"联机：房主已开局域网，补到 MC 端口 {port}");
+                SetStatus($"房主已开局域网（端口 {port}）。在游戏里连接 127.0.0.1:{LocalJoinPort} 即可进入。");
+                RaiseChanged();
+            }
+            catch (LinkKickedException)
+            {
+                // 房间解散 / 被踢由心跳统一处理，这里不再重复报
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "联机：补查房主 MC 端口失败");
+            }
+            finally
+            {
+                _portRefreshBusy = false;
+            }
         }
 
         private static async Task<(string Ip, int ScaffoldPort)?> WaitForHostAsync(int timeoutSeconds, CancellationToken ct, string hostnamePrefix = null)
@@ -1125,6 +1257,8 @@ namespace PCL
         {
             ModLinkScaffold.Server server = _scaffoldServer;
             _scaffoldServer = null;
+            _lastPack = null;
+            lock (_packForwardPorts) _packForwardPorts.Clear();
             if (server is not null)
             {
                 try { server.Dispose(); } catch { /* 忽略 */ }

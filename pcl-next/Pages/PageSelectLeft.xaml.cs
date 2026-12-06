@@ -26,6 +26,7 @@ namespace PCL
             // 勾选状态不刷新、右侧版本列表也跟着不动（2026-11-11 修复）。
             PageSelectLeft_Initialized(this, EventArgs.Empty);
             ModServerRegistry.RootsChanged += () => { if (ModMain.FrmSelectLeft is not null) ModBase.RunInUiWait(McFolderListUI); };
+            IsVisibleChanged += (_, _) => { if (IsVisible) ModBase.RunInUiWait(McFolderListUI); };
         }
 
         private void PageSelectLeft_Initialized(object sender, EventArgs e)
@@ -39,7 +40,7 @@ namespace PCL
                 McFolderListUI(); // 若已经执行完成，触发首次加载
             IsFirstLoad = false;
         }
-        private void McFolderListUI()
+        public void McFolderListUI()
         {
             try
             {
@@ -47,7 +48,9 @@ namespace PCL
                 // 确认数据有变化
                 var serverRoots = ModServerRegistry.GetRoots().ToList();
                 var serverSignature = serverRoots.Select(r => $"{r.Name}>{r.Path}").Join("|");
-                if (McFolderListLast is not null && McFolderListLast.SequenceEqual(ModMinecraft.McFolderList) && _lastServerSignature == serverSignature)
+                var browsingSignature = ModServerRegistry.BrowsingRoot?.Path ?? "";
+                if (McFolderListLast is not null && McFolderListLast.SequenceEqual(ModMinecraft.McFolderList)
+                    && _lastServerSignature == serverSignature && _lastBrowsingSignature == browsingSignature)
                 {
                     bool IsEqual = true;
                     for (int i = 0, loopTo = McFolderListLast.Count - 1; i <= loopTo; i++)
@@ -63,6 +66,7 @@ namespace PCL
                 }
                 McFolderListLast = ModMinecraft.McFolderList;
                 _lastServerSignature = serverSignature;
+                _lastBrowsingSignature = browsingSignature;
 
                 // 创建 UI
                 ModMain.FrmSelectLeft.PanList.Children.Clear();
@@ -219,7 +223,7 @@ namespace PCL
                             ContextMenu = menu,
                             Tag = root,
                             LogoScale = 0.85d,
-                            Logo = "M4 4h16v5H4z M4 15h16v5H4z M7 6.5h2 M7 17.5h2"
+                            Logo = "lucide:server"
                         };
                         item.Changed += (_, __) => Folder_Change((MyListItem)_, (ModBase.RouteEventArgs)__);
                         var btn = new MyIconButton { Logo = ModBase.Logo.IconButtonSetup, LogoScale = 1.1d };
@@ -277,7 +281,7 @@ namespace PCL
                     Height = 34d,
                     ToolTip = "将一个已有的服务器根目录添加到「服务器」分组",
                     LogoScale = 0.9d,
-                    Logo = "M4 4h16v5H4z M4 15h16v5H4z M7 6.5h2 M7 17.5h2"
+                    Logo = "lucide:server"
                 };
                 ModMain.FrmSelectLeft.PanList.Children.Add(ItemAddServer);
                 ItemAddServer.Click += (_, __) => AddServerRoot();
@@ -356,6 +360,7 @@ namespace PCL
 
         private List<ModMinecraft.McFolder> McFolderListLast;
         private string _lastServerSignature = "";
+        private string _lastBrowsingSignature = "";
 
         // 添加游戏文件夹
         public void Add_Click()

@@ -1024,7 +1024,28 @@ pause";
             // 安装
             // 版本 json 的字段顺序与「追加 liteloader 库」规则已迁至 C#
             // 输出 Json 文件，同时会新建该文件夹
-            Loaders.Add(new ModLoader.LoaderTask<string, string>("安装 LiteLoader", (Task) => { try { string VersionName = DownloadInfo.Inherit + Download.LiteLoaderProfile.InstanceSuffix; string VersionFolder = McFolder + @"versions\" + VersionName + @"\"; string Json = Download.LiteLoaderProfile.BuildVersionJson(DownloadInfo.JsonToken?.ToString() ?? "", DownloadInfo.Inherit, DownloadInfo.ReleaseTime); FileUtils.Write(VersionFolder + VersionName + ".json", Json); } catch (Exception ex) { throw new Exception("安装新 LiteLoader 版本失败", ex); } }) { ProgressWeight = 1d });
+            Loaders.Add(new ModLoader.LoaderTask<string, string>("安装 LiteLoader", (Task) =>
+            {
+                try
+                {
+                    // 没有列表条目就拿不到 tweakClass / libraries，硬装只会生成一份启动不了的版本配置。
+                    // 正常入口在安装页已做非空校验，这里兜住修改安装 / 整合包等旁路。
+                    if (DownloadInfo is null)
+                        throw new InvalidOperationException("缺少 LiteLoader 版本条目信息，无法生成版本配置");
+
+                    string VersionName = DownloadInfo.Inherit + Download.LiteLoaderProfile.InstanceSuffix;
+                    string VersionFolder = McFolder + @"versions\" + VersionName + @"\";
+                    string Json = Download.LiteLoaderProfile.BuildVersionJson(
+                        DownloadInfo.JsonToken?.ToString() ?? "",
+                        DownloadInfo.Inherit,
+                        DownloadInfo.ReleaseTime);
+                    FileUtils.Write(VersionFolder + VersionName + ".json", Json);
+                }
+                catch (Exception ex)
+                {
+                    throw new Exception("安装新 LiteLoader 版本失败", ex);
+                }
+            }) { ProgressWeight = 1d });
 
             return Loaders;
         }
@@ -2231,6 +2252,14 @@ pause";
             string NeoForgeVersion = Request.Components.ModLoaderVersions.ContainsKey(ModLoaders.NeoForge) ? Request.Components.ModLoaderVersions[ModLoaders.NeoForge] : null;
             string LiteLoaderVersion = Request.Components.ModLoaderVersions.ContainsKey(ModLoaders.LiteLoader) ? Request.Components.ModLoaderVersions[ModLoaders.LiteLoader] : null;
             string FabricVersion = Request.Components.ModLoaderVersions.ContainsKey(ModLoaders.Fabric) ? Request.Components.ModLoaderVersions[ModLoaders.Fabric] : null;
+
+            // 空串不是「已选择」：早期安装页用 "" 表示没选 LiteLoader，字典里因此留下空串键，
+            // 计划层照样加出 LiteLoader 步骤，装配时却拿不到 LiteLoaderEntry（空引用失败）。
+            // 这里统一把空白版本串收敛为 null，计划与目录推导才能和「未选择」保持一致。
+            if (string.IsNullOrWhiteSpace(ForgeVersion)) ForgeVersion = null;
+            if (string.IsNullOrWhiteSpace(NeoForgeVersion)) NeoForgeVersion = null;
+            if (string.IsNullOrWhiteSpace(LiteLoaderVersion)) LiteLoaderVersion = null;
+            if (string.IsNullOrWhiteSpace(FabricVersion)) FabricVersion = null;
 
             var Layout = Download.InstallLayout.Create(new Download.InstallLayoutRequest
             {

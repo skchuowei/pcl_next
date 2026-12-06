@@ -1,0 +1,45 @@
+<local:MyPageLeft x:Class="PCL.PageServerLeft"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:PCL"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             mc:Ignorable="d" x:Name="PanBack" Width="170" AnimatedControl="PanItem">
+    <local:MyScrollViewer PanningMode="VerticalOnly" HorizontalScrollBarVisibility="Disabled"
+                          VerticalScrollBarVisibility="Auto" Style="{StaticResource ScrollViewerFullMargin}">
+        <StackPanel Name="PanItem" Margin="0,12,0,0">
+            <TextBlock x:Name="LabName" Text="服务器" Margin="13,2,5,4" Opacity="0.6" FontSize="12"
+                       TextTrimming="CharacterEllipsis" />
+
+            <local:MyListItem x:Name="NavStart" Title="启动服务器" Type="RadioBox"
+                              Height="36" IsScaleAnimationEnabled="False" MinPaddingRight="35"
+                              FontSize="13" LogoScale="0.9"
+                              Logo="lucide:play" />
+            <local:MyListItem x:Name="NavWorld" Title="当前世界" Type="RadioBox"
+                              Height="36" IsScaleAnimationEnabled="False" MinPaddingRight="35"
+                              FontSize="13" LogoScale="0.9"
+                              Logo="lucide:globe" />
+            <local:MyListItem x:Name="NavUptime" Title="运行时间" Type="RadioBox"
+                              Height="36" IsScaleAnimationEnabled="False" MinPaddingRight="35"
+                              FontSize="13" LogoScale="0.9"
+                              Logo="lucide:clock" />
+            <local:MyListItem x:Name="NavSettings" Title="服务器设置" Type="RadioBox"
+                              Height="36" IsScaleAnimationEnabled="False" MinPaddingRight="35"
+                              FontSize="13" LogoScale="0.9"
+                              Logo="lucide:sliders" />
+            <local:MyListItem x:Name="NavPlugins" Title="插件 / Mod" Type="RadioBox"
+                              Height="36" IsScaleAnimationEnabled="False" MinPaddingRight="35"
+                              FontSize="13" LogoScale="0.9"
+                              Logo="lucide:puzzle" />
+            <local:MyListItem x:Name="NavLog" Title="日志" Type="RadioBox"
+                              Height="36" IsScaleAnimationEnabled="False" MinPaddingRight="35"
+                              FontSize="13" LogoScale="0.9"
+                              Logo="lucide:file-text" />
+
+            <local:MyListItem x:Name="ItemBack" Title="返回实例选择" Type="Clickable"
+                              Height="36" IsScaleAnimationEnabled="False" MinPaddingRight="35"
+                              Margin="0,20,0,0" FontSize="13" LogoScale="0.9"
+                              Logo="lucide:arrow-left" />
+        </StackPanel>
+    </local:MyScrollViewer>
+</local:MyPageLeft>

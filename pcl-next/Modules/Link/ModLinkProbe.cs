@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -52,6 +54,19 @@ namespace PCL
             new Regex(@"Opening LAN on port (\d{2,5})", RegexOptions.Compiled | RegexOptions.IgnoreCase)
         };
 
+        /// <summary>
+        /// 「世界已经起来了」的日志证据。进程端口这条路不可靠——MC 主菜单、部分加载器 / Mod
+        /// 也会监听端口（实测主菜单就能有个 5xxxx 的监听口），照单全收会在刚启动游戏、
+        /// 还没进世界时就弹「检测到局域网已开放」。所以进程端口只在看到过这些行之后才采信。
+        /// </summary>
+        private static readonly Regex[] WorldLoadedPatterns =
+        {
+            new Regex(@"Starting integrated minecraft server", RegexOptions.Compiled | RegexOptions.IgnoreCase),
+            new Regex(@"Preparing start region for dimension", RegexOptions.Compiled | RegexOptions.IgnoreCase),
+            new Regex(@"Started serving on", RegexOptions.Compiled | RegexOptions.IgnoreCase),
+            new Regex(@"Local game hosted on port", RegexOptions.Compiled | RegexOptions.IgnoreCase)
+        };
+
         #endregion
 
         #region 状态
@@ -62,6 +77,8 @@ namespace PCL
         private static int _sourceOffset = -1;
         private static string _partialLine = "";
         private static int _lastPort;
+        /// <summary>本次盯梢以来日志里出现过「世界已启动」的证据；进程端口探测只在它为真时才采信。</summary>
+        private static bool _worldLoaded;
         private static readonly object _lock = new object();
 
         /// <summary>当前是否正在探测。</summary>
@@ -108,7 +125,11 @@ namespace PCL
                 _sourceOffset = -1;
                 _partialLine = "";
                 _lastPort = 0;
+                _worldLoaded = false;
             }
+            // 先看一眼本次启动的日志尾巴：如果游戏在我们开始盯之前就已经进了世界 / 开了局域网，
+            // 也要允许后面的进程端口兜底（否则会永远等不到端口）。
+            _worldLoaded = HasWorldLoadedInTail(instanceDir);
             Logger.Info($"联机：开始探测局域网端口（PID {pid}，{instanceDir}）");
             _ = Task.Run(() => LoopAsync(cts.Token, exclude, onPort));
         }
@@ -125,6 +146,7 @@ namespace PCL
                 _instanceDir = "";
                 _sourceOffset = -1;
                 _partialLine = "";
+                _worldLoaded = false;
             }
             if (cts is null)
                 return;
@@ -150,6 +172,91 @@ namespace PCL
             return 0;
         }
 
+        /// <summary>
+        /// 这个端口上是不是真的跑着一个 Minecraft 服务端（发 Status 握手验证）。
+        /// 手动填端口、点「自动检查」时都用它把关，避免把随便一个数字当成局域网端口。
+        /// </summary>
+        public static bool IsMinecraftServer(int port)
+        {
+            if (port < 1 || port > 65535)
+                return false;
+            return LooksLikeMinecraftServer(port);
+        }
+
+        /// <summary>
+        /// 一次性探测当前游戏的局域网端口（给「自动检查」按钮用，不依赖后台盯梢是否正在跑）。
+        /// 先读 latest.log 尾部的开服行，再枚举游戏进程监听口，两者都必须通过 MC 协议校验。
+        /// </summary>
+        /// <param name="instanceDir">游戏实例的内容目录（找 logs\latest.log）。</param>
+        /// <param name="pid">游戏进程 PID；0 表示不知道，只走日志。</param>
+        /// <param name="excludePorts">要排除的本机保留端口。</param>
+        /// <param name="source">命中时返回来源文案（日志 / 进程端口）。</param>
+        /// <returns>端口；0 表示没找到。</returns>
+        public static int DetectNow(string instanceDir, int pid, IEnumerable<int> excludePorts, out string source)
+        {
+            source = "";
+            HashSet<int> exclude = new HashSet<int>();
+            if (excludePorts is not null)
+            {
+                foreach (int port in excludePorts)
+                {
+                    if (port > 0)
+                        exclude.Add(port);
+                }
+            }
+            int fromLog = ReadPortFromLogTail(instanceDir);
+            if (fromLog > 0 && IsMinecraftServer(fromLog))
+            {
+                source = SourceLog;
+                return fromLog;
+            }
+            if (pid > 0)
+            {
+                foreach (int port in ListenPortsOf(pid).OrderByDescending(p => p))
+                {
+                    if (port < 1024 || exclude.Contains(port))
+                        continue;
+                    if (IsMinecraftServer(port))
+                    {
+                        source = SourceProcess;
+                        return port;
+                    }
+                }
+            }
+            return 0;
+        }
+
+        /// <summary>扫 latest.log 尾部 256 KB，取最后一条「开局域网」行里的端口（不做增量，供一次性检查）。</summary>
+        private static int ReadPortFromLogTail(string instanceDir)
+        {
+            if (string.IsNullOrWhiteSpace(instanceDir))
+                return 0;
+            string logPath = Path.Combine(instanceDir, "logs", "latest.log");
+            try
+            {
+                if (!File.Exists(logPath))
+                    return 0;
+                using FileStream stream = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                long start = Math.Max(0, stream.Length - 256 * 1024);
+                stream.Seek(start, SeekOrigin.Begin);
+                using StreamReader reader = new StreamReader(stream, Encoding.UTF8);
+                int last = 0;
+                string line;
+                while ((line = reader.ReadLine()) is not null)
+                {
+                    int parsed = ParseLogPort(line);
+                    if (parsed > 0)
+                        last = parsed; // 换世界会重新开服，取最新一条
+                }
+                return last;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "联机：读取游戏日志尾部失败");
+                return 0;
+            }
+        }
+
         #endregion
 
         #region 探测循环
@@ -166,7 +273,7 @@ namespace PCL
                         return;
                     int port = ReadPortFromLog();
                     string source = SourceLog;
-                    if (port <= 0 && tick % ProcessProbeEvery == 0)
+                    if (port <= 0 && tick % ProcessProbeEvery == 0 && IsWorldLoaded())
                     {
                         port = ReadPortFromProcess(exclude);
                         source = SourceProcess;
@@ -204,6 +311,58 @@ namespace PCL
             }
             catch
             {
+                return false;
+            }
+        }
+
+        private static bool IsWorldLoaded()
+        {
+            lock (_lock)
+                return _worldLoaded;
+        }
+
+        /// <summary>判断一行日志是否说明「世界已经起来了」（进世界 / 开局域网 / 集成服务器启动）。</summary>
+        private static bool IsWorldLoadedLine(string line)
+        {
+            if (string.IsNullOrEmpty(line))
+                return false;
+            foreach (Regex pattern in WorldLoadedPatterns)
+            {
+                if (pattern.IsMatch(line))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// 扫一遍本次启动的 latest.log 尾部，看世界是不是在开始盯梢之前就已经起来了。
+        /// 只读最后 256 KB：latest.log 是本次启动新写的，不会掺上一局的行。
+        /// </summary>
+        private static bool HasWorldLoadedInTail(string instanceDir)
+        {
+            if (string.IsNullOrWhiteSpace(instanceDir))
+                return false;
+            string logPath = Path.Combine(instanceDir, "logs", "latest.log");
+            try
+            {
+                if (!File.Exists(logPath))
+                    return false;
+                using FileStream stream = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                long start = Math.Max(0, stream.Length - 256 * 1024);
+                stream.Seek(start, SeekOrigin.Begin);
+                using StreamReader reader = new StreamReader(stream, Encoding.UTF8);
+                string line;
+                bool found = false;
+                while ((line = reader.ReadLine()) is not null)
+                {
+                    if (IsWorldLoadedLine(line))
+                        found = true; // 继续读完也要保持结果，这里只关心「有没有」
+                }
+                return found;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "联机：扫描游戏日志尾部失败");
                 return false;
             }
         }
@@ -252,6 +411,11 @@ namespace PCL
                 int port = 0;
                 for (int i = 0; i < lines.Length - 1; i++)
                 {
+                    if (IsWorldLoadedLine(lines[i]))
+                    {
+                        lock (_lock)
+                            _worldLoaded = true;
+                    }
                     int parsed = ParseLogPort(lines[i]);
                     if (parsed > 0)
                         port = parsed; // 取最新一条：换世界会重新开服
@@ -277,15 +441,88 @@ namespace PCL
             if (pid <= 0)
                 return 0;
             int[] ports = ListenPortsOf(pid);
-            int best = 0;
-            foreach (int port in ports)
+            // 从大到小试：MC 开局域网用随机高位端口。每轮多监听口里只认「会说 Minecraft 协议」的，
+            // 避免把加载器 / Mod（语音、统计等）开的监听口当成局域网端口。
+            foreach (int port in ports.OrderByDescending(p => p))
             {
                 if (port < 1024 || exclude.Contains(port))
                     continue;
-                if (port > best)
-                    best = port;
+                if (LooksLikeMinecraftServer(port))
+                    return port;
             }
-            return best;
+            return 0;
+        }
+
+        /// <summary>
+        /// 发一个 MC Status 握手（next state = status），看对方回不回 JSON。
+        /// 只用来分辨「这个监听口到底是不是 Minecraft 服务端」，超时 / 拒绝连接都当否。
+        /// </summary>
+        private static bool LooksLikeMinecraftServer(int port)
+        {
+            try
+            {
+                using (var client = new TcpClient())
+                {
+                    Task connect = client.ConnectAsync("127.0.0.1", port);
+                    if (!connect.Wait(700) || !client.Connected)
+                        return false;
+                    using NetworkStream stream = client.GetStream();
+                    stream.ReadTimeout = 900;
+                    stream.WriteTimeout = 700;
+
+                    // 包体：id 0（Handshake）、协议版本 0、地址、端口、下一状态 1（status）
+                    using (var body = new MemoryStream())
+                    {
+                        WriteVarInt(body, 0);
+                        WriteVarInt(body, 0);
+                        WriteVarInt(body, "127.0.0.1".Length);
+                        byte[] host = Encoding.ASCII.GetBytes("127.0.0.1");
+                        body.Write(host, 0, host.Length);
+                        body.WriteByte((byte)(port >> 8));
+                        body.WriteByte((byte)(port & 0xFF));
+                        WriteVarInt(body, 1);
+                        using (var packet = new MemoryStream())
+                        {
+                            WriteVarInt(packet, (int)body.Length);
+                            body.Position = 0;
+                            body.CopyTo(packet);
+                            byte[] bytes = packet.ToArray();
+                            stream.Write(bytes, 0, bytes.Length);
+                        }
+                    }
+
+                    // 紧接着发 Status Request（空包体）
+                    using (var request = new MemoryStream())
+                    {
+                        WriteVarInt(request, 1); // 总长度
+                        WriteVarInt(request, 0); // 包 id
+                        byte[] bytes = request.ToArray();
+                        stream.Write(bytes, 0, bytes.Length);
+                    }
+                    stream.Flush();
+
+                    byte[] buffer = new byte[512];
+                    int read = stream.Read(buffer, 0, buffer.Length);
+                    if (read <= 0)
+                        return false;
+                    // 响应是 [长度][包 id][JSON 字符串]，JSON 以 '{' 开头
+                    return Encoding.UTF8.GetString(buffer, 0, read).Contains("{");
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static void WriteVarInt(Stream stream, int value)
+        {
+            while ((value & ~0x7F) != 0)
+            {
+                stream.WriteByte((byte)((value & 0x7F) | 0x80));
+                value = (int)((uint)value >> 7);
+            }
+            stream.WriteByte((byte)value);
         }
 
         #endregion

@@ -15,6 +15,7 @@
                     <ContentControl x:Name="PanModpack" Margin="0,0,0,10" Visibility="Collapsed" />
                     <WrapPanel x:Name="PanModpackUpdate" Margin="0,0,0,10" Visibility="Collapsed">
                         <local:MyButton x:Name="BtnModpackUpdate" Text="检查整合包更新" MinWidth="140" Height="35" Padding="13,0" Margin="0,0,20,0" ToolTip="按安装时保存的 CurseForge / Modrinth 来源查询最新版本，并更新当前实例。" />
+                        <local:MyButton x:Name="BtnModpackSource" Text="更改数据源" MinWidth="110" Height="35" Padding="13,0" Margin="0,0,20,0" Visibility="Collapsed" ToolTip="重新粘贴 CurseForge / Modrinth 整合包链接，替换当前实例保存的来源信息。" />
                         <TextBlock x:Name="LabModpackUpdate" VerticalAlignment="Center" Opacity="0.6" FontSize="12" Text="" />
                     </WrapPanel>
                     <WrapPanel x:Name="PanInfo" />

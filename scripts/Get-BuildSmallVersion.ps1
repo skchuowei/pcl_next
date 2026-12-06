@@ -23,7 +23,7 @@
       目标调用本脚本 `-BumpSeq` 完成；本次构建自己用的是缓存里已有的编号，
       结束时写回的是「下一次编译」的编号。因此同一份构建里脚本被调用 3～4 次（Build.ps1 /
       编译目标 / 制品复制 / 钩子）不会重复计数，目录名与产物内编号始终同源。
-      · 计数缓存在 pcl-next\obj\pcl-build.seq（单行整数，与 pcl-build.small 同目录）。
+      · 计数缓存在 pcl-next\.build-cache\pcl-build.seq（单行整数，与 pcl-build.small 同目录）。
       · 发布构建必须传 `-p:PclNoBump=true`（release.yml 两个 RID 共用同一个编号，
         且编号回到纯提交语义，与 tag 一致）；否则同一 commit 的 x64 / arm64 会差 0.01。
 
@@ -45,7 +45,7 @@
       · BuildUuid       UUID v4，与 ContentId 绑定缓存：内容变了才换，内容没变则复用，
                         保证一次构建里多个调用点 / 多个工程拿到同一个 ID
     AssemblyInformationalVersion 形如 0.93.g1a2b3c.c0f1e2d3a4b5[.dirty]。
-    缓存 pcl-next\obj\pcl-build.uuid（obj\ 已被忽略），单行 "<uuid>|<contentId>"。
+    缓存 pcl-next\.build-cache\pcl-build.uuid（.build-cache\ 已加入 .gitignore），单行 "<uuid>|<contentId>"。
 
 .PARAMETER ForceNewUuid
     即使内容指纹未变也强制生成新 UUID，用于「同一份代码重新出件」的场景。
@@ -61,13 +61,18 @@
     以 JSON 输出全部字段，便于脚本调用方解析。
 
 .PARAMETER BumpSeq
-    为「下一次编译」预留编号：把 obj\pcl-build.seq 加 1，并把 (提交数 + 新计数) 写回
-    obj\pcl-build.small。**只在一次构建成功结束时调用一次**（pcl-next.csproj 的
+    为「下一次编译」预留编号：把 .build-cache\pcl-build.seq 加 1，并把 (提交数 + 新计数) 写回
+    .build-cache\pcl-build.small。**只在一次构建成功结束时调用一次**（pcl-next.csproj 的
     PclBuildSeqBump 目标），不要在其他调用点传，否则一次构建会加多次 0.01。
 
 .PARAMETER CacheFile
     把当前编号写入该文件（单行，如 0.20），供 MSBuild 在**属性求值期**读取，
     用于拼产物目录名（bin-net10\<代号>\<版本名>-<构建号>\<RID>\）。
+
+.PARAMETER UseSmall
+    由 MSBuild 显式传入「本次求值期读到的编号」（目录名用的那个），如 3.71。
+    编译期不再重读缓存，保证目录名、exe 内标识、制品名同源；
+    即使构建中途 HEAD 变化或临时工程抢先写缓存，也不会脱钩。
 
     为什么需要缓存文件：MSBuild 的属性求值发生在任何 Target 之前，那个阶段
     只有一组白名单内的属性函数可用，**不能执行 git 命令**，所以提交数无法在
@@ -86,13 +91,14 @@
     .\scripts\Get-BuildSmallVersion.ps1 -Json
 
 .EXAMPLE
-    .\scripts\Get-BuildSmallVersion.ps1 -CacheFile .\pcl-next\obj\pcl-build.small
+    .\scripts\Get-BuildSmallVersion.ps1 -CacheFile .\pcl-next\.build-cache\pcl-build.small
 #>
 [CmdletBinding()]
 param(
     [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot),
     [string]$OutFile,
     [string]$CacheFile,
+    [string]$UseSmall,
     [switch]$Json,
     [switch]$ForceNewUuid,
     [switch]$BumpSeq
@@ -252,7 +258,7 @@ $contentId = (Get-Sha256Hex $material).Substring(0, 12)
 # ---- UUID：与内容指纹绑定缓存 ------------------------------------------------
 # 内容不变 → 复用；内容变化 → 换新。-ForceNewUuid 强制换新。
 # 所有调用模式都走这一段，故 Build.ps1 / 编译目标 / 制品复制 / 钩子拿到同一个值。
-$uuidCacheFile = Join-Path $RepoRoot 'pcl-next\obj\pcl-build.uuid'
+$uuidCacheFile = Join-Path $RepoRoot 'pcl-next\.build-cache\pcl-build.uuid'
 $buildUuid = ''
 if (-not $ForceNewUuid -and (Test-Path -LiteralPath $uuidCacheFile)) {
     $rawUuid = (Get-Content -LiteralPath $uuidCacheFile -Raw).Trim()
@@ -274,15 +280,41 @@ if ([string]::IsNullOrWhiteSpace($buildUuid)) {
 }
 
 # ---- 本机累计编译次数（2026-11-14 用户裁决「每次编译都要加 0.01」）----
-# 存 obj\pcl-build.seq（单行整数，obj\ 已被忽略）。缓存缺失/损坏一律按 0 处理，
+# 存 pcl-next\.build-cache\pcl-build.seq（单行整数，.build-cache\ 已加入 .gitignore）。缓存缺失/损坏一律按 0 处理，
 # 退化为纯提交口径，不阻断构建；下一次构建成功后会自动从 1 起算。
 # 计数只在构建成功结束时由 csproj 的 PclBuildSeqBump 目标 +1，
 # 因此「一次构建 +0.01」，不会因为脚本被多处调用而重复计数。
-$seqFile = Join-Path $RepoRoot 'pcl-next\obj\pcl-build.seq'
+$seqFile = Join-Path $RepoRoot 'pcl-next\.build-cache\pcl-build.seq'
 $seq = 0
 if (Test-Path -LiteralPath $seqFile) {
     $rawSeq = (Get-Content -LiteralPath $seqFile -Raw).Trim()
     if ($rawSeq -match '^\d+$') { $seq = [int]$rawSeq }
+}
+
+# ---- 编译序号缓存丢失保护（2026-12-05）--------------------------------------
+# 症状：.build-cache\pcl-build.seq 被手工清理 / 切换分支清目录后归零，
+# 构建号会从 3.50 直接跌回 1.82，看起来像版本回退，实际只是本机序号丢失。
+# 规则：扫描 bin-net10 下已经存在的构建目录，取最大构建号作为下界；
+# 若当前序号算出来的编号低于它，就把序号抬到「最大已有编号 + 1」对应的值。
+# 这只恢复单调性，不会伪造提交数：编号仍然由 提交数 + 本机编译次数 组成。
+$treeRoot = Join-Path $RepoRoot 'pcl-next\bin-net10'
+$maxExisting = 0
+if (Test-Path -LiteralPath $treeRoot) {
+    foreach ($channelDir in Get-ChildItem -LiteralPath $treeRoot -Directory -ErrorAction SilentlyContinue) {
+        foreach ($versionDir in Get-ChildItem -LiteralPath $channelDir.FullName -Directory -ErrorAction SilentlyContinue) {
+            $m = [regex]::Match($versionDir.Name, '-(\d+)\.(\d+)$')
+            if (-not $m.Success) { continue }
+            $n = ([int]$m.Groups[1].Value * 100) + [int]$m.Groups[2].Value
+            if ($n -gt $maxExisting) { $maxExisting = $n }
+        }
+    }
+}
+if ($maxExisting -gt 0) {
+    $currentTotal = $commits + $seq
+    if ($currentTotal -lt $maxExisting) {
+        $floorSeq = $maxExisting - $commits + 1
+        if ($seq -lt $floorSeq) { $seq = $floorSeq }
+    }
 }
 
 # ---- 计算编号：(提交数 + 本机编译次数) × 0.01，满 100 进 1 ----
@@ -290,6 +322,43 @@ $totalCount = $commits + $seq
 $major = [int][math]::Floor($totalCount / 100)
 $minor = [int]($totalCount % 100)
 $buildSmall = '{0}.{1:00}' -f $major, $minor
+
+# ---- 本次构建以 pcl-build.small 为唯一真源（2026-12-05）--------------------
+# 症状：目录名在 MSBuild 求值期读缓存，而 PclBuildInfo 在编译期按 seq 重算。
+# WPF 临时工程与主工程先后执行 PclBuildInfo 时，只要缓存与 seq 有一点不同步，
+# 就会出现「目录 3.59、exe 里 3.60、下一号 3.62」的脱钩。
+# 规则：
+#   · 普通调用（生成 g.cs / 制品命名）：缓存存在就用缓存值，不再按 seq 重算；
+#   · -UseSmall：MSBuild 把求值期读到的编号（目录名用的那个）显式传进来，
+#     编译期不再重读可能已被临时工程改写的缓存，保证 exe / 制品名与目录名同源；
+#   · -BumpSeq：以当前编号为基准 +1 后同时写回 seq 与缓存，保证下次严格 +0.01。
+# 缓存缺失时仍按 提交数 + seq 计算，并把它落盘，行为与旧版一致。
+$useExplicitSmall = $false
+if ($UseSmall -match '^(\d+)\.(\d{1,2})$') {
+    $useExplicitSmall = $true
+    $buildSmall = $UseSmall
+    $totalCount = ([int]$Matches[1] * 100) + [int]$Matches[2]
+    $seq = [Math]::Max(0, $totalCount - $commits)
+}
+elseif ($CacheFile -and (Test-Path -LiteralPath $CacheFile)) {
+    $cachedSmall = (Get-Content -LiteralPath $CacheFile -Raw).Trim()
+    $cachedMatch = [regex]::Match($cachedSmall, '^(\d+)\.(\d{1,2})$')
+    if ($cachedMatch.Success) {
+        $cachedTotal = ([int]$cachedMatch.Groups[1].Value * 100) + [int]$cachedMatch.Groups[2].Value
+        if ($BumpSeq) {
+            # 下一次编号必须紧接缓存里的当前号，而不是紧接可能已经漂移的 seq。
+            $seq = [Math]::Max(0, $cachedTotal - $commits)
+            $totalCount = $commits + $seq
+            $buildSmall = $cachedSmall
+        }
+        else {
+            $buildSmall = $cachedSmall
+            $totalCount = $cachedTotal
+            $seq = [Math]::Max(0, $cachedTotal - $commits)
+        }
+    }
+}
+
 $token = "$buildSmall.g$commit.c$contentId"
 if ($dirty) { $token = "$token.dirty" }
 
@@ -300,7 +369,8 @@ function Format-BuildSmall {
 
 # ---- 可选：把编号落盘成缓存，供 MSBuild 求值期读取（目录名用）----
 # 放在 -Json / -OutFile 分支之前，确保任何调用方式都会刷新缓存。
-if ($CacheFile) {
+# -UseSmall 时编号由调用方（目录名）给定，不在编译中途回写缓存，避免和主工程抢写。
+if ($CacheFile -and -not $useExplicitSmall) {
     $cacheDir = Split-Path -Parent $CacheFile
     if ($cacheDir -and -not (Test-Path $cacheDir)) {
         New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null
@@ -463,7 +533,7 @@ if ($BumpSeq) {
     }
     # 不写 BOM：两个缓存文件都由 MSBuild 的 File::ReadAllText 读，BOM 会变成不可见前导字符
     [System.IO.File]::WriteAllText($seqFile, "$nextSeq`r`n", (New-Object System.Text.UTF8Encoding $false))
-    $smallCache = Join-Path $RepoRoot 'pcl-next\obj\pcl-build.small'
+    $smallCache = Join-Path $RepoRoot 'pcl-next\.build-cache\pcl-build.small'
     if ($CacheFile) { $smallCache = $CacheFile }
     [System.IO.File]::WriteAllText($smallCache, $nextSmall + "`r`n", (New-Object System.Text.UTF8Encoding $false))
 }

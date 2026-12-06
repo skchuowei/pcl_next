@@ -72,6 +72,7 @@ namespace PCL
             {
                 try
                 {
+                    ModLinkSession.PublishHostPackageInfo("", 0, "", 0, "联机包已生成，正在计算校验值并放出…");
                     string sha = ComputeSha256(path);
                     long size = new FileInfo(path).Length;
                     string name = Path.GetFileName(path);
@@ -90,7 +91,8 @@ namespace PCL
                 catch (Exception ex)
                 {
                     Logger.Warn(ex, "联机：放出联机包失败");
-                    ModLinkSession.PublishHostPackageInfo("", 0, "", 0);
+                    ModLinkSession.PublishHostPackageInfo("", 0, "", 0,
+                        "房主放出联机包失败：" + ex.Message + "（端口 25566 可能被占用）");
                     ModBase.RunInUi(() => ModMain.Hint("联机包无法放出：" + ex.Message + "（端口 25566 可能被占用）",
                         ModMain.HintType.Red));
                 }
@@ -120,16 +122,23 @@ namespace PCL
         {
             LinkPackInfo info = ModLinkSession.GetHostPackInfo();
             if (info is null || !info.Available)
-                throw new Exception("房主还没有放出联机包（房主要先启动游戏、开局域网，并等包生成完）");
+            {
+                string hint = info is null || string.IsNullOrEmpty(info.State)
+                    ? "房主还没有放出联机包（房主要先启动游戏、开局域网，并等包生成完）"
+                    : "房主侧联机包未就绪：" + info.State;
+                throw new Exception(hint);
+            }
             if (string.IsNullOrEmpty(info.Sha256) || info.Port <= 0 || string.IsNullOrEmpty(info.Name))
                 throw new Exception("房主给的联机包信息不完整，请让房主重发一次");
             string hostIp = ModLinkSession.HostOverlayIp;
             if (string.IsNullOrEmpty(hostIp))
                 throw new Exception("还没有连上房主，拿不到 overlay 地址");
+            // no-tun 模式下直连 10.x 会超时，联机包直传口也走一条 port-forward 才通
+            string endpoint = await ModLinkSession.EnsureHostPackEndpointAsync(info.Port, ct).ConfigureAwait(false);
             Directory.CreateDirectory(DownloadFolder);
             string destination = Path.Combine(DownloadFolder, info.Name);
             Logger.Info($"联机：开始下载联机包 {info.Name}（{info.Size / 1024d / 1024d:0.0} MB）");
-            await ModLinkTransfer.DownloadFileAsync($"{hostIp}:{info.Port}", PackagePrefix + info.Name, destination,
+            await ModLinkTransfer.DownloadFileAsync($"{endpoint}", PackagePrefix + info.Name, destination,
                 info.Sha256, progress, ct).ConfigureAwait(false);
             Logger.Info($"联机：联机包下载完成 {destination}");
             return destination;
@@ -256,13 +265,13 @@ namespace PCL
             }
         }
 
-        /// <summary>读包里记录的实例名（<c>pcln-selfpack.json</c> 的 <c>name</c>）。读不到返回 null。</summary>
+        /// <summary>读包里记录的实例名（Modrinth 清单的 <c>name</c>，或旧自建包的 <c>pcln-selfpack.json</c>）。</summary>
         public static string ReadPackName(string packagePath)
         {
             try
             {
                 using ZipArchive archive = ZipFile.OpenRead(packagePath);
-                ZipArchiveEntry entry = archive.GetEntry("pcln-selfpack.json");
+                ZipArchiveEntry entry = archive.GetEntry("modrinth.index.json") ?? archive.GetEntry("pcln-selfpack.json");
                 if (entry is null)
                 {
                     foreach (ZipArchiveEntry candidate in archive.Entries)

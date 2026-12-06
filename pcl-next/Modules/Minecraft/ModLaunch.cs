@@ -177,7 +177,7 @@ namespace PCL
             try
             {
                 // 构造主加载器
-                var Loaders = new List<ModLoader.LoaderBase>() { new ModLoader.LoaderTask<int, int>("获取 Java", McLaunchJava) { ProgressWeight = 4d, Block = false }, McLoginLoader, new ModLoader.LoaderCombo<string>("补全文件", ModDownload.DlClientFix(ModMinecraft.McInstanceSelected, false, true)) { ProgressWeight = 15d, Show = false }, new ModLoader.LoaderTask<string, int>("获取启动参数", McLaunchArgumentMain) { ProgressWeight = 2d }, new ModLoader.LoaderTask<int, int>("解压文件", McLaunchNatives) { ProgressWeight = 2d }, new ModLoader.LoaderTask<int, int>("预启动处理", (_) => McLaunchPrerun()) { ProgressWeight = 1d }, new ModLoader.LoaderTask<int, int>("执行自定义命令", McLaunchCustom) { ProgressWeight = 1d }, new ModLoader.LoaderTask<int, Process>("启动进程", McLaunchRun) { ProgressWeight = 2d }, new ModLoader.LoaderTask<Process, int>("等待游戏窗口出现", McLaunchWait) { ProgressWeight = 1d }, new ModLoader.LoaderTask<int, int>("结束处理", (_) => McLaunchEnd()) { ProgressWeight = 1d } }; // .ProgressWeight = 15, .Block = False
+                var Loaders = new List<ModLoader.LoaderBase>() { new ModLoader.LoaderTask<int, int>("获取 Java", McLaunchJava) { ProgressWeight = 4d, Block = false }, McLoginLoader, new ModLoader.LoaderCombo<string>("补全文件", ModDownload.DlClientFix(ModMinecraft.McInstanceSelected, false, true)) { ProgressWeight = 15d, Show = false }, new ModLoader.LoaderTask<string, int>("获取启动参数", McLaunchArgumentMain) { ProgressWeight = 2d }, new ModLoader.LoaderTask<int, int>("解压文件", McLaunchNatives) { ProgressWeight = 2d }, new ModLoader.LoaderTask<int, int>("预启动处理", (_) => McLaunchPrerun()) { ProgressWeight = 1d }, new ModLoader.LoaderTask<int, int>("生成联机包", (_) => McLaunchPack()) { ProgressWeight = 6d }, new ModLoader.LoaderTask<int, int>("执行自定义命令", McLaunchCustom) { ProgressWeight = 1d }, new ModLoader.LoaderTask<int, Process>("启动进程", McLaunchRun) { ProgressWeight = 2d }, new ModLoader.LoaderTask<Process, int>("等待游戏窗口出现", McLaunchWait) { ProgressWeight = 1d }, new ModLoader.LoaderTask<int, int>("结束处理", (_) => McLaunchEnd()) { ProgressWeight = 1d } }; // .ProgressWeight = 15, .Block = False
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  // 内存优化
                 switch (Settings.Get<int>("VersionRamOptimize", Instance: ModMinecraft.McInstanceSelected))
                 {
@@ -2286,6 +2286,24 @@ namespace PCL
         #endregion
 
         #region 启动与前后处理
+
+        /// <summary>
+        /// 启动流程里的「生成联机包」一步：房主且在大厅里时，先同步把联机包打好再启动进程。
+        /// 放在这里的理由很直接——游戏还没起来，存档 session.lock 和日志都还没被 MC 占用，
+        /// 打包不会因为「文件被另一个程序使用」整包失败；打完再继续启动，成员一进大厅就有包可下。
+        /// </summary>
+        private static int McLaunchPack()
+        {
+            try
+            {
+                ModLinkRuntime.PackBeforeLaunch(CurrentLaunchOptions?.Instance ?? ModMinecraft.McInstanceSelected);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "联机：启动前生成联机包异常");
+            }
+            return 0;
+        }
 
         private static void McLaunchPrerun()
         {

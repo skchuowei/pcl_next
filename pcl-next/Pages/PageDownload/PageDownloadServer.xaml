@@ -1,0 +1,103 @@
+<local:MyPageRight
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:PCL"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d" x:Class="PCL.PageDownloadServer"
+    PanScroll="PanBack">
+    <Grid>
+        <local:MyScrollViewer x:Name="PanContent" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="25,10,25,25" x:Name="PanMain" Grid.IsSharedSizeScope="True">
+                <local:MyCard Title="服务端" Margin="0,15,0,15">
+                    <StackPanel Margin="25,30,25,15">
+                        <TextBlock TextWrapping="Wrap" Opacity="0.75"
+                                   Text="下载一个独立的 Minecraft 服务端。第一次下载时会选择一个安装根目录，之后每个服务端都会作为该目录下的独立文件夹出现，并可以在版本选择页左侧的「服务器」分组里直接打开。" />
+                        <Grid Margin="0,18,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="安装根目录" VerticalAlignment="Center" Margin="0,0,25,0" />
+                            <TextBlock x:Name="LabRoot" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                       Opacity="0.7" Text="尚未选择" />
+                            <local:MyButton x:Name="BtnRoot" Grid.Column="2" Text="选择目录" MinWidth="100" Height="30" Margin="15,0,0,0" />
+                        </Grid>
+                    </StackPanel>
+                </local:MyCard>
+
+                <local:MyCard Title="服务端核心" Margin="0,0,0,15">
+                    <StackPanel Margin="25,30,25,15">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="ServerLabel" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="核心" VerticalAlignment="Center" Margin="0,0,25,0" />
+                            <local:MyComboBox x:Name="ComboCore" Grid.Column="1" />
+                        </Grid>
+                        <TextBlock x:Name="LabCoreHint" Margin="0,12,0,0" TextWrapping="Wrap" Opacity="0.6" FontSize="12"
+                                   Text="Paper 适合插件服，Fabric 适合 Mod 服；原版最轻量。" />
+                    </StackPanel>
+                </local:MyCard>
+
+                <local:MyCard Title="Minecraft 版本" Margin="0,0,0,15">
+                    <StackPanel Margin="25,30,25,15">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="ServerLabel" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="游戏版本" VerticalAlignment="Center" Margin="0,0,25,0" />
+                            <local:MyComboBox x:Name="ComboMcVersion" Grid.Column="1" />
+                            <local:MyButton x:Name="BtnRefresh" Grid.Column="2" Text="刷新" MinWidth="80" Height="30" Margin="12,0,0,0" />
+                        </Grid>
+                        <local:MyHint x:Name="HintVersion" Theme="Red" Visibility="Collapsed" Margin="0,12,0,0" />
+                    </StackPanel>
+                </local:MyCard>
+
+                <local:MyCard x:Name="CardBuild" Title="构建 / 加载器" Margin="0,0,0,15" Visibility="Collapsed">
+                    <StackPanel Margin="25,30,25,15">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="ServerLabel" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="LabBuild" Text="构建" VerticalAlignment="Center" Margin="0,0,25,0" />
+                            <local:MyComboBox x:Name="ComboBuild" Grid.Column="1" />
+                        </Grid>
+                        <TextBlock x:Name="LabBuildHint" Margin="0,12,0,0" TextWrapping="Wrap" Opacity="0.6" FontSize="12" />
+                    </StackPanel>
+                </local:MyCard>
+
+                <local:MyCard Title="服务器名称" Margin="0,0,0,15">
+                    <StackPanel Margin="25,30,25,15">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="ServerLabel" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="名称" VerticalAlignment="Center" Margin="0,0,25,0" />
+                            <local:MyTextBox x:Name="TextName" Grid.Column="1" Height="30" MaxLength="40" />
+                        </Grid>
+                        <TextBlock Margin="0,12,0,0" Opacity="0.6" FontSize="12" TextWrapping="Wrap"
+                                   Text="会作为服务器文件夹名，例如选择根目录 D:\Servers 并命名为 Survival，最终目录为 D:\Servers\Survival。" />
+                    </StackPanel>
+                </local:MyCard>
+
+                <local:MyHint x:Name="HintStatus" Theme="Blue" Visibility="Collapsed" Margin="0,0,0,15" />
+
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,20">
+                    <local:MyButton x:Name="BtnInstall" Text="开始下载" MinWidth="140" Height="36" Padding="18,0" />
+                    <local:MyButton x:Name="BtnOpenRoot" Text="打开根目录" MinWidth="120" Height="36" Padding="18,0" Margin="15,0,0,0" />
+                </StackPanel>
+            </StackPanel>
+        </local:MyScrollViewer>
+
+        <Grid x:Name="PanLoad" Background="{DynamicResource ColorBrushSemiTransparent}" Visibility="Collapsed">
+            <local:MyLoading x:Name="Load" Text="正在准备服务端" ShowProgress="True" HorizontalAlignment="Center" VerticalAlignment="Center" AutoRun="False" />
+        </Grid>
+    </Grid>
+</local:MyPageRight>

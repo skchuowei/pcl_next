@@ -8,7 +8,7 @@
     安装两个钩子：
       · prepare-commit-msg —— 在提交信息末尾追加一行 `Build: <M.mm>`，
         值 = 自固定锚点以来的提交数 × 0.01，不会重号、不会漏号；
-      · post-commit —— 提交成功后把同一编号写进 pcl-next\obj\pcl-build.small，
+      · post-commit —— 提交成功后把同一编号写进 pcl-next\.build-cache\pcl-build.small，
         供 MSBuild 求值期拼产物目录名（bin-net10\<代号>\<版本>-<构建号>\<RID>\）。
         少了它，提交后第一次在 IDE 里直接编译会沿用上一次的编号。
 
@@ -32,7 +32,7 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 
 # 两个钩子，职责不同：
 #   prepare-commit-msg → 提交信息末尾追加 `Build: <M.mm>`
-#   post-commit        → 提交成功后刷新 pcl-next\obj\pcl-build.small（产物目录名要用）
+#   post-commit        → 提交成功后刷新 pcl-next\.build-cache\pcl-build.small（产物目录名要用）
 $hookNames = @('prepare-commit-msg', 'post-commit')
 
 $hooksDir = (& git -C $repoRoot rev-parse --git-path hooks 2>$null)
@@ -90,6 +90,6 @@ foreach ($hookName in $hookNames) {
 Write-Output "生效方式："
 # 用单引号：内容里的 ` 在双引号字符串中会被当转义符，紧邻结尾引号时会把字符串吃掉
 Write-Output '  · 下次 git commit 起，提交信息末尾自动追加 `Build: <M.mm>`'
-Write-Output '  · 提交成功后自动刷新 pcl-next\obj\pcl-build.small（决定产物目录名里的构建号）'
+Write-Output '  · 提交成功后自动刷新 pcl-next\.build-cache\pcl-build.small（决定产物目录名里的构建号）'
 Write-Output "当前值（仅参考，提交时会自动重算）："
 & (Join-Path $PSScriptRoot 'Get-BuildSmallVersion.ps1') -RepoRoot $repoRoot

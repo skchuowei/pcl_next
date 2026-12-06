@@ -7,7 +7,11 @@
     mc:Ignorable="d" x:Class="PCL.PageLinkMain"
     d:DesignWidth="820" d:DesignHeight="800"
     PanScroll="PanBack">
-    <local:MyScrollViewer x:Name="PanBack" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <Grid>
+        <!-- 左侧导航背景板：联机页不走主窗口的左页（左页为空、宽度 0，主窗口的 RectLeftBackground 也就撑不出来），
+             导航直接画在页面里，所以这里自己铺一块与主窗口同款的侧栏玻璃板，宽度对齐下面的导航列（152）。 -->
+        <Border Width="152" HorizontalAlignment="Left" Background="{DynamicResource ColorBrushSidebarGlass}" IsHitTestVisible="False" />
+        <local:MyScrollViewer x:Name="PanBack" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <Grid x:Name="PanMain">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="152" />
@@ -58,8 +62,8 @@
                                         <TextBlock Text="1" FontSize="12" FontWeight="Bold" HorizontalAlignment="Center"
                                                    VerticalAlignment="Center" Foreground="{DynamicResource ColorBrush2}" />
                                     </Border>
-                                    <TextBlock Grid.Column="1"  TextWrapping="Wrap" VerticalAlignment="Center" Margin="10,0,0,0"
-                                               Text="先创建房间（不用填端口），创建成功后自动进入联机大厅" />
+                                    <TextBlock Grid.Column="1"  x:Name="LabStepCreate" TextWrapping="Wrap" VerticalAlignment="Center" Margin="10,0,0,0"
+                                               Text="先创建房间；仅 pcl-next 大厅可以不填端口。与 PCL2-CE / 陶瓦互通时必须填端口，先启动游戏开局域网，再点「自动检查」" />
                                 </Grid>
                                 <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions>
@@ -92,10 +96,14 @@
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="1*" />
                                         <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <local:MyTextBox x:Name="TextHostPort" FontFamily="Consolas" VerticalAlignment="Center" MaxHeight="28" Text=""
-                                                     HintText="可选：自动识别失败时，在这里手动填局域网端口（留空即自动）" />
-                                    <local:MyButton x:Name="BtnCreate" Grid.Column="1" MinWidth="96" Margin="10,0,0,0" Padding="13,0"
+                                                     HintText="MC 局域网端口：互通（CE / 陶瓦）必填，可点「自动检查」识别"
+                                                     ToolTip="游戏里点【对局域网开放】后，聊天栏会显示「本地游戏已在端口 xxxxx 上开启」，把它填进来；&#xa;点「自动检查」会从游戏日志 / 进程监听口自动读取，并验证这个端口上真的有 Minecraft 服务端。" />
+                                    <local:MyButton x:Name="BtnCheckPort" Grid.Column="1" MinWidth="96" Margin="10,0,0,0" Padding="13,0"
+                                                    Text="自动检查" />
+                                    <local:MyButton x:Name="BtnCreate" Grid.Column="2" MinWidth="96" Margin="10,0,0,0" Padding="13,0"
                                                     Text="创建房间" ColorType="Highlight" />
                                 </Grid>
                             </StackPanel>
@@ -457,6 +465,7 @@
 
             </Grid>
         </Grid>
-    </local:MyScrollViewer>
+        </local:MyScrollViewer>
+    </Grid>
 </local:MyPageRight>
 

@@ -4,7 +4,7 @@
 # 为什么需要这个钩子：
 #   产物目录名带构建号（bin-net10\<代号>\<版本>-<构建号>\<RID>\），而 MSBuild 的
 #   属性求值发生在所有 Target 之前，那个阶段**不能执行 git 命令**，提交数算不出来。
-#   所以由本钩子在提交完成后立即把编号落到 pcl-next/obj/pcl-build.small，
+#   所以由本钩子在提交完成后立即把编号落到 pcl-next/.build-cache/pcl-build.small，
 #   供 Directory.Build.props 在求值期直接读文件。
 #   没有它，提交后第一次在 IDE 里直接编译会沿用上一次的编号（目录名少一版）。
 #
@@ -18,7 +18,7 @@
 # 由 scripts/Install-GitHooks.ps1 安装到 .git/hooks/post-commit。
 
 REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
-CACHE="$REPO_ROOT/pcl-next/obj/pcl-build.small"
+CACHE="$REPO_ROOT/pcl-next/.build-cache/pcl-build.small"
 
 ANCHOR=85c17f13003322a4025e09379bb1ed2d852ea63c
 if git rev-parse --verify --quiet "$ANCHOR^{commit}" > /dev/null 2>&1; then
@@ -41,8 +41,8 @@ fi
 
 # 本机累计编译次数（2026-11-14）：编号 = 提交数 + 编译次数，与编译期脚本同源
 SEQ=0
-if [ -f "$REPO_ROOT/pcl-next/obj/pcl-build.seq" ]; then
-    RAWSEQ=$(tr -d '[:space:]' < "$REPO_ROOT/pcl-next/obj/pcl-build.seq")
+if [ -f "$REPO_ROOT/pcl-next/.build-cache/pcl-build.seq" ]; then
+    RAWSEQ=$(tr -d '[:space:]' < "$REPO_ROOT/pcl-next/.build-cache/pcl-build.seq")
     case "$RAWSEQ" in
         ''|*[!0-9]*) SEQ=0 ;;
         *) SEQ=$RAWSEQ ;;

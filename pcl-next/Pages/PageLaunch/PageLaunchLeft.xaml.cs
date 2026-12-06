@@ -1574,26 +1574,45 @@ namespace PCL
 
         #region 联机大厅（启动页三入口）
 
+        /// <summary>联机成员进房时，底部启动区（启动游戏 / 版本选择 / 版本设置）整体让位给联机入口面板；房主不算。</summary>
+        private bool LobbyActionsVisible =>
+            ModLinkSession.IsActive && ModLinkSession.CurrentRole != ModLinkSession.Role.None && !ModLinkSession.IsHost;
+
         /// <summary>
-        /// 刷新联机大厅卡：只有成员需要「下载联机包 / 换联机实例」这几个入口，卡片也只在成员状态下显示。
-        /// 房主没有任何可点的项，房间信息与「房主该做什么」的说明统一放到主页，
-        /// 避免长段落挤在窄栏里把账号区顶下去。
+        /// 刷新联机大厅面板：成员进房后把底部启动区换成联机入口面板（靠可见性切换，不叠卡片）；
+        /// 退房 / 房主回到原来的启动栏。房主在启动页只需要「去启动游戏 / 换实例」，
+        /// 房间信息与说明统一放到主页。
         /// </summary>
         private void RefreshLobbyCard()
         {
-            if (this.CardLobby is null)
+            if (this.PanLobbyActions is null)
                 return;
             bool inRoom = ModLinkSession.IsActive && ModLinkSession.CurrentRole != ModLinkSession.Role.None;
             bool isHost = ModLinkSession.IsHost;
-            this.CardLobby.Visibility = (inRoom && !isHost).ToVisibility();
+            bool showLobbyActions = this.LobbyActionsVisible;
+            // 成员进房：底部启动面板换成联机入口面板；房主/未进房：保持原有启动栏
+            this.PanLaunchBar.Visibility = showLobbyActions ? Visibility.Collapsed : Visibility.Visible;
+            this.PanLobbyActions.Visibility = showLobbyActions ? Visibility.Visible : Visibility.Collapsed;
+            // 版本选择 / 版本设置与联机入口面板同处第 3 行，成员进房时必须一起让位，否则会叠在面板上。
+            // 离开房间时交回 RefreshButtonsUI 统一复位（它还要兼顾「功能隐藏」设置，不能在这里硬写 Visible）。
+            if (showLobbyActions)
+            {
+                this.BtnVersion.Visibility = Visibility.Collapsed;
+                this.BtnMore.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                RefreshButtonsUI();
+            }
             // 主页的说明卡与这里同源，一并刷新（离开房间时也要让它收起）
             ModMain.FrmLaunchRight?.RefreshLobbyHome();
-            if (!inRoom || isHost)
-                return;
-            // 角色可能从房主切到成员而卡片被复用，三个入口必须显式恢复可见
-            this.BtnLobbyDownload.Visibility = Visibility.Visible;
-            this.BtnLobbyUseLink.Visibility = Visibility.Visible;
+            // 联机入口可见性在返回前统一复位：退房 / 房主态都隐藏下载、联机实例入口，
+            // 避免上一次成员态留下的 Visible 被带到下一次房主态，与启动栏错位叠放。
+            this.BtnLobbyDownload.Visibility = showLobbyActions ? Visibility.Visible : Visibility.Collapsed;
+            this.BtnLobbyUseLink.Visibility = showLobbyActions ? Visibility.Visible : Visibility.Collapsed;
             this.BtnLobbyUseOther.Visibility = Visibility.Visible;
+            if (!inRoom)
+                return;
             string game = ModLinkRuntime.HasGame
                 ? $"当前联机游戏：{ModLinkRuntime.InstanceName}" + (ModLinkSession.GamePort > 0 ? $"（端口 {ModLinkSession.GamePort}）" : "（等待开局域网）")
                 : "当前联机游戏：还没启动";
@@ -1821,7 +1840,9 @@ namespace PCL
             ;
 
             // 功能隐藏
-            ModMain.FrmLaunchLeft.BtnVersion.Visibility = !PageSetupHome.HiddenForceShow && Settings.Get<bool>("UiHiddenFunctionSelect") ? Visibility.Collapsed : Visibility.Visible;
+            // 联机成员态下版本选择 / 版本设置要让位给联机入口面板，这里的复位同样要遵守，
+            // 否则加载器状态一变（RefreshButtonsUI 被触发）就会把两个按钮重新点亮、叠在面板上。
+            ModMain.FrmLaunchLeft.BtnVersion.Visibility = this.LobbyActionsVisible || !PageSetupHome.HiddenForceShow && Settings.Get<bool>("UiHiddenFunctionSelect") ? Visibility.Collapsed : Visibility.Visible;
             if (CurrentState == 3)
             {
                 ModMain.FrmLaunchLeft.BtnMore.Visibility = ModMain.FrmLaunchLeft.BtnVersion.Visibility;

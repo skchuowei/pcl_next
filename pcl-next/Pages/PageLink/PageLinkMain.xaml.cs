@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -63,6 +64,7 @@ namespace PCL
             this.TextNick.LostFocus += (_, __) => SaveLinkSettings();
             this.TextCustomPeer.LostFocus += (_, __) => SaveLinkSettings();
             this.BtnCreate.Click += (_, __) => CreateRoom();
+            this.BtnCheckPort.Click += (_, __) => CheckPort();
             this.BtnSyncExport.Click += (_, __) => ExportSyncManifest();
             this.BtnSyncCompare.Click += (_, __) => CompareSyncManifest();
             this.BtnSyncShare.Click += (_, __) => ShareSyncResources();
@@ -922,10 +924,18 @@ namespace PCL
                 ModMain.Hint("请先退出当前房间", ModMain.HintType.Blue);
                 return;
             }
+            bool interop = ModLinkInterop.GetHostKind() != LobbyKind.PclNext;
             string raw = (this.TextHostPort.Text ?? "").Trim();
             if (string.IsNullOrEmpty(raw))
             {
-                // 留空 = 先建房，端口等游戏开局域网后自动识别（房主换实例也不用重建房间）
+                if (interop)
+                {
+                    // 互通大厅（CE / 陶瓦）建房时端口就必须存在，不能让成员进房后再等房主开服
+                    ModMain.Hint("与 PCL2-CE / 陶瓦 互通建房必须填端口：先在游戏里进入世界并【对局域网开放】，再点「自动检查」自动识别", ModMain.HintType.Red);
+                    this.TextHostPort.Focus();
+                    return;
+                }
+                // 仅 pcl-next：留空 = 先建房，端口等游戏开局域网后自动识别（房主换实例也不用重建房间）
                 _ = ModLinkSession.CreateRoomAsync();
                 NavLobby();
                 return;
@@ -935,8 +945,87 @@ namespace PCL
                 ModMain.Hint("服务器端口需要是 1-65535 之间的数字，或直接留空", ModMain.HintType.Red);
                 return;
             }
-            _ = ModLinkSession.CreateAsync((ushort)port);
-            NavLobby();
+            // 手动填的端口必须真的是 Minecraft 服务端：握手验证放到后台，避免 UI 卡住
+            this.BtnCreate.IsEnabled = false;
+            this.BtnCheckPort.IsEnabled = false;
+            Task.Run(() => ModLinkProbe.IsMinecraftServer(port)).ContinueWith(task =>
+            {
+                bool ok = false;
+                try
+                {
+                    ok = task.Result;
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn(ex, "联机：校验局域网端口失败");
+                }
+                ModBase.RunInUi(() =>
+                {
+                    this.BtnCreate.IsEnabled = true;
+                    this.BtnCheckPort.IsEnabled = true;
+                    if (!ok)
+                    {
+                        ModMain.Hint($"端口 {port} 上没检测到 Minecraft 服务端。确认游戏已经进入世界并【对局域网开放】，或点「自动检查」重新识别", ModMain.HintType.Red);
+                        return;
+                    }
+                    _ = ModLinkSession.CreateAsync((ushort)port);
+                    NavLobby();
+                });
+            });
+        }
+
+        /// <summary>「自动检查」：从当前运行的游戏日志 / 监听口里找出 MC 局域网端口，并验证协议。</summary>
+        private void CheckPort()
+        {
+            this.BtnCheckPort.IsEnabled = false;
+            Task.Run(() =>
+            {
+                int port = 0;
+                string source = "";
+                if (ModLinkRuntime.HasGame)
+                {
+                    // 后台盯梢已经拿到的端口先信一次（它同样过了 MC 协议校验）
+                    if (ModLinkRuntime.LanPort > 0 && ModLinkProbe.IsMinecraftServer(ModLinkRuntime.LanPort))
+                    {
+                        port = ModLinkRuntime.LanPort;
+                        source = ModLinkRuntime.PortSource;
+                    }
+                    else
+                    {
+                        port = ModLinkProbe.DetectNow(ModLinkRuntime.InstancePath, ModLinkRuntime.Pid,
+                            new[] { ModLinkTransfer.DefaultPort }, out source);
+                    }
+                }
+                return (port, source);
+            }).ContinueWith(task =>
+            {
+                int port = 0;
+                string source = "";
+                try
+                {
+                    (port, source) = task.Result;
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn(ex, "联机：自动检查端口失败");
+                }
+                ModBase.RunInUi(() =>
+                {
+                    this.BtnCheckPort.IsEnabled = true;
+                    if (!ModLinkRuntime.HasGame)
+                    {
+                        ModMain.Hint("还没检测到正在运行的游戏。先在联机大厅启动游戏，进入世界后选择【对局域网开放】，再回来点「自动检查」", ModMain.HintType.Blue);
+                        return;
+                    }
+                    if (port <= 0)
+                    {
+                        ModMain.Hint("没找到可用的局域网端口：确认已进入世界并点了【对局域网开放】，MC 会在聊天栏显示端口", ModMain.HintType.Red);
+                        return;
+                    }
+                    this.TextHostPort.Text = port.ToString();
+                    ModMain.Hint($"已找到端口 {port}（{source}），并确认它是 Minecraft 服务端", ModMain.HintType.Green);
+                });
+            });
         }
 
         private void JoinFromInput()

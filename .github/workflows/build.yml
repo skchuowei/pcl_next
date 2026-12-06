@@ -143,7 +143,7 @@ jobs:
         # 否则 Directory.Build.props 读到的是旧值（或没有值 → 目录名缺构建号）。
         & "${{ GITHUB.WORKSPACE }}\scripts\Get-BuildSmallVersion.ps1" `
             -RepoRoot "${{ GITHUB.WORKSPACE }}" `
-            -CacheFile "${{ GITHUB.WORKSPACE }}\pcl-next\obj\pcl-build.small"
+            -CacheFile "${{ GITHUB.WORKSPACE }}\pcl-next\.build-cache\pcl-build.small"
 
     - name: Build CLI + offline selftest
       shell: pwsh

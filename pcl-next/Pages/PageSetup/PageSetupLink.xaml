@@ -16,6 +16,7 @@
                         </Grid.ColumnDefinitions>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="28" />
+                            <RowDefinition Height="8" />
                             <RowDefinition Height="28" />
                         </Grid.RowDefinitions>
                         <TextBlock Grid.Row="0" VerticalAlignment="Center" HorizontalAlignment="Left" Text="模式" Margin="0,0,25,0" />
@@ -23,8 +24,8 @@
                             <local:MyComboBoxItem Content="优先直连" IsSelected="True" ToolTip="尽量不进行中转，而是 P2P 直连。" />
                             <local:MyComboBoxItem Content="优先低延迟" ToolTip="如果使用中转节点能降低延迟，就不进行直连。&#xa;不过，这会增加社区节点的负载……" />
                         </local:MyComboBox>
-                        <TextBlock Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Left" Text="节点池" Margin="0,0,25,0" />
-                        <local:MyComboBox Grid.Row="1" x:Name="ComboPeerPool" Grid.ColumnSpan="2" local:SettingService.Key="LinkPeerPool" Grid.Column="1"
+                        <TextBlock Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Left" Text="节点池" Margin="0,0,25,0" />
+                        <local:MyComboBox Grid.Row="2" x:Name="ComboPeerPool" Grid.ColumnSpan="2" local:SettingService.Key="LinkPeerPool" Grid.Column="1"
                                           ToolTip="选择连接哪一组内置公共中转节点；房主和加入者至少要连到同一个节点才能互相发现">
                             <local:MyComboBoxItem Content="自动（社区 + 互通节点）" IsSelected="True" />
                             <local:MyComboBoxItem Content="仅社区节点" />

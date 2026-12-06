@@ -52,12 +52,18 @@
         · 每次构建成功结束（PclBuildSeqBump）—— 本机编译次数 +1，下一次编译换新编号（2026-11-14）
       缓存缺失（如新克隆仓库）时 PclBuildSmall 为空，目录名退化为纯版本名；
       下一次任一路径刷新后自动补上，不会长期缺段。
+
+      2026-12-05：本次构建的编号以 MSBuild 求值期读到的 pcl-build.small 为唯一真源。
+      PclBuildInfo / PclBuildSeqBump 通过 -UseSmall 把该值显式传入，编译中途不再重读缓存；
+      seq 只用于推导下一次编号，避免临时工程、HEAD 变化或缓存抢先写入造成
+      「目录 3.59 / exe 3.60」的脱钩。
     -->
-    <PclBuildCacheFile>$(MSBuildThisFileDirectory)pcl-next/obj/pcl-build.small</PclBuildCacheFile>
+    <PclBuildCacheDir>$(MSBuildThisFileDirectory)pcl-next/.build-cache/</PclBuildCacheDir>
+    <PclBuildCacheFile>$(PclBuildCacheDir)pcl-build.small</PclBuildCacheFile>
     <PclBuildSmall Condition="'$(PclBuildSmall)' == '' AND Exists('$(PclBuildCacheFile)')">$([System.IO.File]::ReadAllText('$(PclBuildCacheFile)').Trim())</PclBuildSmall>
     <!--
       2026-11-14：构建号改为「(提交数 + 本机累计编译次数) × 0.01」，每次编译 +0.01
-      （脚本 obj\pcl-build.seq 计数，构建结束时由 pcl-next.csproj 的 PclBuildSeqBump 递增）。
+      （脚本 .build-cache\pcl-build.seq 计数，构建结束时由 pcl-next.csproj 的 PclBuildSeqBump 递增）。
       发布构建必须让同一 commit 的 x64 / arm64 共用同一个编号，并让发布号回到纯提交语义，
       因此检测到 PublishProfile 时自动关闭递增（命令行也可显式 -p:PclNoBump=true）。
     -->
@@ -69,7 +75,7 @@
       四条 Exec 全部静默失败（IgnoreExitCode=true），表现为：
         · PclBuildInfo 不生成 obj\PclBuildInfo.g.cs → exe 里的产品版本长期停在旧值；
         · PclVersionedArtifact 不产出 PCL-Next-...-<构建号>.exe；
-        · PclBuildSeqBump 不执行 → obj\pcl-build.seq 冻结，编译次数不再 +1，
+        · PclBuildSeqBump 不执行 → .build-cache\pcl-build.seq 冻结，编译次数不再 +1，
           同一提交下反复编译永远得到同一个 M.mm。
       改为先按绝对路径找 Windows PowerShell（不依赖 PATH），找不到才退回 PATH 里的名字。
       pwsh(7) 同样能跑这些脚本，若机器上只有 pwsh，可显式 -p:PclPowerShell=pwsh 覆盖。

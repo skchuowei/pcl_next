@@ -160,6 +160,27 @@ public class InstallPlanTests
     }
 
     [Fact]
+    public void 加载器版本为空串时按未选择处理()
+    {
+        // 历史安装页用 "" 表示没选 LiteLoader：若按 IsNot Nothing 判断会多出 LiteLoader 步骤，
+        // 而请求里并没有 LiteLoaderEntry，装配时就会空引用（26.3-Fabric 0.20.1 安装失败）。
+        var plan = Build(r =>
+        {
+            r.ForgeVersion = "";
+            r.NeoForgeVersion = " ";
+            r.LiteLoaderVersion = "";
+            r.FabricVersion = "";
+        });
+
+        Assert.Null(plan.GetStep(InstallStepKind.Forge));
+        Assert.Null(plan.GetStep(InstallStepKind.NeoForge));
+        Assert.Null(plan.GetStep(InstallStepKind.LiteLoader));
+        Assert.Null(plan.GetStep(InstallStepKind.Fabric));
+        // 没有任何加载器时，客户端下载必须继续阻塞后续步骤
+        Assert.True(Step(plan, InstallStepKind.Client).Block);
+    }
+
+    [Fact]
     public void 选FabricApi与OptiFabric_两个依赖步骤都显示且不阻塞()
     {
         var plan = Build(r =>

@@ -35,6 +35,26 @@ namespace PCL
             {
                 new Element { Kind = Kind.Path, Data = "M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" }
             },
+            ["file-text"] = new List<Element>
+            {
+                new Element { Kind = Kind.Path, Data = "M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" },
+                new Element { Kind = Kind.Path, Data = "M14 2v5a1 1 0 0 0 1 1h5" },
+                new Element { Kind = Kind.Path, Data = "M10 9H8" },
+                new Element { Kind = Kind.Path, Data = "M16 13H8" },
+                new Element { Kind = Kind.Path, Data = "M16 17H8" }
+            },
+            ["arrow-left"] = new List<Element>
+            {
+                new Element { Kind = Kind.Path, Data = "m12 19-7-7 7-7" },
+                new Element { Kind = Kind.Path, Data = "M19 12H5" }
+            },
+            ["server"] = new List<Element>
+            {
+                new Element { Kind = Kind.Rect, X = 2, Y = 2, Width = 20, Height = 8, Radius = 2 },
+                new Element { Kind = Kind.Rect, X = 2, Y = 14, Width = 20, Height = 8, Radius = 2 },
+                new Element { Kind = Kind.Path, Data = "M6 6h.01" },
+                new Element { Kind = Kind.Path, Data = "M6 18h.01" }
+            },
             ["bubbles"] = new List<Element>
             {
                 new Element { Kind = Kind.Path, Data = "M7.001 15.085A1.5 1.5 0 0 1 9 16.5" },

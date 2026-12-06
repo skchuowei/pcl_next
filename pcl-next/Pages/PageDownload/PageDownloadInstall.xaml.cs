@@ -2090,7 +2090,23 @@ namespace PCL
     /// </summary>
         public McComponents GetSelectedComponents()
         {
-            return new McComponents(minecraftVersion: VanillaName, optiFineEntry: SelectedOptiFine is null ? null : JObject.FromObject(SelectedOptiFine), forgeVersion: SelectedForge?.VersionName, neoForgeVersion: SelectedNeoForge?.VersionName, fabricVersion: SelectedFabric, fabricApiVersion: (SelectedFabricApi?.Version) ?? (SelectedFabricApi?.Id) ?? (SelectedFabricApi?.Display), optiFabricVersion: (SelectedOptiFabric?.Version) ?? (SelectedOptiFabric?.Id) ?? (SelectedOptiFabric?.Display), liteLoaderVersion: SelectedLiteLoader?.JsonToken?["version"]?.ToString() ?? "");
+            // 未选择时必须是 null：McComponents 会把非 null 的版本串写进 ModLoaderVersions。
+            // 这里曾用 ?? "" 兜底，导致「没选 LiteLoader」也留下一个空串条目，
+            // 安装计划据此加出 LiteLoader 步骤，而 Request.LiteLoaderEntry 仍是 null，
+            // 装配时对空条目取 Inherit 直接空引用（26.3-Fabric 0.20.1 安装失败的根因）。
+            string LiteLoaderVersion = SelectedLiteLoader?.JsonToken?["version"]?.ToString();
+            if (string.IsNullOrWhiteSpace(LiteLoaderVersion))
+                LiteLoaderVersion = null;
+
+            return new McComponents(
+                minecraftVersion: VanillaName,
+                optiFineEntry: SelectedOptiFine is null ? null : JObject.FromObject(SelectedOptiFine),
+                forgeVersion: SelectedForge?.VersionName,
+                neoForgeVersion: SelectedNeoForge?.VersionName,
+                fabricVersion: SelectedFabric,
+                fabricApiVersion: (SelectedFabricApi?.Version) ?? (SelectedFabricApi?.Id) ?? (SelectedFabricApi?.Display),
+                optiFabricVersion: (SelectedOptiFabric?.Version) ?? (SelectedOptiFabric?.Id) ?? (SelectedOptiFabric?.Display),
+                liteLoaderVersion: LiteLoaderVersion);
         }
 
         private void TextSelectName_KeyDown(object sender, KeyEventArgs e)

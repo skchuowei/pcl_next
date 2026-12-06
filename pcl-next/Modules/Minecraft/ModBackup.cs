@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Net.Http;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
@@ -762,6 +763,20 @@ namespace PCL
         }
 
         /// <summary>
+        /// 游戏运行中必然被占用、且对导入包没有价值的文件：世界 session.lock、实时日志、崩溃报告。
+        /// 这类文件不跳过就会让「运行中打包」必失败（Windows 上表现为“另一个程序正在使用此文件”）。
+        /// </summary>
+        private static bool IsVolatilePath(string RelativePath)
+        {
+            string Path = (RelativePath ?? "").Replace('\\', '/').TrimStart('/');
+            string Name = Path.Substring(Path.LastIndexOf('/') + 1);
+            if (Name.Equals("session.lock", StringComparison.OrdinalIgnoreCase))
+                return true;
+            return Path.StartsWith("logs/", StringComparison.OrdinalIgnoreCase)
+                || Path.StartsWith("crash-reports/", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
         /// 从当前实例现场生成一个「导入包」留档：把整合包相关内容连同游戏版本与加载器信息打成 pcln 自建整合包。
         /// 还原时按普通导入流程安装它——先删掉实例内容，再重新导入。
         /// </summary>
@@ -804,6 +819,10 @@ namespace PCL
             foreach (var File in EnumerateFiles(Context, BackupScope.Full, c))
             {
                 c.ThrowIfCancellationRequested();
+                // 游戏运行中打包：世界 session.lock、实时日志这类文件正被 MC 独占，
+                // 既读不出来、放进导入包也没意义，直接跳过（否则整包会以“文件被占用”失败）。
+                if (IsVolatilePath(File.RelativePath))
+                    continue;
                 var Full = SafeCombine(Context.ContentRoot, File.RelativePath);
                 if (Full is null || !FileUtils.Exists(Full))
                     continue;
@@ -817,21 +836,36 @@ namespace PCL
                 long Done = 0L;
                 string Parent = Path.GetDirectoryName(Dest);
                 DirectoryUtils.Create(Parent);
+                var Skipped = new List<string>();
                 using (var Stream = new FileStream(Dest, FileMode.Create, FileAccess.Write, FileShare.None))
                 using (var Archive = new ZipArchive(Stream, ZipArchiveMode.Create, true))
                 {
                     foreach (var Pair in Sources)
                     {
                         c.ThrowIfCancellationRequested();
+                        // 先打开源文件再建条目：文件打不开就整条跳过，不能留半截条目进包
+                        FileStream Input;
+                        try
+                        {
+                            Input = new FileStream(Pair.Value, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                        }
+                        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                        {
+                            Skipped.Add(Pair.Key + "（" + ex.Message + "）");
+                            Logger.Warn(ex, "导入包跳过被占用文件：" + Pair.Value);
+                            continue;
+                        }
+                        long Size = Math.Max(Input.Length, 1L);
                         var Entry = Archive.CreateEntry(Pair.Key, CompressionLevel.Optimal);
-                        long Size = Math.Max(FileUtils.GetInfo(Pair.Value).Length, 1L);
-                        using (var Input = File.OpenRead(Pair.Value))
+                        using (Input)
                         using (var Output = Entry.Open())
                             Input.CopyTo(Output, 64 * 1024);
                         Done += Size;
                         p?.Set(0.15d + 0.8d * Math.Min(1d, (double)Done / Total));
                     }
                 }
+                if (Skipped.Count > 0)
+                    Logger.Info($"导入包已跳过 {Skipped.Count} 个被占用文件：" + string.Join("；", Skipped.Take(5)));
             }
             finally
             {
@@ -866,6 +900,324 @@ namespace PCL
             p?.Set(1d);
             Logger.Info($"已生成导入包备份：{DestName}（{Sources.Count - 1} 个文件）");
             return Item;
+        }
+
+        /// <summary>
+        /// 生成「联机导入包」：只写 **Modrinth 格式的清单 JSON** + 配置等覆写文件，
+        /// **不打包 mods 下的 jar**，也**不带世界存档**。
+        /// <para>
+        /// 成员拿到这个 zip 后走 PCL 现成的 Modrinth 整合包安装流程：
+        /// 清单里的 <c>mods/*.jar</c> 按 URL 自行下载，覆写文件（config / resourcepacks 等）从包内解压。
+        /// 这样包体从几十 MB 降到几百 KB，也不会把房主的世界存档发给别人。
+        /// </para>
+        /// </summary>
+        public static BackupItem CreateLinkPack(BackupContext Context, ModMinecraft.McInstance Instance, CancellationToken c, ProgressProvider p)
+        {
+            if (Instance is null)
+                throw new ArgumentNullException(nameof(Instance));
+            string Folder = FolderForKind(Context, BackupKind.Import);
+            DirectoryUtils.Create(Folder);
+            string SafeName = Instance.Name;
+            foreach (var Bad in Path.GetInvalidFileNameChars())
+                SafeName = SafeName.Replace(Bad, '_');
+            string DestName = $"linked-{SafeName}-{DateTime.Now:yyyyMMdd-HHmmss}.zip";
+            string Dest = Path.Combine(Folder, DestName);
+
+            string ContentRoot = Context.ContentRoot;
+            var Mods = new List<KeyValuePair<string, string>>();      // rel -> full（mods/*.jar，走清单下载）
+            var Overrides = new List<KeyValuePair<string, string>>(); // rel -> full（配置等，打进 overrides/）
+            foreach (var File in EnumerateFiles(Context, BackupScope.Full, c))
+            {
+                c.ThrowIfCancellationRequested();
+                string Relative = (File.RelativePath ?? "").Replace('\\', '/').TrimStart('/');
+                if (IsLinkExcludedPath(Relative))
+                    continue;
+                var Full = SafeCombine(ContentRoot, File.RelativePath);
+                if (Full is null || !FileUtils.Exists(Full))
+                    continue;
+                if (Relative.StartsWith("mods/", StringComparison.OrdinalIgnoreCase)
+                    && Relative.EndsWith(".jar", StringComparison.OrdinalIgnoreCase))
+                    Mods.Add(new KeyValuePair<string, string>(Relative, Full));
+                else
+                    Overrides.Add(new KeyValuePair<string, string>(Relative, Full));
+            }
+            p?.Set(0.2d);
+
+            // 逐个算 SHA1，批量反查 Modrinth / CurseForge 的下载地址
+            var Hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); // rel -> sha1
+            foreach (var Pair in Mods)
+            {
+                c.ThrowIfCancellationRequested();
+                try
+                {
+                    Hashes[Pair.Key] = CryptographyUtils.ComputeFileHash(Pair.Value, CryptographyUtils.HashMethod.Sha1);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn(ex, "联机包：计算模组哈希失败，将跳过 " + Pair.Key);
+                }
+            }
+            var Urls = ResolveModUrls(Hashes, Mods, c);
+            p?.Set(0.45d);
+
+            var FilesJson = new JArray();
+            foreach (var Pair in Mods)
+            {
+                string Hash;
+                if (!Hashes.TryGetValue(Pair.Key, out Hash))
+                {
+                    Overrides.Add(Pair); // 连哈希都算不出来，只能塞进覆写文件
+                    continue;
+                }
+                List<string> DownloadUrls;
+                Urls.TryGetValue(Pair.Key, out DownloadUrls);
+                if (DownloadUrls is null || DownloadUrls.Count == 0)
+                {
+                    // 查不到来源的模组没法让成员自己下，退回打进覆写文件（会在日志里点名）
+                    Logger.Warn("联机包：模组在 Modrinth / CurseForge 都没有下载来源，" +
+                                "退回打包进覆写文件：" + Pair.Key);
+                    Overrides.Add(Pair);
+                    continue;
+                }
+                FilesJson.Add(new JObject
+                {
+                    ["path"] = Pair.Key,
+                    ["hashes"] = new JObject { ["sha1"] = Hash },
+                    ["downloads"] = new JArray(DownloadUrls.OrderBy(u => u.Contains("modrinth.com"))),
+                    ["fileSize"] = FileUtils.GetInfo(Pair.Value).Length
+                });
+            }
+            p?.Set(0.55d);
+
+            var Version = Instance.Version;
+            var Dependencies = new JObject { ["minecraft"] = Version?.VanillaName ?? "" };
+            if (Version?.ModLoaderVersions is not null)
+            {
+                foreach (var Loader in Version.ModLoaderVersions)
+                {
+                    string Key = Loader.Key.ToString().ToLower();
+                    if (Key == "fabric") Key = "fabric-loader";
+                    if (!string.IsNullOrEmpty(Loader.Value))
+                        Dependencies[Key] = Loader.Value;
+                }
+            }
+            var Index = new JObject
+            {
+                ["formatVersion"] = 1,
+                ["game"] = "minecraft",
+                ["versionId"] = Instance.Name,
+                ["name"] = Instance.Name,
+                ["files"] = FilesJson,
+                ["dependencies"] = Dependencies
+            };
+            string TempIndex = Path.Combine(Folder, "." + DestName + ".json");
+            FileUtils.Write(TempIndex, Index.ToString(), Encoding.UTF8);
+
+            long Total = Math.Max(1L, Overrides.Sum(x => Math.Max(FileUtils.GetInfo(x.Value).Length, 1L)));
+            long Done = 0L;
+            var Skipped = new List<string>();
+            using (var Stream = new FileStream(Dest, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var Archive = new ZipArchive(Stream, ZipArchiveMode.Create, true))
+            {
+                var IndexEntry = Archive.CreateEntry("modrinth.index.json");
+                using (var Input = File.OpenRead(TempIndex))
+                using (var Output = IndexEntry.Open())
+                    Input.CopyTo(Output);
+
+                foreach (var Pair in Overrides)
+                {
+                    c.ThrowIfCancellationRequested();
+                    FileStream Input;
+                    try
+                    {
+                        Input = new FileStream(Pair.Value, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                    {
+                        Skipped.Add(Pair.Key + "（" + ex.Message + "）");
+                        Logger.Warn(ex, "联机包跳过被占用文件：" + Pair.Value);
+                        continue;
+                    }
+                    var Entry = Archive.CreateEntry("overrides/" + Pair.Key, CompressionLevel.Optimal);
+                    using (Input)
+                    using (var Output = Entry.Open())
+                        Input.CopyTo(Output, 64 * 1024);
+                    Done += Math.Max(FileUtils.GetInfo(Pair.Value).Length, 1L);
+                    p?.Set(0.55d + 0.35d * Math.Min(1d, (double)Done / Total));
+                }
+            }
+            try { FileUtils.Delete(TempIndex); } catch { /* 临时文件清理失败不影响结果 */ }
+            if (Skipped.Count > 0)
+                Logger.Info($"联机包已跳过 {Skipped.Count} 个被占用文件：" + string.Join("；", Skipped.Take(5)));
+
+            var Item = new BackupItem
+            {
+                FilePath = Dest,
+                ManifestPath = Dest + ".json",
+                Kind = BackupKind.Import,
+                Scope = BackupScope.Modpack,
+                CreatedAt = DateTime.Now,
+                Size = FileUtils.GetInfo(Dest).Length,
+                Remark = "由当前实例生成的联机导入包（仅清单 + 覆写文件）",
+                InstanceName = Context.InstanceName,
+                PackFile = Dest,
+                HasManifest = true
+            };
+            var Manifest = new JObject
+            {
+                ["Kind"] = "link",
+                ["Scope"] = "modpack",
+                ["Instance"] = Context.InstanceName,
+                ["CreatedAt"] = Item.CreatedAt.ToString("O"),
+                ["Remark"] = Item.Remark,
+                ["Locked"] = false,
+                ["Pack"] = "linked\\" + DestName
+            };
+            FileUtils.Write(Item.ManifestPath, Manifest.ToString(), Encoding.UTF8);
+            p?.Set(1d);
+            Logger.Info($"已生成联机导入包：{DestName}（清单 {FilesJson.Count} 个模组，覆写 {Overrides.Count} 个文件，" +
+                        $"{Item.Size / 1024d:0.0} KB）");
+            return Item;
+
+            // 本地函数：排除世界存档、日志、截图等不该发给别人的内容
+            static bool IsLinkExcludedPath(string Relative)
+            {
+                string Path = (Relative ?? "").Replace('\\', '/').TrimStart('/');
+                string[] Prefixes = { "saves/", "logs/", "crash-reports/", "screenshots/", "backups/", "versions/", "PCL/", ".cache/" };
+                if (Path.Contains("-natives/", StringComparison.OrdinalIgnoreCase))
+                    return true;
+                foreach (string Prefix in Prefixes)
+                {
+                    if (Path.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+                string Name = Path.Substring(Path.LastIndexOf('/') + 1);
+                // 实例根目录的版本 jar / json、用户缓存是启动器自己会装的，塞进包只会白占体积
+                if (!Path.Contains('/') && (Name.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)
+                                             || Name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)))
+                    return true;
+                return Name.Equals("session.lock", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        /// <summary>批量反查模组的下载地址（Modrinth 用 SHA1，CurseForge 用 Murmur2 指纹）。</summary>
+        private static Dictionary<string, List<string>> ResolveModUrls(Dictionary<string, string> Hashes,
+            IEnumerable<KeyValuePair<string, string>> ModFiles, CancellationToken c)
+        {
+            var Result = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            if (Hashes.Count == 0)
+                return Result;
+
+            // Modrinth：POST /v2/version_files，按 sha1 批量查
+            foreach (var Chunk in Hashes.Chunk(80))
+            {
+                c.ThrowIfCancellationRequested();
+                try
+                {
+                    var Body = new JObject
+                    {
+                        ["hashes"] = new JArray(Chunk.Select(x => x.Value)),
+                        ["algorithm"] = "sha1"
+                    };
+                    JObject Raw = (JObject)ModDownload.DlModRequest("https://api.modrinth.com/v2/version_files",
+                        HttpMethod.Post, Body.ToString(), "application/json");
+                    foreach (var Pair in Chunk)
+                    {
+                        JObject Hit = Raw?[Pair.Value] as JObject;
+                        string Url = (string)Hit?["files"]?[0]?["url"];
+                        if (string.IsNullOrEmpty(Url))
+                            continue;
+                        string Sha1 = (string)Hit["files"][0]["hashes"]?["sha1"];
+                        if (!string.IsNullOrEmpty(Sha1) && !Sha1.Equals(Pair.Value, StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        Result[Pair.Key] = new List<string> { Url };
+                    }
+                    Logger.Info($"联机包：Modrinth 匹配到 {Chunk.Count(x => Result.ContainsKey(x.Key))}/{Chunk.Count()} 个模组");
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn(ex, "联机包：从 Modrinth 反查模组下载地址失败");
+                }
+            }
+
+            // CurseForge：只查 Modrinth 没查到的，用 Murmur2 指纹批量查
+            var Missing = Hashes.Where(x => !Result.ContainsKey(x.Key)).ToList();
+            if (Missing.Count > 0)
+            {
+                var Fingerprints = new Dictionary<uint, string>();
+                var FullPaths = ModFiles.ToDictionary(x => x.Key, x => x.Value, StringComparer.OrdinalIgnoreCase);
+                foreach (var Pair in Missing)
+                {
+                    c.ThrowIfCancellationRequested();
+                    try
+                    {
+                        // CfFingerprint 要的是文件本体，不是 SHA1 字符串
+                        Fingerprints[CfFingerprint(FullPaths.TryGetValue(Pair.Key, out string Full) ? Full : Pair.Value)] = Pair.Key;
+                    }
+                    catch (Exception ex) { Logger.Warn(ex, "联机包：计算 CurseForge 指纹失败 " + Pair.Key); }
+                }
+                foreach (var Chunk in Fingerprints.Keys.Distinct().Chunk(50))
+                {
+                    c.ThrowIfCancellationRequested();
+                    try
+                    {
+                        var Body = new JObject
+                        {
+                            ["fingerprints"] = new JArray(Chunk.Select(x => (long)x))
+                        };
+                        JContainer Raw = (JContainer)ModDownload.DlModRequest("https://api.curseforge.com/v1/fingerprints/432",
+                            HttpMethod.Post, Body.ToString(), "application/json")["data"]["exactMatches"];
+                        foreach (JObject Match in Raw)
+                        {
+                            JObject File = Match["file"] as JObject;
+                            string Url = (string)File?["downloadUrl"];
+                            if (string.IsNullOrEmpty(Url))
+                                continue;
+                            uint Fingerprint = File["fileFingerprint"]?.ToObject<uint>() ?? 0;
+                            if (Fingerprint == 0 || !Fingerprints.TryGetValue(Fingerprint, out string Key))
+                                continue;
+                            Result[Key] = new List<string> { Url };
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Warn(ex, "联机包：从 CurseForge 反查模组下载地址失败");
+                    }
+                }
+            }
+            return Result;
+        }
+
+        /// <summary>CurseForge 指纹：MurmurHash2（种子 1），先去掉 0x09/0x0A/0x0D/0x20 四类空白。</summary>
+        private static uint CfFingerprint(string FilePath)
+        {
+            byte[] Raw = File.ReadAllBytes(FilePath);
+            var Data = new List<byte>(Raw.Length);
+            foreach (byte B in Raw)
+            {
+                if (B == 9 || B == 10 || B == 13 || B == 32)
+                    continue;
+                Data.Add(B);
+            }
+            const uint M = 0x5BD1E995;
+            int Length = Data.Count;
+            uint H = (uint)(1 ^ Length);
+            int I = 0;
+            int Limit = Length - 4;
+            for (; I <= Limit; I += 4)
+            {
+                uint K = Data[I] | (uint)Data[I + 1] << 8 | (uint)Data[I + 2] << 16 | (uint)Data[I + 3] << 24;
+                K *= M; K ^= K >> 24; K *= M;
+                H *= M; H ^= K;
+            }
+            switch (Length - I)
+            {
+                case 3: H ^= Data[I] | (uint)Data[I + 1] << 8; H ^= (uint)Data[I + 2] << 16; H *= M; break;
+                case 2: H ^= Data[I] | (uint)Data[I + 1] << 8; H *= M; break;
+                case 1: H ^= Data[I]; H *= M; break;
+            }
+            H ^= H >> 13; H *= M; H ^= H >> 15;
+            return H;
         }
 
         #region 还原
@@ -1649,3 +2001,5 @@ namespace PCL
         }
     }
 }
+
+

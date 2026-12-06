@@ -528,6 +528,9 @@ namespace PCL
             PageSetupHome.HiddenRefresh();
             PageSetupBackdrop.BackgroundRefresh(false, true);
             ModMusic.MusicRefreshPlay(false, true);
+            // 联机真机双端自测入口：只有带命令行开关才跑，正常启动无影响
+            if (ModLinkE2ETest.IsHostRequested || ModLinkE2ETest.IsJoinRequested || ModLinkE2ETest.IsLaunchRequested || ModLinkE2ETest.IsPackRequested)
+                ModLinkE2ETest.Start();
             // 扩展按钮
             this.BtnExtraDownload.Click += (p1, p2) => BtnExtraDownload_Click(p1, p2);
             this.BtnExtraMusic.Click += (p1, p2) => BtnExtraMusic_Click(p1, p2);
@@ -637,7 +640,7 @@ namespace PCL
             {
                 Logger.Error(ex, "初始化加载池运行失败");
             }
-            // 清理自动更新文件
+            // 清理旧版自动更新残留文件
             try
             {
                 FileUtils.Delete(Paths.Base + @"PCL\pcl-next.exe");
@@ -1802,6 +1805,7 @@ namespace PCL
         {
             Default = 0,
             DownloadInstall = 0,
+            DownloadServer = 1,
             DownloadMod = 2,
             DownloadPack = 3,
             DownloadDataPack = 4,
@@ -2150,7 +2154,18 @@ namespace PCL
                 {
                     case PageType.Launch: // 启动
                         {
-                            this.PageChangeAnim(ModMain.FrmLaunchLeft, ModMain.FrmLaunchRight);
+                            if (ModServerRegistry.IsManaging && ModServerRegistry.Selected is not null)
+                            {
+                                if (ModMain.FrmServerLeft is null)
+                                    ModMain.FrmServerLeft = new PageServerLeft();
+                                if (ModMain.FrmServerRight is null)
+                                    ModMain.FrmServerRight = new PageServerRight();
+                                this.PageChangeAnim(ModMain.FrmServerLeft, ModMain.FrmServerRight);
+                            }
+                            else
+                            {
+                                this.PageChangeAnim(ModMain.FrmLaunchLeft, ModMain.FrmLaunchRight);
+                            }
                             break;
                         }
                     case PageType.Download: // 下载

@@ -281,8 +281,70 @@ namespace PCL
 
         private static string GuessFileName(Uri Uri)
         {
-            string Name = Uri.UnescapeDataString(Path.GetFileName(Uri.LocalPath));
-            return string.IsNullOrWhiteSpace(Name) ? "download.bin" : Name;
+            // 优先级：URL 路径段文件名 → 查询参数中的文件名（rscd / response-content-disposition / filename）→ 兜底。
+            // GitHub release-assets 等签名直链的路径段是 blob GUID，真实文件名藏在
+            // rscd=attachment; filename=xxx.apk 查询参数里；只取 LocalPath 会得到无扩展名的裸 GUID。
+            string FromPath() => Uri.UnescapeDataString(Path.GetFileName(Uri.LocalPath));
+            string FromQuery() => GuessFileNameFromQuery(Uri.Query);
+
+            string PathName = FromPath();
+            if (HasFileExtension(PathName))
+                return PathName;
+            string QueryName = FromQuery();
+            if (!string.IsNullOrWhiteSpace(QueryName))
+                return QueryName;
+            return string.IsNullOrWhiteSpace(PathName) ? "download.bin" : PathName;
+        }
+
+        /// <summary>判断文件名是否带有可识别的扩展名（形如 name.ext）。</summary>
+        private static bool HasFileExtension(string Name)
+        {
+            if (string.IsNullOrWhiteSpace(Name)) return false;
+            int Dot = Name.LastIndexOf('.');
+            return Dot > 0 && Dot < Name.Length - 1;
+        }
+
+        /// <summary>
+        /// 从查询字符串中解析文件名，支持 <c>filename=xxx</c>、<c>rscd=attachment; filename=xxx</c>、
+        /// <c>response-content-disposition=attachment; filename=xxx</c> 等形式，均做 URL 解码。
+        /// </summary>
+        private static string GuessFileNameFromQuery(string Query)
+        {
+            if (string.IsNullOrWhiteSpace(Query)) return "";
+            foreach (string Segment in Query.TrimStart('?').Split('&'))
+            {
+                int Eq = Segment.IndexOf('=');
+                string Key = Eq < 0 ? Segment : Segment[..Eq];
+                string Value = Eq < 0 ? "" : Segment[(Eq + 1)..];
+                if (!Key.StartsWith("rscd", StringComparison.OrdinalIgnoreCase) &&
+                    !Key.StartsWith("response-content-disposition", StringComparison.OrdinalIgnoreCase) &&
+                    !Key.StartsWith("filename", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                string Decoded;
+                try { Decoded = Uri.UnescapeDataString(Value); }
+                catch { Decoded = Value; }
+                string FileName = ExtractFileNameFromDisposition(Decoded);
+                if (!string.IsNullOrWhiteSpace(FileName))
+                    return FileName;
+            }
+            return "";
+        }
+
+        /// <summary>
+        /// 从 <c>attachment; filename="xxx.apk"</c> 或裸文件名中提取最后一段文件名；
+        /// 去掉引号、分号之后的参数与路径分隔符。
+        /// </summary>
+        private static string ExtractFileNameFromDisposition(string Disposition)
+        {
+            if (string.IsNullOrWhiteSpace(Disposition)) return "";
+            string Name = Disposition;
+            int Semicolon = Name.IndexOf(';');
+            if (Semicolon >= 0) Name = Name[(Semicolon + 1)..];
+            int Eq = Name.IndexOf('=');
+            if (Eq >= 0) Name = Name[(Eq + 1)..];
+            Name = Name.Trim().Trim('"', '\'');
+            Name = Path.GetFileName(Name.Replace('/', '\\'));
+            return HasFileExtension(Name) ? Name : "";
         }
 
         private static string SanitizeFileName(string Name)

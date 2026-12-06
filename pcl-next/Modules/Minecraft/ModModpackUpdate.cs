@@ -128,6 +128,24 @@ namespace PCL
             public bool IsNewer;
         }
 
+        /// <summary>从用户输入解析出的项目 / 版本标识，尚未联网确认。</summary>
+        public sealed class SourceUrlParseResult
+        {
+            public ResourcePlatforms Platform;
+            public string ProjectKey;
+            public string VersionKey;
+            public string Url;
+        }
+
+        /// <summary>联网解析后的整合包来源信息。</summary>
+        public sealed class SourceResolveResult
+        {
+            public ModModpack.ModpackSourceInfo Source;
+            public string ProjectName;
+            public string VersionDisplay;
+            public string Url;
+        }
+
         private sealed class PackPlan
         {
             public string Kind;
@@ -142,6 +160,315 @@ namespace PCL
             public List<int> CurseForgeOptionalIds = new List<int>();
             public List<ModNet.NetFile> FileList = new List<ModNet.NetFile>();
             public HashSet<string> ExpectedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        #endregion
+
+        #region 数据源配置
+
+        private const string CurseForgeModpackClassId = "4471";
+
+        /// <summary>
+        /// 解析用户输入的整合包页面链接。支持 CurseForge / Modrinth 项目页、版本页、文件页，
+        /// 以及 <c>cf:项目ID</c>、<c>modrinth:slug</c>（可用 <c>#版本</c> 指定版本）短写法。
+        /// 只做语法解析，不联网。
+        /// </summary>
+        public static bool TryParseSourceUrl(string Text, out SourceUrlParseResult Result, out string Error)
+        {
+            Result = null;
+            Error = null;
+            string Raw = (Text ?? "").Trim();
+            if (string.IsNullOrEmpty(Raw))
+            {
+                Error = "请输入 CurseForge 或 Modrinth 的整合包链接。";
+                return false;
+            }
+
+            // 短写法：cf:123456、curseforge:123456、modrinth:my-pack、modrinth:my-pack#1.0.0
+            string Lower = Raw.ToLowerInvariant();
+            if (Lower.StartsWith("cf:") || Lower.StartsWith("curseforge:") || Lower.StartsWith("modrinth:"))
+            {
+                ResourcePlatforms ShortPlatform;
+                string Body;
+                if (Lower.StartsWith("modrinth:"))
+                {
+                    ShortPlatform = ResourcePlatforms.Modrinth;
+                    Body = Raw.Substring("modrinth:".Length).Trim();
+                }
+                else
+                {
+                    ShortPlatform = ResourcePlatforms.CurseForge;
+                    Body = Raw.Substring(Lower.StartsWith("cf:") ? "cf:".Length : "curseforge:".Length).Trim();
+                }
+                string[] ShortParts = Body.Split(new[] { '#' }, 2);
+                string ProjectKey = ShortParts[0].Trim();
+                if (string.IsNullOrEmpty(ProjectKey))
+                {
+                    Error = "链接中没有项目标识。";
+                    return false;
+                }
+                Result = new SourceUrlParseResult()
+                {
+                    Platform = ShortPlatform,
+                    ProjectKey = Uri.UnescapeDataString(ProjectKey),
+                    VersionKey = ShortParts.Length > 1 ? Uri.UnescapeDataString(ShortParts[1].Trim()) : "",
+                    Url = Raw
+                };
+                return true;
+            }
+
+            // 纯数字默认按 CurseForge 工程 ID 处理
+            if (Raw.All(char.IsDigit))
+            {
+                Result = new SourceUrlParseResult()
+                {
+                    Platform = ResourcePlatforms.CurseForge,
+                    ProjectKey = Raw,
+                    VersionKey = "",
+                    Url = Raw
+                };
+                return true;
+            }
+
+            if (!Raw.Contains("://"))
+                Raw = "https://" + Raw;
+            if (!System.Uri.TryCreate(Raw, UriKind.Absolute, out System.Uri ParsedUri) || string.IsNullOrEmpty(ParsedUri.Host))
+            {
+                Error = "无法识别的链接格式。";
+                return false;
+            }
+
+            string Host = ParsedUri.Host.ToLowerInvariant();
+            string[] Segments = ParsedUri.AbsolutePath.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries)
+                                   .Select(System.Uri.UnescapeDataString)
+                                   .ToArray();
+
+            if (Host == "curseforge.com" || Host.EndsWith(".curseforge.com", StringComparison.Ordinal))
+            {
+                int PackIndex = FindSegment(Segments, "modpacks");
+                if (PackIndex < 0 || PackIndex + 1 >= Segments.Length)
+                {
+                    Error = "这是 CurseForge 的非整合包页面。请粘贴“整合包”项目页、版本页或文件页链接。";
+                    return false;
+                }
+                string ProjectKey = Segments[PackIndex + 1];
+                string VersionKey = "";
+                int FileIndex = FindSegment(Segments, "files", PackIndex + 2);
+                if (FileIndex >= 0 && FileIndex + 1 < Segments.Length)
+                    VersionKey = Segments[FileIndex + 1];
+                Result = new SourceUrlParseResult()
+                {
+                    Platform = ResourcePlatforms.CurseForge,
+                    ProjectKey = ProjectKey,
+                    VersionKey = VersionKey,
+                    Url = Raw
+                };
+                return true;
+            }
+
+            if (Host == "modrinth.com" || Host.EndsWith(".modrinth.com", StringComparison.Ordinal))
+            {
+                int PackIndex = FindSegment(Segments, "modpack");
+                if (PackIndex < 0 || PackIndex + 1 >= Segments.Length)
+                {
+                    Error = "这是 Modrinth 的非整合包页面。请粘贴“整合包”项目页或版本页链接。";
+                    return false;
+                }
+                string ProjectKey = Segments[PackIndex + 1];
+                string VersionKey = "";
+                int VersionIndex = FindSegment(Segments, "version", PackIndex + 2);
+                if (VersionIndex >= 0 && VersionIndex + 1 < Segments.Length)
+                    VersionKey = Segments[VersionIndex + 1];
+                Result = new SourceUrlParseResult()
+                {
+                    Platform = ResourcePlatforms.Modrinth,
+                    ProjectKey = ProjectKey,
+                    VersionKey = VersionKey,
+                    Url = Raw
+                };
+                return true;
+            }
+
+            Error = "只支持 CurseForge 或 Modrinth 的整合包链接。";
+            return false;
+        }
+
+        private static int FindSegment(string[] Segments, string Value, int Start = 0)
+        {
+            for (int i = Math.Max(0, Start); i < Segments.Length; i++)
+            {
+                if (string.Equals(Segments[i], Value, StringComparison.OrdinalIgnoreCase))
+                    return i;
+            }
+            return -1;
+        }
+
+        /// <summary>
+        /// 联网确认链接对应的工程与版本，返回可直接写入实例的来源信息。必须在线程中执行。
+        /// 项目页链接只记录工程；版本页 / 文件页链接会额外记录当前版本。
+        /// </summary>
+        public static SourceResolveResult ResolveSourceFromUrl(string Text)
+        {
+            if (!TryParseSourceUrl(Text, out SourceUrlParseResult Parsed, out string Error))
+                throw new InvalidOperationException(Error);
+
+            string ProjectId = Parsed.ProjectKey;
+            string ProjectName;
+            if (Parsed.Platform == ResourcePlatforms.CurseForge)
+            {
+                if (!ProjectId.All(char.IsDigit))
+                    ProjectId = ResolveCurseForgeSlug(ProjectId);
+            }
+            else
+            {
+                // Modrinth 的项目页使用 slug；先通过单项目接口换取真正的 project_id
+                JToken RawProject = ModDownload.DlModRequest($"https://api.modrinth.com/v2/project/{Uri.EscapeDataString(ProjectId)}");
+                string ProjectType = RawProject?["project_type"]?.ToString() ?? "";
+                if (!string.IsNullOrEmpty(ProjectType) && !string.Equals(ProjectType, "modpack", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("该 Modrinth 项目不是整合包。");
+                ProjectId = RawProject?["id"]?.ToString() ?? "";
+                if (string.IsNullOrEmpty(ProjectId))
+                    throw new InvalidOperationException("无法从 Modrinth 获取该项目的 ID。");
+            }
+
+            ResourceProject Project = ResourceProject.FromProjectIds(new[] { ProjectId }, Parsed.Platform).FirstOrDefault();
+            if (Project is null)
+                throw new InvalidOperationException("没有找到对应的整合包项目。");
+            if (!Project.Types.HasFlag(ResourceTypes.ModPack))
+                throw new InvalidOperationException("该链接对应的项目不是整合包。");
+            ProjectName = string.IsNullOrEmpty(Project.TranslatedName) ? Project.RawName : Project.TranslatedName;
+
+            List<ResourceVersion> Versions = ResourceVersion.FromProjectId(Project.Id, Parsed.Platform, false);
+            ResourceVersion Selected = null;
+            if (!string.IsNullOrEmpty(Parsed.VersionKey))
+            {
+                string Key = Uri.UnescapeDataString(Parsed.VersionKey.Trim());
+                Selected = Versions.FirstOrDefault(v => VersionMatches(v, Key));
+                if (Selected is null)
+                    throw new InvalidOperationException($"没有在整合包中找到链接指定的版本：{Key}");
+            }
+
+            string VersionName = Selected is null
+                ? ""
+                : (!string.IsNullOrEmpty(Selected.Version) ? Selected.Version : Selected.Display);
+            return new SourceResolveResult()
+            {
+                Source = new ModModpack.ModpackSourceInfo()
+                {
+                    Platform = Parsed.Platform,
+                    ProjectId = Project.Id,
+                    VersionId = Selected?.Id ?? "",
+                    VersionName = VersionName ?? "",
+                    Url = Parsed.Url
+                },
+                ProjectName = ProjectName,
+                VersionDisplay = VersionName ?? "",
+                Url = Parsed.Url
+            };
+        }
+
+        private static bool VersionMatches(ResourceVersion Version, string Key)
+        {
+            return string.Equals(Version.Id, Key, StringComparison.OrdinalIgnoreCase)
+                   || string.Equals(Version.Version, Key, StringComparison.OrdinalIgnoreCase)
+                   || string.Equals(Version.Display, Key, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>把 CurseForge 项目短名解析为数字工程 ID。</summary>
+        private static string ResolveCurseForgeSlug(string Slug)
+        {
+            Exception LastError = null;
+            string Encoded = Uri.EscapeDataString(Slug);
+            string[] Queries =
+            {
+                $"https://api.curseforge.com/v1/mods/search?gameId=432&slug={Encoded}&pageSize=20",
+                $"https://api.curseforge.com/v1/mods/search?gameId=432&classId={CurseForgeModpackClassId}&searchFilter={Encoded}&pageSize=20"
+            };
+            foreach (string Query in Queries)
+            {
+                try
+                {
+                    JToken Response = ModDownload.DlModRequest(Query);
+                    if (Response?["data"] is not JArray Data)
+                        continue;
+                    foreach (JObject Item in Data.OfType<JObject>())
+                    {
+                        if (string.Equals(Item["slug"]?.ToString(), Slug, StringComparison.OrdinalIgnoreCase))
+                        {
+                            string Id = Item["id"]?.ToString();
+                            if (!string.IsNullOrEmpty(Id))
+                                return Id;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LastError = ex;
+                    Logger.Warn(ex, $"通过 CurseForge 查询项目短名失败：{Slug}");
+                }
+            }
+            throw new InvalidOperationException($"无法解析 CurseForge 项目短名“{Slug}”，请改用项目数字 ID 或检查网络 / API Key。", LastError);
+        }
+
+        /// <summary>读取实例中保存的数据源链接；没有时返回空字符串。</summary>
+        public static string GetSourceUrl(ModMinecraft.McInstance Instance)
+        {
+            if (Instance is null)
+                return "";
+            return ModBase.ReadIni(Path.Combine(Instance.PathVersion, @"PCL\Setup.ini"), "VersionModpackUrl", "").Trim();
+        }
+
+        /// <summary>保存手动配置的数据源，并刷新实例缓存。</summary>
+        public static void SaveSource(ModMinecraft.McInstance Instance, ModModpack.ModpackSourceInfo Source, string Url = null)
+        {
+            if (Instance is null)
+                throw new ArgumentNullException(nameof(Instance));
+            if (Source is null || (Source.Platform != ResourcePlatforms.CurseForge && Source.Platform != ResourcePlatforms.Modrinth))
+                throw new ArgumentException("整合包来源平台无效。", nameof(Source));
+            if (string.IsNullOrEmpty(Source.ProjectId))
+                throw new ArgumentException("整合包工程 ID 不能为空。", nameof(Source));
+
+            string Ini = Path.Combine(Instance.PathVersion, @"PCL\Setup.ini");
+            ModBase.WriteIni(Ini, "VersionModpackSource", Source.Platform.ToString());
+            ModBase.WriteIni(Ini, "VersionModpackId", Source.ProjectId);
+            ModBase.WriteIni(Ini, "VersionModpackVersion", Source.VersionName ?? "");
+            ModBase.WriteIni(Ini, "VersionModpackFileId", Source.VersionId ?? "");
+            string SavedUrl = !string.IsNullOrEmpty(Url) ? Url : Source.Url;
+            if (!string.IsNullOrEmpty(SavedUrl))
+                ModBase.WriteIni(Ini, "VersionModpackUrl", SavedUrl.Trim());
+            ModBase.IniClearCache(Ini);
+            Instance.ResetSettingsCache();
+            ModBase.WriteIni(ModMinecraft.McFolderSelected + "PCL.ini", "InstanceCache", "");
+        }
+
+        /// <summary>
+        /// 判断实例是否“像整合包”：有整合包来源标记，或存在 mods / config / defaultconfigs 且非空。
+        /// 用于给手动导入、但没有保存来源信息的整合包显示“配置数据源”入口。
+        /// </summary>
+        public static bool IsModpackInstance(ModMinecraft.McInstance Instance)
+        {
+            if (Instance is null)
+                return false;
+            try
+            {
+                string Ini = Path.Combine(Instance.PathVersion, @"PCL\Setup.ini");
+                foreach (string Key in new[] { "VersionModpackSource", "VersionModpackId", "VersionModpackVersion" })
+                {
+                    if (!string.IsNullOrWhiteSpace(ModBase.ReadIni(Ini, Key, "")))
+                        return true;
+                }
+                foreach (string Folder in new[] { "mods", "defaultconfigs" })
+                {
+                    string FolderPath = Path.Combine(Instance.PathIndie, Folder);
+                    if (DirectoryUtils.Exists(FolderPath) && DirectoryUtils.EnumerateFiles(FolderPath, true, "*").Any())
+                        return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "判断实例是否为整合包失败");
+            }
+            return false;
         }
 
         #endregion
@@ -168,7 +495,8 @@ namespace PCL
                 Platform = Platform,
                 ProjectId = ProjectId,
                 VersionId = ModBase.ReadIni(Ini, "VersionModpackFileId", "").Trim(),
-                VersionName = ModBase.ReadIni(Ini, "VersionModpackVersion", "").Trim()
+                VersionName = ModBase.ReadIni(Ini, "VersionModpackVersion", "").Trim(),
+                Url = ModBase.ReadIni(Ini, "VersionModpackUrl", "").Trim()
             };
             return true;
         }
@@ -177,7 +505,7 @@ namespace PCL
         public static UpdateCheckResult CheckForUpdate(ModMinecraft.McInstance Instance)
         {
             if (!TryGetSource(Instance, out ModModpack.ModpackSourceInfo Source))
-                throw new InvalidOperationException("该实例没有保存整合包来源信息（需要从 CurseForge / Modrinth 的资源页安装），无法在线更新。");
+                throw new InvalidOperationException("该实例还没有配置整合包数据源，请先在实例概览页点击“配置数据源”。");
 
             List<ResourceVersion> Versions = ResourceVersion.FromProjectId(Source.ProjectId, Source.Platform, false);
             string McName = Instance?.Version?.VanillaName;
@@ -1058,6 +1386,8 @@ namespace PCL
             ModBase.WriteIni(Ini, "VersionModpackVersion", !string.IsNullOrEmpty(Check.Latest.Version) ? Check.Latest.Version : Check.Latest.Display);
             ModBase.WriteIni(Ini, "VersionModpackSource", Check.Source.Platform.ToString());
             ModBase.WriteIni(Ini, "VersionModpackFileId", Check.Latest.Id);
+            if (!string.IsNullOrEmpty(Check.Source.Url))
+                ModBase.WriteIni(Ini, "VersionModpackUrl", Check.Source.Url);
             ModBase.WriteIni(Ini, "VersionModpackUpdateTime", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             ModBase.IniClearCache(Ini);
             Instance.ResetSettingsCache();
