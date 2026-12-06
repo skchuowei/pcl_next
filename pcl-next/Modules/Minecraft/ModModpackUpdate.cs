@@ -379,6 +379,14 @@ namespace PCL
             if (!ModMinecraft.McInstanceLock.TryAcquire(Worker, Instance.PathVersion))
             {
                 ModMain.Hint("该实例正在被其他任务占用，暂时无法更新！", ModMain.HintType.Red);
+                try
+                {
+                    DirectoryUtils.Delete(StagingRoot);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn(ex, "清理未启动的整合包更新临时目录失败");
+                }
                 return false;
             }
             Worker.Stopped += () => ModBase.RunInUi(() =>
