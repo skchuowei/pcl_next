@@ -457,7 +457,7 @@ namespace PCL
                     if (!string.IsNullOrWhiteSpace(ModBase.ReadIni(Ini, Key, "")))
                         return true;
                 }
-                foreach (string Folder in new[] { "mods", "defaultconfigs" })
+                foreach (string Folder in new[] { "mods", "config", "defaultconfigs" })
                 {
                     string FolderPath = Path.Combine(Instance.PathIndie, Folder);
                     if (DirectoryUtils.Exists(FolderPath) && DirectoryUtils.EnumerateFiles(FolderPath, true, "*").Any())
