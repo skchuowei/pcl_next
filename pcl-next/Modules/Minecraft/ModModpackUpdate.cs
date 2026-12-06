@@ -1005,6 +1005,13 @@ namespace PCL
                 Components = Plan.Components
             });
             InstallLoaders.AddRange(MergeLoaders);
+            InstallLoaders.Add(new ModLoader.LoaderTask<string, int>("整理版本文件", _ =>
+            {
+                EnsureBuildVersionFiles(BuildRoot, Instance.Name);
+            })
+            {
+                ProgressWeight = 0.1d
+            });
             InstallLoaders.Add(new ModLoader.LoaderTask<string, int>("校验新整合包", SubTask =>
             {
                 VerifyBuild(BuildRoot, Instance.Name, Plan);
@@ -1161,11 +1168,68 @@ namespace PCL
             }
         }
 
+        /// <summary>
+        /// 把安装器按暂存目录名生成的版本文件改名为实例名。
+        /// 正常安装时 McInstallLoadersGet 的 VersionFolder 就是版本目录，JSON / jar 名与目录名一致；
+        /// 更新时 VersionFolder 是暂存目录 <c>build</c>，安装器会生成 <c>build.json</c>、<c>build.jar</c>
+        /// 并把 JSON 的 id 写成 <c>build</c>，直接校验会误报「缺少版本 JSON」，
+        /// 即使通过校验，复制回版本目录后也会因为 id / 文件名不匹配而无法启动。
+        /// 因此在校验前统一改成实例名。
+        /// </summary>
+        private static void EnsureBuildVersionFiles(string BuildRoot, string InstanceName)
+        {
+            string BuildFolderName = Path.GetFileName(BuildRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            string TargetJson = Path.Combine(BuildRoot, InstanceName + ".json");
+            string GeneratedJson = Path.Combine(BuildRoot, BuildFolderName + ".json");
+            if (!FileUtils.Exists(TargetJson) && FileUtils.Exists(GeneratedJson))
+            {
+                FileUtils.Move(GeneratedJson, TargetJson);
+                Logger.Info($"新整合包版本 JSON 已重命名：{BuildFolderName}.json → {InstanceName}.json");
+            }
+            if (FileUtils.Exists(TargetJson))
+            {
+                try
+                {
+                    JObject VersionJson = (JObject)FileUtils.ReadAsString(TargetJson, Encoding.UTF8).DeserializeJson();
+                    bool Changed = false;
+                    if (!string.Equals((string)VersionJson["id"], InstanceName, StringComparison.Ordinal))
+                    {
+                        VersionJson["id"] = InstanceName;
+                        Changed = true;
+                    }
+                    if (string.Equals((string)VersionJson["jar"], BuildFolderName, StringComparison.Ordinal))
+                    {
+                        VersionJson["jar"] = InstanceName;
+                        Changed = true;
+                    }
+                    if (Changed)
+                    {
+                        FileUtils.Write(TargetJson, VersionJson.ToString());
+                        Logger.Info($"新整合包版本 JSON 的 id / jar 已修正为：{InstanceName}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    throw new Exception("修正新整合包版本 JSON 失败，更新已中止。", ex);
+                }
+            }
+            string TargetJar = Path.Combine(BuildRoot, InstanceName + ".jar");
+            string GeneratedJar = Path.Combine(BuildRoot, BuildFolderName + ".jar");
+            if (!FileUtils.Exists(TargetJar) && FileUtils.Exists(GeneratedJar))
+            {
+                FileUtils.Move(GeneratedJar, TargetJar);
+                Logger.Info($"新整合包版本 jar 已重命名：{BuildFolderName}.jar → {InstanceName}.jar");
+            }
+        }
+
         private static void VerifyBuild(string BuildRoot, string InstanceName, PackPlan Plan)
         {
             string JsonPath = Path.Combine(BuildRoot, InstanceName + ".json");
             if (!FileUtils.Exists(JsonPath))
                 throw new Exception("新整合包安装后缺少版本 JSON，更新已中止。");
+            string JarPath = Path.Combine(BuildRoot, InstanceName + ".jar");
+            if (!FileUtils.Exists(JarPath))
+                throw new Exception("新整合包安装后缺少版本 jar，更新已中止。");
             var Missing = Plan.ExpectedPaths.Where(p => !FileUtils.Exists(Path.Combine(BuildRoot, p.Replace('/', Path.DirectorySeparatorChar)))).ToList();
             if (Missing.Count > 0)
                 throw new Exception($"新整合包文件不完整，缺少 {Missing.Count} 个文件，例如：{Missing[0]}");
