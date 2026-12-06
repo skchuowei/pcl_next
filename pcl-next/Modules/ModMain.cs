@@ -631,6 +631,7 @@ namespace PCL
         public static PageInstanceLeft FrmInstanceLeft;
         public static PageInstanceOverall FrmInstanceOverall;
         public static PageInstanceMod FrmInstanceMod;
+        public static PageInstanceModLang FrmInstanceModLang;
         public static PageInstanceModDisabled FrmInstanceModDisabled;
         public static PageInstanceSetup FrmInstanceSetup;
         public static PageInstanceExport FrmInstanceExport;

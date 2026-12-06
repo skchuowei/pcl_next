@@ -23,6 +23,7 @@ namespace PCL
             InitializeComponent();
             this.ItemOverall.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
             this.ItemMod.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
+            this.ItemModLang.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
             this.ItemModDisabled.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
             this.ItemSetup.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
             this.ItemModify.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
@@ -44,11 +45,13 @@ namespace PCL
             if (Instance is not null && Instance.Modable)
             {
                 this.ItemMod.Visibility = Visibility.Visible;
+                this.ItemModLang.Visibility = Visibility.Visible;
                 this.ItemModDisabled.Visibility = Visibility.Collapsed;
             }
             else
             {
                 this.ItemMod.Visibility = Visibility.Collapsed;
+                this.ItemModLang.Visibility = Visibility.Collapsed;
                 this.ItemModDisabled.Visibility = Visibility.Visible;
             }
         }
@@ -88,6 +91,12 @@ namespace PCL
                         if (ModMain.FrmInstanceMod is null)
                             ModMain.FrmInstanceMod = new PageInstanceMod();
                         return ModMain.FrmInstanceMod;
+                    }
+                case FormMain.PageSubType.InstanceModLang:
+                    {
+                        if (ModMain.FrmInstanceModLang is null)
+                            ModMain.FrmInstanceModLang = new PageInstanceModLang();
+                        return ModMain.FrmInstanceModLang;
                     }
                 case FormMain.PageSubType.InstanceModDisabled:
                     {
@@ -208,6 +217,12 @@ namespace PCL
                     {
                         PageInstanceMod.Refresh();
                         this.ItemMod.Checked = true;
+                        break;
+                    }
+                case FormMain.PageSubType.InstanceModLang:
+                    {
+                        ModMain.FrmInstanceModLang?.RefreshAll();
+                        this.ItemModLang.Checked = true;
                         break;
                     }
                 case FormMain.PageSubType.InstanceExport:

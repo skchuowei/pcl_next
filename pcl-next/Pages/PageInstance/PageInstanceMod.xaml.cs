@@ -36,6 +36,7 @@ namespace PCL
             this.BtnHintInstall.Click += (p1, p2) => BtnManageInstall_Click((object)p1, (MouseButtonEventArgs)p2);
             this.BtnManageDownload.Click += (p1, p2) => BtnManageDownload_Click((object)p1, (MouseButtonEventArgs)p2);
             this.BtnHintDownload.Click += (p1, p2) => BtnManageDownload_Click((object)p1, (MouseButtonEventArgs)p2);
+            this.BtnModLang.Click += (p1, p2) => BtnModLang_Click((object)p1, (EventArgs)p2);
             this.Load.StateChanged += (p1, p2, p3) => UnselectedAllWithAnimation();
             this.SearchBox.PreviewKeyDown += (p1, p2) => SearchBox_PreviewKeyDown((object)p1, (KeyEventArgs)p2);
             this.BtnFilterAll.Check += (p1, p2) => ChangeFilter((MyRadioButton)p1, (bool)p2);
@@ -367,6 +368,14 @@ namespace PCL
             {
                 Logger.Error(ex, "打开 Mods 文件夹失败", LogBehavior.Alert);
             }
+        }
+
+        /// <summary>跳转到 Mod 汉化页。</summary>
+        private void BtnModLang_Click(object sender, EventArgs e)
+        {
+            if (ModMain.FrmInstanceLeft is null)
+                return;
+            ModMain.FrmInstanceLeft.ItemModLang.Checked = true;
         }
 
         /// <summary>
