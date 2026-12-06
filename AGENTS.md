@@ -117,7 +117,7 @@
 > 9. **构建号继承（2026-11-08 补）**：三条新仓库是全新 git 历史，§5.2.1 的固定锚点
 >    `85c17f13` 不可达。每份仓库根的 `scripts\build-number.base` 记录本线继承的编号
 >    （Windows 65 / Linux 71 / Android 60），由 `Get-BuildSmallVersion.ps1` 在退化分支
->    叠加：基线提交继承旧线编号，之后每提交 +1；**禁止手工改 `obj\pcl-build.small` 伪造**。
+>    叠加：基线提交继承旧线编号，之后每提交 +1；**禁止手工改 `pcl-next\.build-cache\pcl-build.small` 伪造**。
 >    构建号仅在**同一仓库内**单调递增，三份仓库之间不可互比大小。
 >
 > 本节为**架构 / 用途维度**总闸；具体路径、命令与判定见下列各节。
@@ -195,7 +195,7 @@ bin-net10\<开发代号>\<版本名>-<构建号>\<运行环境>\
   事后无法判断某个目录里到底是哪次提交编的。构建号单调递增（(自固定锚点以来提交数 + 本机累计编译次数) × 0.01，
   2026-11-14 起每次编译 +0.01），
   所以「后编的目录名一定比先编的大」，一眼就能分辨新旧。
-  构建号由 `pcl-next\obj\pcl-build.small` 提供（MSBuild 求值期读文件，不跑 git），
+  构建号由 `pcl-next\.build-cache\pcl-build.small` 提供（MSBuild 求值期读文件，不跑 git），
   刷新时机见 §0.3.2。
 - `<运行环境>`：RID 名，`win-x64` / `win-arm64` / `linux-x64` / `linux-arm64` / `android-arm64`。
   **必须显式传 `-r`，禁止 `any` 占位；未指定 RID 由 `PclRidGuard` 直接编译报错**
@@ -305,7 +305,7 @@ bin-net10/<开发代号>/<版本名>-<构建号>/<运行环境>/cli/     ← PCL
 更不能让「命令行传参正确」代替「配置本身正确」——传参只会掩盖配置缺陷。
 凡是把某个配置写成「已正确，保持」的条文，必须附上它满足哪一条**可机械校验**的判据。
 
-#### 0.3.2 构建号缓存（`pcl-next\obj\pcl-build.small`）
+#### 0.3.2 构建号缓存（`pcl-next\.build-cache\pcl-build.small`）
 
 目录名里的构建号由缓存文件提供，不是每次构建现场算的。原因很实在：
 MSBuild 的属性求值发生在所有 Target 之前，那个阶段只能调用白名单内的属性函数，
@@ -318,7 +318,13 @@ MSBuild 的属性求值发生在所有 Target 之前，那个阶段只能调用�
 | 本地验证构建 | `scripts\Build.ps1` 开头 | 构建前先落盘，目录名当次即准 |
 | CI 构建 / 发布 | workflow 的 `Refresh build number cache` 步骤 | 保证 CI 目录名与制品名同源 |
 | `git commit` 成功后 | `post-commit` 钩子 | 提交后立即正确，IDE 里直接编译也准 |
-| 每次构建成功结束 | `pcl-next.csproj` 的 `PclBuildSeqBump` 目标 | `obj\pcl-build.seq` +1，**下一次编译换新号**（2026-11-14） |
+| 每次构建成功结束 | `pcl-next.csproj` 的 `PclBuildSeqBump` 目标 | `pcl-next\.build-cache\pcl-build.seq` +1，**下一次编译换新号**（2026-11-14） |
+
+> **2026-12-05 缓存位置调整**：缓存从 `pcl-next\obj\` 移到 `pcl-next\.build-cache\`。
+> 直接原因是 `dotnet clean` 会删除整个 `obj\`，把本机编译序号一起清掉，构建号从 3.x 回退到 1.x；
+> 新目录已加入 `.gitignore`，`dotnet clean` 不再影响构建号。`Directory.Build.props` 的
+> `PclBuildCacheDir` / `PclBuildCacheFile`、`pcl-next.csproj`、`Get-BuildSmallVersion.ps1`、
+> `Build.ps1` 与两个 Git 钩子必须保持同一路径，禁止各自手写副本。
 
 - **口径（2026-11-14 起）**：构建号 = (提交数 + 本机累计编译次数) × 0.01，
   每次编译 +0.01。计数只在构建**成功结束**时 +1（一次构建只加一次），
@@ -358,7 +364,7 @@ MSBuild 的属性求值发生在所有 Target 之前，那个阶段只能调用�
    `PclVersionDirGuard` 会用「必须等于 `$(PclVersion)-$(PclBuildSmall)`」直接报错。
    遇到 exe 被占用（MSB3021/MSB3027），正确处置是关闭正在运行的程序或用
    `dotnet build -t:Compile` 只验证编译，**不是**换目录名。
-4. 新缓存 `pcl-next\obj\pcl-build.uuid`（`<uuid>|<contentId>`）与 `pcl-build.small`
+4. 新缓存 `pcl-next\.build-cache\pcl-build.uuid`（`<uuid>|<contentId>`）与 `pcl-build.small`
    同目录，同被 `.gitignore` 的 `[Oo]bj/` 覆盖；`-ForceNewUuid` 仅供
    「同一份代码重新出件」时显式调用，正常构建不得传。
 
@@ -537,7 +543,7 @@ ReleaseArtifacts/<开发代号>/<版本名>/<运行环境>/
    - 该值由 `scripts/Install-GitHooks.ps1` 安装的 `prepare-commit-msg` 钩子自动追加，
      装了钩子就不用管；未装钩子时必须手工执行 `scripts/Get-BuildSmallVersion.ps1` 补写；
    - 值由 `scripts\build-number.base` 的继承编号（Windows 65 / Linux 71 / Android 60）叠加基线提交数，
-     再叠加本机累计编译次数（`pcl-next\obj\pcl-build.seq`）推导，2026-11-14 起**每次编译 +0.01**；
+     再叠加本机累计编译次数（`pcl-next\.build-cache\pcl-build.seq`）推导，2026-11-14 起**每次编译 +0.01**；
      **禁止手工编造或复用旧值**；原固定锚点 `v2.100.0.1-dev.1` 在 2026-11-08 三仓库架构下已不可达（§0.3.2）。
      编号严格单调——后编译的产物一定大于先编译的，打新发布标签不归零；
    - 构建产物会自动把同一编号写进 `AssemblyInformationalVersion`、启动日志、关于页，
@@ -613,7 +619,7 @@ ReleaseArtifacts/<开发代号>/<版本名>/<运行环境>/
    禁用名称「PCL 手机版 / PCL Mobile」；关于页须 PCL 前缀 + 第三方后缀、首位署名 + 赞助链接（L1–L4）。
 4. **构建号各自继承**：每份仓库根的 `scripts\build-number.base` 记录本线继承编号
    （Windows 65 / Linux 71 / Android 60），由 `Get-BuildSmallVersion.ps1` 在基线提交数上叠加；
-   构建号仅同一仓库内单调，**三份仓库之间不可互比**，禁止手工改 `obj\pcl-build.small` 伪造（§0.3.2）。
+   构建号仅同一仓库内单调，**三份仓库之间不可互比**，禁止手工改 `pcl-next\.build-cache\pcl-build.small` 伪造（§0.3.2）。
 5. **产物两棵树各归本仓库**：测试版 → 本仓库 `pcl-next\bin-net10\...`，发布版存档 → 本仓库
    `ReleaseArtifacts\...`（§零），不再有「平台工作区 → 主工作区」的迁移动作。
 
@@ -653,7 +659,7 @@ ReleaseArtifacts/<开发代号>/<版本名>/<运行环境>/
 - **平台线用不带 `--match 'v*'` 的 `git describe` 判定当前代号**（违反 §0C.3；平台 tag 会让阶段与产物名误判）。
 - **在合规答复留存并开启 `PLATFORM_RELEASE_ENABLED` 之前对外创建平台 Release / 分发非 Windows 制品**（违反 §十）。
 - **把一个平台的改动直接拷进另一平台仓库**（违反 §十，等于绕过互不合并纪律且产物串台）。
-- **拿不同仓库的构建号互相比大小，或手工改 `obj\pcl-build.small` 伪造编号**（违反 §0.3.2 / §十）。
+- **拿不同仓库的构建号互相比大小，或手工改 `pcl-next\.build-cache\pcl-build.small` 伪造编号**（违反 §0.3.2 / §十）。
 - **Windows 发布只发 `win-x64` 不发 `win-arm64`，或两个 RID 共用同一个 PublishDir / 附件名**
   （违反 §0.4 / 规范 §5.3.1；共用目录会让后编的覆盖先编的，同名附件会被 GitHub 直接拒绝）。
 - **以「arm64 编不过就先只发 x64」收场**（违反规范 §5.3.1 第 5 条：要么修好，要么整次发布作废）。

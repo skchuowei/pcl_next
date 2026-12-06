@@ -135,7 +135,7 @@ MeloongCore.Tests → Shared + Wpf（TUnit 1.43，`net10.0-windows`）
 | 直接编（等价） | `dotnet build pcl-next/pcl-next.csproj -c Release -r win-x64 -p:PclChannel=Dev` | 同上（由 `$(PclGuiTreeRoot)` 决定） |
 | 内核单测 | `dotnet test PCL.Download.Tests/PCL.Download.Tests.csproj -c Release -r win-x64` | 临时 |
 | 发布（单文件） | `dotnet publish pcl-next/pcl-next.csproj -c Release -r win-x64 -p:PublishProfile=win-x64-single`（arm64 用 `win-arm64-single`） | **实际落** `pcl-next/publish/win-x64/<代号>/pcl-next.exe`；按 §0.6 再拷入 `ReleaseArtifacts/<代号>/<版本>/<RID>/` 并附 `更新日志.md`/`修复bug.md` |
-| 构建号 | `.\scripts\Get-BuildSmallVersion.ps1`；`post-commit` 钩子自动刷新 | `pcl-next/obj/pcl-build.small` |
+| 构建号 | `.\scripts\Get-BuildSmallVersion.ps1`；`post-commit` 钩子自动刷新 | `pcl-next/.build-cache/pcl-build.small` |
 
 - **构建号**：自锚点 `v2.100.0.1-dev.1` 起按提交数 ×0.01 单调递增；本机每次编译再 +0.01（`PclBuildSeqBump`），发布构建自动关闭递增；目录名必须带构建号，否则同版本多次构建互相覆盖。
 - **发布路径现状（重要）**：两个 `.pubxml` 的 `PublishDir` 仍是 `publish\<rid>\$(PclChannel)\`，与 `AGENTS.md` §0.6.4（必须指向 `ReleaseArtifacts`）**不一致**；CI 也按该路径上传 artifact。按规则归档时需二次搬运，不要以为 publish 已落在 `ReleaseArtifacts`。
