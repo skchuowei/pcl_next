@@ -691,7 +691,8 @@ namespace PCL
                             }
                         case ModBase.LoadState.Failed:
                             {
-                                Logger.Error(Current.Error, "整合包更新失败", LogBehavior.Alert);
+                                Logger.Error(Current.Error, "整合包更新失败", LogBehavior.None);
+                                ModBase.RunInUi(() => ModMain.Hint("整合包更新失败：" + Current.Error?.Message, ModMain.HintType.Red));
                                 break;
                             }
                         case ModBase.LoadState.Canceled:

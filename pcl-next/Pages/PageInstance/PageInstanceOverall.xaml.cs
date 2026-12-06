@@ -249,7 +249,7 @@ namespace PCL
                                 + "更新时会先在实例内临时目录下载并校验新整合包，然后自动备份原整合包与存档、设置等用户信息；"
                                 + "校验通过后才会替换游戏目录。更新完成后可在「实例设置 → 保留文件」中处置没有被更新包覆盖的文件。"
                                 + Environment.NewLine + Environment.NewLine + "是否立即更新？",
-                                "整合包更新", "立即更新", "取消", IsWarn: true) != 1)
+                                "整合包更新", "立即更新", "取消") != 1)
                             return;
                         if (!ModModpackUpdate.StartUpdate(Instance, Check))
                             this.LabModpackUpdate.Text = $"来源：{Check.Source.Platform} · 当前版本 {Check.CurrentVersion}";

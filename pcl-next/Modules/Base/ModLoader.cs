@@ -804,6 +804,26 @@ namespace PCL
                 return Conversions.ToBoolean(Method.Invoke(Loader, Args));
             }
             /// <summary>
+            /// 读取 <c>LoaderTask&lt;TIn, TOut&gt;.Output</c>。
+            /// 不能直接写 <c>((dynamic)Loader).Output</c>：迁移到 C# 后，某些加载器实例的
+            /// 运行时绑定会退化为 <see cref="LoaderBase"/>，抛
+            /// <c>RuntimeBinderException: LoaderBase does not contain a definition for Output</c>，
+            /// 导致组合任务在第一个已完成子任务处直接失败。
+            /// </summary>
+            private static object GetLoaderOutput(LoaderBase Loader)
+            {
+                try
+                {
+                    var Field = Loader.GetType().GetField("Output", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                    return Field?.GetValue(Loader);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn(ex, $"读取加载器输出失败：{Loader.Name}");
+                    return null;
+                }
+            }
+            /// <summary>
         /// 触发一次更新，以启动新加载器或完成。
         /// </summary>
             private void Update()
@@ -842,7 +862,7 @@ namespace PCL
                                         goto default;
                                     }
                                     // 更新下一个加载器的输入
-                                    Input = ((dynamic)((object)Loader)).Output;
+                                    Input = GetLoaderOutput(Loader);
                                 }
                                 // 如果不让继续启动，且已有加载器正在加载中，就不继续启动
                                 if (Loader.Block && !IsFinished)
