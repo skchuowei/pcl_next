@@ -224,6 +224,20 @@ namespace PCL
                 new Element { Kind = Kind.Path, Data = "M11 6a13 13 0 0 0 8.4-2.8A1 1 0 0 1 21 4v12a1 1 0 0 1-1.6.8A13 13 0 0 0 11 14H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z" },
                 new Element { Kind = Kind.Path, Data = "M6 14a12 12 0 0 0 2.4 7.2 2 2 0 0 0 3.2-2.4A8 8 0 0 1 10 14" },
                 new Element { Kind = Kind.Path, Data = "M8 6v8" }
+            },
+            // lucide: image-play —— 图片 + 播放三角，用于「背景与音乐」（背景图 + BGM）
+            ["image-play"] = new List<Element>
+            {
+                new Element { Kind = Kind.Path, Data = "M15 15.003a1 1 0 0 1 1.517-.859l4.997 2.997a1 1 0 0 1 0 1.718l-4.997 2.997a1 1 0 0 1-1.517-.86z" },
+                new Element { Kind = Kind.Path, Data = "M21 12.17V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6" },
+                new Element { Kind = Kind.Path, Data = "m6 21 5-5" },
+                new Element { Kind = Kind.Circle, Cx = 9, Cy = 9, R = 2 }
+            },
+            // lucide: panel-top —— 窗口 + 顶栏，用于「主页与入口」（主界面 / 首页版式）
+            ["panel-top"] = new List<Element>
+            {
+                new Element { Kind = Kind.Rect, X = 3, Y = 3, Width = 18, Height = 18, Radius = 2 },
+                new Element { Kind = Kind.Path, Data = "M3 9h18" }
             }
         };
 
