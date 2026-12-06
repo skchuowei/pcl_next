@@ -265,7 +265,7 @@ PageInstanceMod.BtnModLang
 
 - **内核**：`PCL.Download/ModLang` 4 个文件 + `ModLangDocument`；`ModLangTests` 22 个用例全绿。
 - **GUI**：`ModLangTranslators.cs`、`ModLangService.cs`、`PageInstanceModLang.xaml(.cs)` 及导航接线完成。
-- **构建**：`.\scripts\Build.ps1 -Channel Dev -Rid win-x64` 0 错误；产物落 `pcl-next\bin-net10\Dev\2.101.0.1-4.76\win-x64\`。
+- **构建**：`.\scripts\Build.ps1 -Channel Dev -Rid win-x64` 0 错误；产物落 `pcl-next\bin-net10\Dev\2.101.0.1-4.78\win-x64\`（提交后干净构建，构建标识不含 `.dirty`）。
 - **页面实例化冒烟**：STA 线程加载 `PCL.Application` 资源后构造 `PageInstanceModLang` 与 `PageInstanceLeft`，`PAGE OK` / `LEFT OK`。
 - **真实实例扫描**：`Zombie Invade 100 Days` → 143 个 jar、93 个含语言文件，与人工统计一致。
 - **真实翻译冒烟**：`%TEMP%` 副本中的 `chunksfadein`，Bing 通道 25/25 条全部翻译、0 条占位符失配，`zh_cn.json` 键集合与原文件一致并写回；备份 jar 与原文件 SHA256 一致。
