@@ -226,7 +226,7 @@ namespace PCL
                     }
                 case 2:
                     {
-                        ModBase.OpenWebsite("https://github.com/Meloong-Git/PCL/issues/");
+                        ModBase.OpenWebsite("https://github.com/skchuowei/pcl_next/issues");
                         break;
                     }
             }

@@ -903,7 +903,7 @@ namespace PCL
                 if (!IsLogShown)
                 {
                     ModMain.FeedbackInfo();
-                    Logger.Info("请在 https://github.com/Meloong-Git/PCL/issues 提交错误报告，以便于作者解决此问题！");
+                    Logger.Info("请在 https://github.com/skchuowei/pcl_next/issues 提交错误报告，以便于作者解决此问题！");
                     IsLogShown = true;
                     ModBase.StartProcess(Paths.Base + @"PCL\Log1.txt");
                 }

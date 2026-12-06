@@ -1354,7 +1354,7 @@ namespace PCL
             {
                 ModBase.OpenExplorer(Paths.Base + @"PCL\Log1.txt");
             }
-            ModBase.OpenWebsite("https://github.com/Meloong-Git/PCL/issues/");
+            ModBase.OpenWebsite("https://github.com/skchuowei/pcl_next/issues");
             } // [VB Port] end try
             // 对应 ModMain.vb:964-971 的「On Error Resume Next」：反馈流程只是辅助操作，其失败不影响用户继续使用。
             catch (System.ComponentModel.Win32Exception)

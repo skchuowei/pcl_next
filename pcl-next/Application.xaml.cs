@@ -85,16 +85,6 @@ namespace PCL
                         Logger.Error(ex, "开发者模式测试出错", LogBehavior.Alert);
                     }
                 }
-                // 检查 .NET Framework 版本
-                try
-                {
-                    if (Conversions.ToInteger(RegistryUtils.TryRead(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full", "Release", 999999)) < 528040)
-                        OldEnvironmentAssert();
-                }
-                catch (Exception ex)
-                {
-                    Logger.Warn(ex, "检查 .NET Framework 版本失败");
-                }
                 // 修复 WPF 字体加载（#3467）
                 try
                 {
@@ -491,15 +481,9 @@ namespace PCL
             if (ModBase.IsProgramEnding)
                 return;
             ModMain.FeedbackInfo();
-            string Detail = e.Exception.GetDisplay(true);
-            if (Detail.Contains("System.Windows.Threading.Dispatcher.Invoke") || Detail.Contains("MS.Internal.AppModel.ITaskbarList.HrInit") || Detail.Contains("未能加载文件或程序集") || Detail.Contains(".NET Framework")) // “自动错误判断” 的结果分析
-            {
-                OldEnvironmentAssert(e.Exception);
-            }
-            else
-            {
-                Logger.Error(e.Exception, "程序出现未知错误", LogBehavior.AlertThenCrash);
-            }
+            // 本工程为 .NET 10 自包含部署，不再依赖系统 .NET Framework；程序集加载/调度异常统一走通用崩溃日志兜底，
+            // 不再按旧 net48 口径提示安装 Framework 4.8。
+            Logger.Error(e.Exception, "程序出现未知错误", LogBehavior.AlertThenCrash);
             } // [VB Port] end try
             // 对应 Application.xaml.vb:202-221 的「On Error Resume Next」：全局异常处理器自身绝不能再抛异常。
             catch (InvalidOperationException)
@@ -508,7 +492,7 @@ namespace PCL
             }
             catch (System.ComponentModel.Win32Exception)
             {
-                // FeedbackInfo / OldEnvironmentAssert 触及系统信息或任务栏接口失败：诊断路径出错不影响兜底处理。
+                // FeedbackInfo 触及系统信息或任务栏接口失败：诊断路径出错不影响兜底处理。
             }
             catch (System.IO.IOException)
             {
@@ -522,18 +506,6 @@ namespace PCL
             {
                 // 上面各句的异常来自页面处理者等外部代码，类型无法穷举；VB 的 Resume Next 本就吞掉任意异常，
                 // 这里兜底保持一致：宁可漏掉一次错误上报，也不能让异常处理器抛出新异常导致进程直接退出。
-            }
-        }
-        private static void OldEnvironmentAssert(Exception ex = null)
-        {
-            ModBase.OpenWebsite("https://dotnet.microsoft.com/zh-cn/download/dotnet-framework/thank-you/net48-offline-installer");
-            if (ex is null)
-            {
-                Logger.Error($"你的 .NET Framework 版本过低或损坏，请下载并重新安装 .NET Framework 4.8！{Constants.vbCrLf}若安装失败，可以先卸载高版本的 .NET Framework 然后再试。", LogBehavior.AlertThenCrash);
-            }
-            else
-            {
-                Logger.Error(ex, $"你的 .NET Framework 版本过低或损坏，请下载并重新安装 .NET Framework 4.8！{Constants.vbCrLf}若安装失败，可以先卸载高版本的 .NET Framework 然后再试。", LogBehavior.AlertThenCrash);
             }
         }
 
