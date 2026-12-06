@@ -201,6 +201,29 @@ namespace PCL
                 new Element { Kind = Kind.Path, Data = "M16.7 13H19a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H7" },
                 new Element { Kind = Kind.Path, Data = "M 7 17h.01" },
                 new Element { Kind = Kind.Path, Data = "m11 8 2.3-2.3a2.4 2.4 0 0 1 3.404.004L18.6 7.6a2.4 2.4 0 0 1 .026 3.434L9.9 19.8" }
+            },
+            // lucide: wallpaper —— 屏幕 + 山与太阳，用于「背景与音乐」（背景图/壁纸）
+            ["wallpaper"] = new List<Element>
+            {
+                new Element { Kind = Kind.Path, Data = "M12 17v4" },
+                new Element { Kind = Kind.Path, Data = "M8 21h8" },
+                new Element { Kind = Kind.Path, Data = "m9 17 6.1-6.1a2 2 0 0 1 2.81.01L22 15" },
+                new Element { Kind = Kind.Circle, Cx = 8, Cy = 9, R = 2 },
+                new Element { Kind = Kind.Rect, X = 2, Y = 3, Width = 20, Height = 14, Radius = 2 }
+            },
+            // lucide: folder-down —— 文件夹带下箭头，用于「下载与资源」
+            ["folder-down"] = new List<Element>
+            {
+                new Element { Kind = Kind.Path, Data = "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" },
+                new Element { Kind = Kind.Path, Data = "M12 10v6" },
+                new Element { Kind = Kind.Path, Data = "m15 13-3 3-3-3" }
+            },
+            // lucide: megaphone —— 喇叭，用于「通知与更新」
+            ["megaphone"] = new List<Element>
+            {
+                new Element { Kind = Kind.Path, Data = "M11 6a13 13 0 0 0 8.4-2.8A1 1 0 0 1 21 4v12a1 1 0 0 1-1.6.8A13 13 0 0 0 11 14H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z" },
+                new Element { Kind = Kind.Path, Data = "M6 14a12 12 0 0 0 2.4 7.2 2 2 0 0 0 3.2-2.4A8 8 0 0 1 10 14" },
+                new Element { Kind = Kind.Path, Data = "M8 6v8" }
             }
         };
 
