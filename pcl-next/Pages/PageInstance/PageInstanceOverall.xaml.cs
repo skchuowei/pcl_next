@@ -36,6 +36,7 @@ namespace PCL
             this.BtnManageScript.Click += (p1, p2) => BtnManageScript_Click();
             this.BtnManageCheck.Click += (p1, p2) => BtnManageCheck_Click((object)p1, (EventArgs)p2);
             this.BtnManageDelete.Click += (p1, p2) => BtnManageDelete_Click((object)p1, (EventArgs)p2);
+            this.BtnModpackUpdate.Click += (p1, p2) => BtnModpackUpdate_Click();
             this.Loaded += PageSetupLaunch_Loaded;
         }
         private void PageSetupLaunch_Loaded(object sender, RoutedEventArgs e)
@@ -59,7 +60,7 @@ namespace PCL
         /// <summary>
     /// 确保当前页面上的信息已正确显示。
     /// </summary>
-        private void Reload()
+        public void Reload()
         {
             if (PageInstanceLeft.Instance is null)
             {
@@ -145,6 +146,19 @@ namespace PCL
             string PackSource = ModBase.ReadIni(InstanceIni, "VersionModpackSource", "");
             PanModpack.Content = null;
             PanModpack.Visibility = Visibility.Collapsed;
+
+            // 在线更新入口：需要同时具备来源平台、工程 ID 与安装时保存的版本标识
+            PanModpackUpdate.Visibility = Visibility.Collapsed;
+            if (ModModpackUpdate.TryGetSource(Instance, out var UpdateSource))
+            {
+                PanModpackUpdate.Visibility = Visibility.Visible;
+                bool IsIndie = PathUtils.IsSame(PathUtils.AddSlashSuffix(Instance.PathVersion), PathUtils.AddSlashSuffix(Instance.PathIndie));
+                BtnModpackUpdate.IsEnabled = IsIndie;
+                this.LabModpackUpdate.Text = IsIndie
+                    ? $"来源：{UpdateSource.Platform} · 当前版本 {(string.IsNullOrEmpty(UpdateSource.VersionName) ? "未知版本" : UpdateSource.VersionName)}"
+                    : "该实例未开启版本隔离，无法在线更新整合包。";
+            }
+
             if (string.IsNullOrEmpty(PackId) || PackSource != "CurseForge" && PackSource != "Modrinth")
                 return;
             var Platform = (ResourcePlatforms)Enum.Parse(typeof(ResourcePlatforms), PackSource);
@@ -175,6 +189,66 @@ namespace PCL
                     Logger.Warn(ex, $"获取整合包在线信息失败（{PackId}）");
                 }
             }, "实例整合包信息");
+        }
+
+        /// <summary>
+        /// 检查并启动整合包在线更新。检查走后台线程，确认后再交给更新内核。
+        /// </summary>
+        private void BtnModpackUpdate_Click()
+        {
+            var Instance = PageInstanceLeft.Instance;
+            if (Instance is null)
+                return;
+            if (ModMinecraft.McInstanceLock.IsLocked(Instance))
+            {
+                ModMain.Hint("该实例正在被修改或运行，请稍后再更新整合包！", ModMain.HintType.Red);
+                return;
+            }
+            string InstancePath = Instance.PathVersion;
+            this.BtnModpackUpdate.IsEnabled = false;
+            this.LabModpackUpdate.Text = "正在检查整合包更新...";
+            ModBase.RunInNewThread(() =>
+            {
+                try
+                {
+                    ModModpackUpdate.UpdateCheckResult Check = ModModpackUpdate.CheckForUpdate(Instance);
+                    ModBase.RunInUi(() =>
+                    {
+                        if (PageInstanceLeft.Instance is null || !PathUtils.IsSame(PageInstanceLeft.Instance.PathVersion, InstancePath))
+                            return;
+                        this.BtnModpackUpdate.IsEnabled = true;
+                        this.LabModpackUpdate.Text = $"来源：{Check.Source.Platform} · 当前版本 {Check.CurrentVersion}";
+                        if (!Check.IsNewer)
+                        {
+                            ModMain.Hint($"当前已是最新整合包版本：{Check.LatestVersion}", ModMain.HintType.Blue);
+                            return;
+                        }
+                        if (ModMain.MyMsgBox(
+                                $"发现新的整合包版本：{Check.CurrentVersion} → {Check.LatestVersion}{Environment.NewLine}{Environment.NewLine}"
+                                + "更新时会先在实例内临时目录下载并校验新整合包，然后自动备份原整合包与存档、设置等用户信息；"
+                                + "校验通过后才会替换游戏目录。更新完成后可在「实例设置 → 保留文件」中处置没有被更新包覆盖的文件。"
+                                + Environment.NewLine + Environment.NewLine + "是否立即更新？",
+                                "整合包更新", "立即更新", "取消", IsWarn: true) != 1)
+                            return;
+                        if (!ModModpackUpdate.StartUpdate(Instance, Check))
+                            this.LabModpackUpdate.Text = $"来源：{Check.Source.Platform} · 当前版本 {Check.CurrentVersion}";
+                        else
+                            this.LabModpackUpdate.Text = "更新任务已启动，可在任务列表查看进度。";
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn(ex, $"检查整合包更新失败（{Instance.Name}）");
+                    ModBase.RunInUi(() =>
+                    {
+                        if (PageInstanceLeft.Instance is null || !PathUtils.IsSame(PageInstanceLeft.Instance.PathVersion, InstancePath))
+                            return;
+                        this.BtnModpackUpdate.IsEnabled = true;
+                        this.LabModpackUpdate.Text = "检查整合包更新失败，详情见 PCL 日志。";
+                        ModMain.Hint("检查整合包更新失败：" + ex.Message, ModMain.HintType.Red);
+                    });
+                }
+            }, "检查整合包更新");
         }
 
         private void AddInfoRow(string Title, string Info, string Logo)

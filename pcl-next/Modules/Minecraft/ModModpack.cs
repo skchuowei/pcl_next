@@ -24,6 +24,18 @@ namespace PCL
     public static class ModModpack
     {
 
+        /// <summary>
+    /// 从资源下载页安装整合包时一并保存的来源信息。
+    /// 手动导入的整合包没有这些信息，此时在线更新入口不可用。
+    /// </summary>
+        public sealed class ModpackSourceInfo
+        {
+            public ResourcePlatforms Platform;
+            public string ProjectId;
+            public string VersionId;
+            public string VersionName;
+        }
+
         // 触发整合包安装的外部接口
         /// <summary>
     /// 弹窗要求选择一个整合包文件并进行安装。
@@ -44,7 +56,7 @@ namespace PCL
     /// 构建并启动安装给定的整合包文件的加载器，并返回该加载器。若失败则抛出异常。
     /// 必须在工作线程执行。
     /// </summary>
-        public static ModLoader.LoaderCombo<string> ModpackInstall(string File, string InstanceName = null, string Logo = null)
+        public static ModLoader.LoaderCombo<string> ModpackInstall(string File, string InstanceName = null, string Logo = null, ModpackSourceInfo Source = null)
         {
             Logger.Info($"整合包安装请求：{File ?? "null"}");
             ZipArchive Archive = null;
@@ -199,7 +211,7 @@ namespace PCL
                     case 0:
                         {
                             Logger.Info("整合包种类：CurseForge");
-                            return InstallPackCurseForge(File, Archive, ArchiveBaseFolder, InstanceName, Logo);
+                            return InstallPackCurseForge(File, Archive, ArchiveBaseFolder, InstanceName, Logo, Source);
                         }
                     case 1:
                         {
@@ -219,7 +231,7 @@ namespace PCL
                     case 4:
                         {
                             Logger.Info("整合包种类：Modrinth");
-                            return InstallPackModrinth(File, Archive, ArchiveBaseFolder, InstanceName, Logo);
+                            return InstallPackModrinth(File, Archive, ArchiveBaseFolder, InstanceName, Logo, Source);
                         }
                     case 9:
                         {
@@ -246,7 +258,7 @@ namespace PCL
             }
         }
 
-        private static void ExtractModpackFiles(string InstallTemp, string FileAddress, CancellationToken c = default, ProgressProvider p = null)
+        internal static void ExtractModpackFiles(string InstallTemp, string FileAddress, CancellationToken c = default, ProgressProvider p = null)
         {
             DirectoryUtils.Delete(InstallTemp);
             c.ThrowIfCancellationRequested();
@@ -256,7 +268,7 @@ namespace PCL
     /// 从整合包的 override 目录复制文件，同时设置 PCL 的配置文件与版本隔离。
     /// 对路径末尾是否为 \ 没有要求。
     /// </summary>
-        private static void CopyOverrideDirectory(string OverridesFolder, string VersionFolder, ModLoader.LoaderBase Loader)
+        internal static void CopyOverrideDirectory(string OverridesFolder, string VersionFolder, ModLoader.LoaderBase Loader)
         {
             OverridesFolder = PathUtils.AddSlashSuffix(OverridesFolder);
             VersionFolder = PathUtils.AddSlashSuffix(VersionFolder);
@@ -324,7 +336,7 @@ namespace PCL
         #region 不同类型整合包的安装方法
 
         // CurseForge
-        private static ModLoader.LoaderCombo<string> InstallPackCurseForge(string FileAddress, ZipArchive Archive, string ArchiveBaseFolder, string InstanceName = null, string Logo = null)
+        private static ModLoader.LoaderCombo<string> InstallPackCurseForge(string FileAddress, ZipArchive Archive, string ArchiveBaseFolder, string InstanceName = null, string Logo = null, ModpackSourceInfo Source = null)
         {
 
             // 读取 Json 文件
@@ -544,9 +556,11 @@ namespace PCL
             Loaders.Add(new ModLoader.LoaderTask<string, string>("最终整理文件", (Task) =>
         {
             // 留存整合包来源信息（实例设置概览页在线工程卡的数据来源）
-            ModBase.WriteIni(VersionFolder + @"PCL\Setup.ini", "VersionModpackId", (Json["projectID"] ?? "").ToString());
-            ModBase.WriteIni(VersionFolder + @"PCL\Setup.ini", "VersionModpackVersion", (Json["version"] ?? "").ToString());
+            ModBase.WriteIni(VersionFolder + @"PCL\Setup.ini", "VersionModpackId", !string.IsNullOrEmpty(Source?.ProjectId) ? Source.ProjectId : (Json["projectID"] ?? "").ToString());
+            ModBase.WriteIni(VersionFolder + @"PCL\Setup.ini", "VersionModpackVersion", !string.IsNullOrEmpty(Source?.VersionName) ? Source.VersionName : (Json["version"] ?? "").ToString());
             ModBase.WriteIni(VersionFolder + @"PCL\Setup.ini", "VersionModpackSource", "CurseForge");
+            if (!string.IsNullOrEmpty(Source?.VersionId))
+                ModBase.WriteIni(VersionFolder + @"PCL\Setup.ini", "VersionModpackFileId", Source.VersionId);
             // 设置图标
             if (Logo is not null && FileUtils.Exists(Logo))
             {
@@ -601,7 +615,7 @@ namespace PCL
         }
 
         // Modrinth
-        private static ModLoader.LoaderCombo<string> InstallPackModrinth(string FileAddress, ZipArchive Archive, string ArchiveBaseFolder, string InstanceName = null, string Logo = null)
+        private static ModLoader.LoaderCombo<string> InstallPackModrinth(string FileAddress, ZipArchive Archive, string ArchiveBaseFolder, string InstanceName = null, string Logo = null, ModpackSourceInfo Source = null)
         {
 
             // 读取 Json 文件
@@ -760,9 +774,11 @@ namespace PCL
             Loaders.Add(new ModLoader.LoaderTask<string, string>("最终整理文件", (Task) =>
         {
             // 留存整合包来源信息（实例设置概览页在线工程卡的数据来源）
-            ModBase.WriteIni(VersionFolder + @"PCL\Setup.ini", "VersionModpackId", (Json["projectId"] ?? "").ToString());
-            ModBase.WriteIni(VersionFolder + @"PCL\Setup.ini", "VersionModpackVersion", (Json["versionNumber"] ?? "").ToString());
+            ModBase.WriteIni(VersionFolder + @"PCL\Setup.ini", "VersionModpackId", !string.IsNullOrEmpty(Source?.ProjectId) ? Source.ProjectId : (Json["projectId"] ?? "").ToString());
+            ModBase.WriteIni(VersionFolder + @"PCL\Setup.ini", "VersionModpackVersion", !string.IsNullOrEmpty(Source?.VersionName) ? Source.VersionName : (Json["versionNumber"] ?? "").ToString());
             ModBase.WriteIni(VersionFolder + @"PCL\Setup.ini", "VersionModpackSource", "Modrinth");
+            if (!string.IsNullOrEmpty(Source?.VersionId))
+                ModBase.WriteIni(VersionFolder + @"PCL\Setup.ini", "VersionModpackFileId", Source.VersionId);
             // 设置图标
             if (Logo is not null && FileUtils.Exists(Logo))
             {

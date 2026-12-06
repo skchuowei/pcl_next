@@ -478,7 +478,13 @@ namespace PCL
                 string Target = $@"{ModMinecraft.McFolderSelected}versions\{InstanceName}\原始整合包.{(Project.Platform == ResourcePlatforms.CurseForge ? "zip" : "mrpack")}";
                 string LogoFileAddress = ResourceItem.PathLogo.ActualSource;
                 Loaders.Add(new ModNet.LoaderDownload("下载整合包文件", new[] { File.ToNetFile(Target, ResourceVersion.DownloadReason.Standalone, File.GameVersions.FirstOrDefault(), File.ModLoaders) }) { ProgressWeight = 10d, Block = true });
-                Loaders.Add(new ModLoader.LoaderTask<int, int>("准备安装整合包", (_) => ModModpack.ModpackInstall(Target, InstanceName, FileUtils.Exists(LogoFileAddress) ? LogoFileAddress : null)) { ProgressWeight = 0.1d });
+                Loaders.Add(new ModLoader.LoaderTask<int, int>("准备安装整合包", (_) => ModModpack.ModpackInstall(Target, InstanceName, FileUtils.Exists(LogoFileAddress) ? LogoFileAddress : null, new ModModpack.ModpackSourceInfo()
+                {
+                    Platform = Project.Platform,
+                    ProjectId = Project.Id,
+                    VersionId = File.Id,
+                    VersionName = !string.IsNullOrEmpty(File.Version) ? File.Version : File.Display
+                })) { ProgressWeight = 0.1d });
 
                 // 启动
                 var Loader = new ModLoader.LoaderCombo<string>(LoaderName, Loaders)

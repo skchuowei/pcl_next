@@ -15,6 +15,9 @@ namespace PCL
     /// </summary>
         public static ModMinecraft.McInstance Instance = null;
 
+        /// <summary>「保留文件」页实例；由本页统一缓存，避免改动 ModMain。</summary>
+        public static PageInstancePreserve FrmInstancePreserve = null;
+
         public PageInstanceLeft()
         {
             InitializeComponent();
@@ -25,6 +28,7 @@ namespace PCL
             this.ItemModify.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
             this.ItemExport.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
             this.ItemBackup.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
+            this.ItemPreserve.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
             this.Loaded += PageInstanceLeft_Loaded;
             this.Loaded += (_, __) => RefreshModDisabled();
             this.Loaded += (_, __) => ReloadCurrentJava();
@@ -114,6 +118,12 @@ namespace PCL
                         if (ModMain.FrmInstanceBackup is null)
                             ModMain.FrmInstanceBackup = new PageInstanceBackup();
                         return ModMain.FrmInstanceBackup;
+                    }
+                case (FormMain.PageSubType)ModModpackUpdate.PageId:
+                    {
+                        if (FrmInstancePreserve is null)
+                            FrmInstancePreserve = new PageInstancePreserve();
+                        return FrmInstancePreserve;
                     }
 
                 default:
@@ -216,6 +226,12 @@ namespace PCL
                     {
                         ModMain.FrmInstanceBackup?.RefreshAll();
                         this.ItemBackup.Checked = true;
+                        break;
+                    }
+                case (FormMain.PageSubType)ModModpackUpdate.PageId:
+                    {
+                        FrmInstancePreserve?.RefreshAll();
+                        this.ItemPreserve.Checked = true;
                         break;
                     }
             }

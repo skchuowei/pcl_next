@@ -13,6 +13,10 @@
             <local:MyCard Margin="0,0,0,15" Title="实例信息" x:Name="PanInfoCard">
                 <StackPanel Margin="25,30,25,15">
                     <ContentControl x:Name="PanModpack" Margin="0,0,0,10" Visibility="Collapsed" />
+                    <WrapPanel x:Name="PanModpackUpdate" Margin="0,0,0,10" Visibility="Collapsed">
+                        <local:MyButton x:Name="BtnModpackUpdate" Text="检查整合包更新" MinWidth="140" Height="35" Padding="13,0" Margin="0,0,20,0" ToolTip="按安装时保存的 CurseForge / Modrinth 来源查询最新版本，并更新当前实例。" />
+                        <TextBlock x:Name="LabModpackUpdate" VerticalAlignment="Center" Opacity="0.6" FontSize="12" Text="" />
+                    </WrapPanel>
                     <WrapPanel x:Name="PanInfo" />
                 </StackPanel>
             </local:MyCard>
