@@ -49,23 +49,23 @@
             </local:MyCard>
             <local:MyCard Margin="0,0,0,15" Title="更新摘要">
                 <StackPanel Margin="25,39,23,20">
-                    <TextBlock TextWrapping="Wrap" LineHeight="18" Text="当前为 dev 开发阶段（2.100.0.7），功能与行为都可能发生较大变化。以下为 PCL Next 已有的主要功能，完整内容见各版本发布说明。" />
+                    <TextBlock TextWrapping="Wrap" LineHeight="18" Text="当前为 dev 开发快照阶段，功能与行为都可能发生较大变化，后续版本也可能回退或重构。以下为 PCL Next 已有的主要功能，完整内容见各版本发布说明。" />
                     <TextBlock TextWrapping="Wrap" LineHeight="18" Margin="0,10,0,0" FontWeight="Bold"
                                Text="游戏与实例" />
                     <TextBlock TextWrapping="Wrap" LineHeight="18" Margin="0,3,0,0"
-                               Text="· 支持各版本 Minecraft 与 Forge / NeoForge / Fabric 等主流加载器的下载与安装，自动探测 Java 并组装启动参数。&#xa;· 多账号与本地皮肤、整合包导入、实例备份还原、崩溃分析与进程监视。" />
+                               Text="· 支持各版本 Minecraft 与 Forge / NeoForge / Fabric 等主流加载器的下载与安装，自动探测 Java 并组装启动参数。&#xa;· 多账号与本地皮肤；整合包导入与在线更新（CurseForge / Modrinth），更新时可保留指定文件；实例备份还原、崩溃分析与进程监视。&#xa;· Mod 汉化：扫描 jar 内英文语言文件，机翻后可人工校对再重打包为简体中文，附文言（華夏）转简体，写回前自动备份原 jar。" />
                     <TextBlock TextWrapping="Wrap" LineHeight="18" Margin="0,10,0,0" FontWeight="Bold"
                                Text="下载与资源" />
                     <TextBlock TextWrapping="Wrap" LineHeight="18" Margin="0,3,0,0"
-                               Text="· 多源竞速与断点续传下载，接入 Modrinth / CurseForge 资源搜索、版本解析与本地 Mod 管理。" />
+                               Text="· 多源并行竞速、断点续传下载，校验失败时可只补缺失区间（实验性）；接入 Modrinth / CurseForge 资源搜索、版本解析与本地 Mod 管理。" />
                     <TextBlock TextWrapping="Wrap" LineHeight="18" Margin="0,10,0,0" FontWeight="Bold"
                                Text="联机" />
                     <TextBlock TextWrapping="Wrap" LineHeight="18" Margin="0,3,0,0"
-                               Text="· 内置跨平台联机内核（pclcli link），支持与 PCL2-CE / 陶瓦大厅互通；邀请码安全模式与房主准入网关避免端口直接暴露。&#xa;· 可生成 / 对比实例资源清单，通过内网直连或增量传输补齐文件。" />
+                               Text="· 内置跨平台联机内核（pclcli link），支持与 PCL2-CE / 陶瓦（Terracotta）大厅互通；邀请码安全模式与房主准入网关避免端口直接暴露。&#xa;· 可生成 / 对比实例资源清单，通过内网直连或增量传输补齐文件。" />
                     <TextBlock TextWrapping="Wrap" LineHeight="18" Margin="0,10,0,0" FontWeight="Bold"
                                Text="扩展与命令行" />
                     <TextBlock TextWrapping="Wrap" LineHeight="18" Margin="0,3,0,0"
-                               Text="· 声明式扩展提供镜像源、启动参数与外部工具；代码级 Mixin 默认关闭，可用 --safe-ext 整场跳过。&#xa;· 命令行 pclcli 提供 download / install / link / resource / selftest 等子命令。&#xa;· 本阶段为开发版，未经外部用户测试。" />
+                               Text="· 声明式扩展可配置镜像源、启动参数与外部工具；代码级扩展（Mixin 补丁）按扩展页开关加载，--safe-ext 可在本次启动跳过全部代码扩展。&#xa;· 命令行 pclcli 提供 download / install / loader / resource / link / selftest 等子命令。&#xa;· 本阶段为开发快照，未经外部用户测试，欢迎反馈。" />
                 </StackPanel>
             </local:MyCard>
             <local:MyCard Margin="0,0,0,15" Title="作者与贡献">
