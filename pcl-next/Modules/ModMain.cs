@@ -593,6 +593,8 @@ namespace PCL
         public static PageDownloadResourcePack FrmDownloadResourcePack;
         public static PageDownloadExt FrmDownloadExt;
         public static PageDownloadServer FrmDownloadServer;
+        /// <summary>服务端配置向导（下载后进入的副页面）。</summary>
+        public static PageServerSetup FrmServerSetup;
 
         // 服务器页面声明
         public static PageServerLeft FrmServerLeft;

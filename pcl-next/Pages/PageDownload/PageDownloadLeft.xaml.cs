@@ -106,6 +106,12 @@ namespace PCL
                             ModMain.FrmDownloadExt = new PageDownloadExt();
                         return ModMain.FrmDownloadExt;
                     }
+                case FormMain.PageSubType.DownloadServerSetup:
+                    {
+                        // 由下载页显式创建并赋值（携带服务端路径与选择）；这里仅兜底。
+                        ModMain.FrmServerSetup ??= new PageServerSetup();
+                        return ModMain.FrmServerSetup;
+                    }
 
                 default:
                     {

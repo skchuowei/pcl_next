@@ -5,16 +5,32 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using MeloongCore;
 using MeloongCore.Extensions;
 using MeloongCore.Wpf;
+using Newtonsoft.Json.Linq;
 using PCL.Download;
 using PCL.Download.Servers;
 
 namespace PCL
 {
+    /// <summary>
+    /// 服务端下载页。
+    /// 两步：① 按 Minecraft 版本选实例（版式与原版游戏下载页一致）→ ② 进入该版本的服务端加载器安装。
+    /// 加载器选择沿用原版游戏下载页（PageDownloadInstall）的卡片式折叠列表，图标改用各项目官网 Logo。
+    /// </summary>
     public partial class PageDownloadServer
     {
+        private static readonly ServerCoreKind[] CoreKinds =
+        {
+            ServerCoreKind.Vanilla,
+            ServerCoreKind.Paper,
+            ServerCoreKind.Purpur,
+            ServerCoreKind.Fabric
+        };
+
         private readonly ServerCoreCatalog _catalog;
         private readonly ModLoader.LoaderCombo<string> _installCombo;
         private readonly ModNet.LoaderDownload _downloadLoader;
@@ -22,9 +38,15 @@ namespace PCL
         private ServerCoreChoice? _pendingChoice;
         private ServerCorePlan? _pendingPlan;
         private string? _pendingTarget;
-        private bool _loadingVersions;
+        private bool _versionsLoading;
         private bool _versionsLoaded;
         private int _buildLoadToken;
+
+        // 当前选择：Minecraft 版本 / 核心 / 构建（Vanilla 没有构建，_selectedBuild 为 null）。
+        private string? _selectedVersion;
+        private ServerCoreKind _selectedCore = ServerCoreKind.Vanilla;
+        private string? _selectedBuild;
+        private bool _inLoaderStep;
 
         public PageDownloadServer()
         {
@@ -33,12 +55,6 @@ namespace PCL
             var sourceMode = (McVersionSourceMode)Math.Clamp(Settings.Get<int>("ToolDownloadVersion"), 0, 2);
             _catalog = new ServerCoreCatalog(manifestMode: sourceMode);
 
-            ComboCore.Items.Add(new MyComboBoxItem { Content = "原版（Vanilla）", Tag = ServerCoreKind.Vanilla });
-            ComboCore.Items.Add(new MyComboBoxItem { Content = "Paper", Tag = ServerCoreKind.Paper });
-            ComboCore.Items.Add(new MyComboBoxItem { Content = "Purpur", Tag = ServerCoreKind.Purpur });
-            ComboCore.Items.Add(new MyComboBoxItem { Content = "Fabric", Tag = ServerCoreKind.Fabric });
-            ComboCore.SelectedIndex = 0;
-            TextName.Text = "新服务器";
             var roots = ModServerRegistry.GetRoots();
             if (roots.Count > 0)
             {
@@ -121,27 +137,30 @@ namespace PCL
             { ProgressWeight = 0.5d };
 
             _installCombo = new ModLoader.LoaderCombo<string>("安装服务端", [resolveTask, prepareTask, _downloadLoader, finishTask]);
-            PageLoaderInit(Load, PanLoad, PanContent, null, _installCombo, OnInstallFinished, AutoRun: false);
-            CoreKindChanged();
+            PageLoaderInit(Load, PanLoad, PanBack, null, _installCombo, OnInstallFinished, AutoRun: false);
 
             BtnRoot.Click += (_, _) => SelectRoot();
             BtnInstall.Click += (_, _) => StartInstall();
+            DisabledPageAnimControls.Add(BtnInstall); // 同原版游戏下载页：按钮由步骤单独控制
+            BtnInstall.Show = false; // 第一步没有可安装对象，进入加载器步骤再显示
             BtnRefresh.Click += (_, _) => ReloadVersions(true);
             BtnOpenRoot.Click += (_, _) => OpenRoot();
-            ComboCore.SelectionChanged += (_, _) => OnCoreChanged();
-            ComboMcVersion.SelectionChanged += (_, _) => LoadBuilds();
+            BtnBackToVersions.Click += (_, _) => ExitLoaderStep();
+            // 原版卡片没有构建列表，点整张卡片就等于「不添加加载器」
+            CardVanilla.MouseLeftButtonUp += (_, _) => SelectVersion(ServerCoreKind.Vanilla, null);
             Loaded += (_, _) =>
             {
                 if (_versionsLoaded) return;
                 _versionsLoaded = true;
                 ReloadVersions(false);
             };
+            RefreshCoreCards();
         }
 
-        /// <summary>侧栏刷新按钮与从服务器页返回时调用。</summary>
+        /// <summary>侧栏刷新按钮调用。</summary>
         public void ReloadFromOutside()
         {
-            _versionsLoaded = false;
+            _versionsLoaded = true;
             ReloadVersions(true);
         }
 
@@ -152,6 +171,7 @@ namespace PCL
             _root = PathUtils.AddSlashSuffix(folder);
             LabRoot.Text = _root;
             BtnOpenRoot.IsEnabled = true;
+            UpdateSelectedVersionInfo();
         }
 
         private void OpenRoot()
@@ -160,110 +180,444 @@ namespace PCL
             ModBase.StartProcess(new ProcessStartInfo { FileName = _root, UseShellExecute = true });
         }
 
-        private ServerCoreKind SelectedCore
-            => (ServerCoreKind)((MyComboBoxItem)ComboCore.SelectedItem).Tag;
+        #region 第一步：按 Minecraft 版本选实例
 
-        private string? SelectedVersion
-            => (ComboMcVersion.SelectedItem as MyComboBoxItem)?.Tag as string;
-
-        private void OnCoreChanged()
-        {
-            if (!IsLoaded) return;
-            CoreKindChanged();
-        }
-
-        private void CoreKindChanged()
-        {
-            var kind = SelectedCore;
-            var showBuild = kind is ServerCoreKind.Paper or ServerCoreKind.Purpur or ServerCoreKind.Fabric;
-            CardBuild.Visibility = showBuild ? Visibility.Visible : Visibility.Collapsed;
-            LabBuild.Text = kind == ServerCoreKind.Fabric ? "加载器" : "构建";
-            LabBuildHint.Text = kind switch
-            {
-                ServerCoreKind.Paper => "默认选择最新的稳定构建；插件服建议使用 Paper。",
-                ServerCoreKind.Purpur => "Purpur 基于 Paper，提供更多可配置项。",
-                ServerCoreKind.Fabric => "Fabric 服务端需要先安装 Fabric Loader；没有 Mod 时也可以直接启动。",
-                _ => ""
-            };
-            LoadBuilds();
-        }
-
+        /// <summary>重新拉取版本清单并重绘版本卡片（与原版游戏下载页同源：DlClientListLoader）。</summary>
         private void ReloadVersions(bool force)
         {
-            if (_loadingVersions) return;
-            _loadingVersions = true;
+            if (_versionsLoading) return;
+            _versionsLoading = true;
             BtnRefresh.IsEnabled = false;
             HintVersion.Visibility = Visibility.Collapsed;
-            var previous = SelectedVersion;
-            var work = Task.Run<(List<ServerCoreVersionOption> Versions, Exception? Error)>(() =>
+
+            var work = Task.Run(() =>
             {
-                try
-                {
-                    return (_catalog.GetGameVersions().ToList(), null);
-                }
-                catch (Exception ex)
-                {
-                    return (new List<ServerCoreVersionOption>(), ex);
-                }
+                ModDownload.DlClientListLoader.WaitForExit(IsForceRestart: force);
+                return ModDownload.DlClientListLoader.Output.Value;
             });
             work.ContinueWith(task => ModBase.RunInUi(() =>
             {
-                _loadingVersions = false;
+                _versionsLoading = false;
                 BtnRefresh.IsEnabled = true;
-                var (versions, error) = task.Result;
-                if (error is not null)
+                if (task.IsFaulted || task.Result is null)
                 {
-                    HintVersion.Text = "获取版本列表失败：" + error.Message;
+                    HintVersion.Text = "获取版本列表失败：" + (task.Exception?.GetBaseException().Message ?? "未知错误");
                     HintVersion.Visibility = Visibility.Visible;
                     return;
                 }
-                ComboMcVersion.Items.Clear();
-                foreach (var version in versions)
-                    ComboMcVersion.Items.Add(new MyComboBoxItem { Content = version.DisplayName, Tag = version.Id });
-                var index = versions.FindIndex(v => v.Id == previous);
-                ComboMcVersion.SelectedIndex = index >= 0 ? index : 0;
-                LoadBuilds();
+                BuildVersionCards(task.Result);
+                if (_inLoaderStep)
+                    LoadBuilds();
             }));
         }
 
+        private static DateTime ReleaseTimeOf(JObject entry)
+        {
+            var token = entry["releaseTime"];
+            if (token is null || token.Type == JTokenType.Null) return default;
+            try { return token.Value<DateTime>(); } catch { return default; }
+        }
+
+        private static string ReleaseTimeText(JObject entry)
+            => ReleaseTimeOf(entry).ToString("yyyy'/'MM'/'dd HH':'mm");
+
+        private void BuildVersionCards(JObject manifest)
+        {
+            try
+            {
+                var versions = manifest["versions"] as JArray;
+                if (versions is null || versions.Count == 0)
+                {
+                    PanVersionCards.Children.Clear();
+                    HintVersion.Text = "版本清单为空，请点右上角刷新重试。";
+                    HintVersion.Visibility = Visibility.Visible;
+                    return;
+                }
+
+                var releases = new List<JObject>();
+                var snapshots = new List<JObject>();
+                var legacy = new List<JObject>();
+                foreach (var token in versions)
+                {
+                    if (token is not JObject entry) continue;
+                    if (string.IsNullOrWhiteSpace(entry["id"]?.ToString())) continue;
+                    var clone = (JObject)entry.DeepClone();
+                    switch (clone["type"]?.ToString())
+                    {
+                        case "release":
+                            releases.Add(clone);
+                            break;
+                        case "snapshot":
+                            snapshots.Add(clone);
+                            break;
+                        default:
+                            legacy.Add(clone); // 远古版（old_alpha / old_beta）等
+                            break;
+                    }
+                }
+                foreach (var group in new[] { releases, snapshots, legacy })
+                    group.Sort((a, b) => ReleaseTimeOf(b).CompareTo(ReleaseTimeOf(a)));
+
+                PanVersionCards.Children.Clear();
+                if (releases.Count > 0)
+                {
+                    var pinned = new List<JObject>();
+                    var latest = (JObject)releases[0].DeepClone();
+                    latest["lore"] = "最新正式版，发布于 " + ReleaseTimeText(latest);
+                    pinned.Add(latest);
+                    if (snapshots.Count > 0 && ReleaseTimeOf(snapshots[0]) > ReleaseTimeOf(releases[0]))
+                    {
+                        var snapshot = (JObject)snapshots[0].DeepClone();
+                        snapshot["lore"] = "最新预览版，发布于 " + ReleaseTimeText(snapshot);
+                        pinned.Add(snapshot);
+                    }
+                    PanVersionCards.Children.Add(BuildVersionCard("最新版本", pinned, expanded: true));
+                    PanVersionCards.Children.Add(BuildVersionCard("正式版", releases, expanded: true));
+                }
+                if (snapshots.Count > 0)
+                    PanVersionCards.Children.Add(BuildVersionCard("预览版", snapshots, expanded: false));
+                if (legacy.Count > 0)
+                    PanVersionCards.Children.Add(BuildVersionCard("远古版", legacy, expanded: false));
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "绘制服务端版本列表失败");
+                HintVersion.Text = "绘制版本列表失败：" + ex.Message;
+                HintVersion.Visibility = Visibility.Visible;
+            }
+        }
+
+        private MyCard BuildVersionCard(string title, List<JObject> entries, bool expanded)
+        {
+            var card = new MyCard { Title = title, Margin = new Thickness(0d, 0d, 0d, 12d) };
+            var panel = new StackPanel
+            {
+                Margin = new Thickness(20d, MyCard.SwapedHeight, 18d, 0d),
+                VerticalAlignment = VerticalAlignment.Top,
+                RenderTransform = new System.Windows.Media.TranslateTransform(0d, 0d)
+            };
+            card.Children.Add(panel);
+            card.SwapControl = panel;
+            // 服务端页不需要客户端那套右键菜单（下载客户端 / 下载服务端），只保留点击进入加载器选择
+            card.SetContentBuilder(entries, entry => ModDownloadLib.McDownloadListItem(entry, VersionRow_Click, false, IsMenuEnabled: false));
+            card.BuildContent();
+            card.IsSwapped = !expanded; // IsSwapped = 折叠
+            return card;
+        }
+
+        private void VersionRow_Click(object sender, MouseButtonEventArgs e)
+        {
+            if (sender is not MyListItem item) return;
+            var version = item.Title;
+            if (string.IsNullOrWhiteSpace(version)) return;
+            EnterLoaderStep(version, item.Logo);
+        }
+
+        #endregion
+
+        #region 两步切换
+
+        private void UpdateSelectedVersionInfo()
+        {
+            LabSelectedVersionInfo.Text = string.IsNullOrEmpty(_root)
+                ? "尚未选择安装位置，请先返回版本列表选择根目录"
+                : "安装到 " + _root;
+        }
+
+        /// <summary>点某个版本 → 进入该版本的加载器安装步骤。</summary>
+        private void EnterLoaderStep(string version, string logo)
+        {
+            if (_inLoaderStep && string.Equals(version, _selectedVersion, StringComparison.Ordinal))
+                return;
+
+            _selectedVersion = version;
+            _selectedCore = ServerCoreKind.Vanilla;
+            _selectedBuild = null;
+            _inLoaderStep = true;
+
+            LabSelectedVersion.Text = "Minecraft " + version;
+            if (!string.IsNullOrEmpty(logo))
+                ImgSelectedVersion.Source = logo;
+            UpdateSelectedVersionInfo();
+
+            PanVersion.IsHitTestVisible = false;
+            PanLoaderStep.Visibility = Visibility.Visible;
+            PanLoaderStep.IsHitTestVisible = true;
+            PanBack.ScrollToHome();
+
+            DisabledPageAnimControls.Remove(BtnInstall);
+            BtnInstall.Show = true;
+
+            ModAnimation.AniStart(new[]
+            {
+                ModAnimation.AaOpacity(PanVersion, -PanVersion.Opacity, 70, 10),
+                ModAnimation.AaTranslateX(PanVersion, -50d - ((System.Windows.Media.TranslateTransform)PanVersion.RenderTransform).X, 90, 10),
+                ModAnimation.AaCode(() =>
+                {
+                    PanBack.ScrollToHome();
+                    PanVersion.Visibility = Visibility.Collapsed;
+                }, After: true),
+                ModAnimation.AaOpacity(PanLoaderStep, 1d - PanLoaderStep.Opacity, 70, 100),
+                ModAnimation.AaTranslateX(PanLoaderStep, -((System.Windows.Media.TranslateTransform)PanLoaderStep.RenderTransform).X, 160, 100, Ease: new ModAnimation.AniEaseOutFluent(ModAnimation.AniEasePower.ExtraStrong)),
+                ModAnimation.AaCode(() => PanBack.IsHitTestVisible = true, After: true)
+            }, "FrmDownloadServer StepSwitch", true);
+
+            LoadBuilds();
+        }
+
+        /// <summary>返回版本列表（不重新拉清单，保留滚动位置）。</summary>
+        private void ExitLoaderStep()
+        {
+            if (!_inLoaderStep) return;
+            _inLoaderStep = false;
+
+            DisabledPageAnimControls.Add(BtnInstall);
+            BtnInstall.Show = false;
+
+            PanVersion.Visibility = Visibility.Visible;
+            PanVersion.IsHitTestVisible = true;
+            PanLoaderStep.IsHitTestVisible = false;
+            PanBack.IsHitTestVisible = false;
+            PanBack.ScrollToHome();
+
+            ModAnimation.AniStart(new[]
+            {
+                ModAnimation.AaOpacity(PanLoaderStep, -PanLoaderStep.Opacity, 70, 10),
+                ModAnimation.AaTranslateX(PanLoaderStep, 50d - ((System.Windows.Media.TranslateTransform)PanLoaderStep.RenderTransform).X, 90, 10),
+                ModAnimation.AaCode(() => PanBack.ScrollToHome(), After: true),
+                ModAnimation.AaOpacity(PanVersion, 1d - PanVersion.Opacity, 70, 100),
+                ModAnimation.AaTranslateX(PanVersion, -((System.Windows.Media.TranslateTransform)PanVersion.RenderTransform).X, 160, 100, Ease: new ModAnimation.AniEaseOutFluent(ModAnimation.AniEasePower.ExtraStrong)),
+                ModAnimation.AaCode(() =>
+                {
+                    PanLoaderStep.Visibility = Visibility.Collapsed;
+                    PanBack.IsHitTestVisible = true;
+                }, After: true)
+            }, "FrmDownloadServer StepSwitch");
+        }
+
+        #endregion
+
+        #region 第二步：加载器安装
+
+        private StackPanel? PanelFor(ServerCoreKind kind) => kind switch
+        {
+            ServerCoreKind.Vanilla => null, // 原版没有构建列表：什么都不加就是原版
+            ServerCoreKind.Paper => PanPaper,
+            ServerCoreKind.Purpur => PanPurpur,
+            ServerCoreKind.Fabric => PanFabric,
+            _ => null
+        };
+
+        private MyCard? CardFor(ServerCoreKind kind) => kind switch
+        {
+            ServerCoreKind.Vanilla => CardVanilla,
+            ServerCoreKind.Paper => CardPaper,
+            ServerCoreKind.Purpur => CardPurpur,
+            ServerCoreKind.Fabric => CardFabric,
+            _ => null
+        };
+
+        private TextBlock? LabelFor(ServerCoreKind kind) => kind switch
+        {
+            ServerCoreKind.Vanilla => LabVanilla,
+            ServerCoreKind.Paper => LabPaper,
+            ServerCoreKind.Purpur => LabPurpur,
+            ServerCoreKind.Fabric => LabFabric,
+            _ => null
+        };
+
+        /// <summary>加载器图标：一律取各项目官网 Logo，原版才用草方块。</summary>
+        private static string LogoFor(ServerCoreKind kind) => ModBase.PathImage + (kind switch
+        {
+            ServerCoreKind.Vanilla => "Blocks/Grass.png",
+            ServerCoreKind.Paper => "Logos/Paper.png",
+            ServerCoreKind.Purpur => "Logos/Purpur.png",
+            ServerCoreKind.Fabric => "Logos/Fabric.png",
+            _ => "Blocks/Grass.png"
+        });
+
+        /// <summary>卡片当前状态：加载中 / 可选择 / 与当前 MC 版本不兼容（灰色不可点）。</summary>
+        private enum CoreCardState
+        {
+            Loading,
+            Ready,
+            Incompatible
+        }
+
+        private readonly Dictionary<ServerCoreKind, CoreCardState> _coreStates = new();
+
+        private static TextBlock BuildPlaceholder(string text, double opacity = 0.55)
+            => new()
+            {
+                Text = text,
+                Opacity = opacity,
+                FontSize = 12,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(6, 6, 0, 6)
+            };
+
+        /// <summary>把核心卡片刷成「加载中 / 可点 / 不兼容」三种外观。</summary>
+        private void RefreshCoreCards()
+        {
+            var version = _selectedVersion ?? "";
+            foreach (var kind in CoreKinds)
+            {
+                var card = CardFor(kind);
+                var lab = LabelFor(kind);
+                if (card is null || lab is null) continue;
+
+                var state = _coreStates.GetValueOrDefault(kind, CoreCardState.Ready);
+                var selected = kind == _selectedCore && state == CoreCardState.Ready;
+                switch (state)
+                {
+                    case CoreCardState.Loading:
+                        lab.Text = "正在加载…";
+                        break;
+                    case CoreCardState.Incompatible:
+                        lab.Text = $"与 {version} 不兼容";
+                        if (!card.IsSwapped && card.CanSwap) card.IsSwapped = true;
+                        break;
+                    default:
+                        lab.Text = kind switch
+                        {
+                            ServerCoreKind.Vanilla => selected ? "已选择 · 原版" : "不添加加载器",
+                            _ => selected
+                                ? "已选择 · " + (string.IsNullOrEmpty(_selectedBuild) ? "默认" : _selectedBuild)
+                                : "可以添加"
+                        };
+                        break;
+                }
+
+                // 加载中与不兼容都是灰色且不可点；完成后自动恢复可点状态
+                var clickable = state == CoreCardState.Ready;
+                card.Opacity = clickable ? 1d : 0.45d;
+                card.IsHitTestVisible = clickable;
+                lab.SetResourceReference(TextBlock.ForegroundProperty,
+                    selected ? "ColorBrush2" : "ColorBrushGray4");
+            }
+        }
+
+        /// <summary>加载 / 刷新每个核心在当前 MC 版本下的可选构建（或加载器版本）。</summary>
         private void LoadBuilds()
         {
-            if (!IsLoaded) return;
             var token = ++_buildLoadToken;
-            var kind = SelectedCore;
-            var version = SelectedVersion;
-            var previous = (ComboBuild.SelectedItem as MyComboBoxItem)?.Tag as string;
-            ComboBuild.Items.Clear();
-            if (kind == ServerCoreKind.Vanilla || string.IsNullOrEmpty(version)) return;
+            var version = _selectedVersion;
 
-            var work = Task.Run<(List<ServerCoreVersionOption> Options, Exception Error)>(() =>
+            // 先统一置为「正在加载」：展开卡片会看到灰色提示，而不是先空白再突然出现
+            foreach (var kind in CoreKinds)
             {
-                try
+                if (kind == ServerCoreKind.Vanilla)
                 {
-                    return (_catalog.GetBuilds(kind, version).ToList(), null);
+                    _coreStates[kind] = CoreCardState.Ready;
+                    continue;
                 }
-                catch (Exception ex)
+                _coreStates[kind] = CoreCardState.Loading;
+                var panel = PanelFor(kind);
+                if (panel is null) continue;
+                panel.Children.Clear();
+                panel.Children.Add(BuildPlaceholder("正在加载版本列表…"));
+            }
+            RefreshCoreCards();
+
+            if (string.IsNullOrEmpty(version))
+                return;
+
+            var work = Task.Run(() =>
+            {
+                var result = new Dictionary<ServerCoreKind, List<ServerCoreVersionOption>>();
+                foreach (var kind in CoreKinds)
                 {
-                    return (new List<ServerCoreVersionOption>(), ex);
+                    if (kind == ServerCoreKind.Vanilla) continue;
+                    try
+                    {
+                        result[kind] = _catalog.GetBuilds(kind, version).ToList();
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Warn(ex, $"获取 {kind} 服务端版本列表失败");
+                        result[kind] = new List<ServerCoreVersionOption>();
+                    }
                 }
+                return result;
             });
             work.ContinueWith(task => ModBase.RunInUi(() =>
             {
-                // 版本 / 核心切换后，旧请求可能后返回；只允许最后一次请求更新下拉框。
                 if (token != _buildLoadToken) return;
-                var (options, error) = task.Result;
-                ComboBuild.Items.Clear();
-                if (error is not null)
+
+                // 任何一个核心加载失败都不影响其他核心，失败的那个按「不兼容」灰掉
+                var result = task.IsFaulted
+                    ? new Dictionary<ServerCoreKind, List<ServerCoreVersionOption>>()
+                    : task.Result;
+
+                foreach (var kind in CoreKinds)
                 {
-                    ComboBuild.Items.Add(new MyComboBoxItem { Content = "获取失败：" + error.Message, IsEnabled = false });
-                    ComboBuild.SelectedIndex = 0;
-                    return;
+                    if (kind == ServerCoreKind.Vanilla) continue;
+                    var panel = PanelFor(kind);
+                    if (panel is null) continue;
+                    panel.Children.Clear();
+                    var options = result.GetValueOrDefault(kind) ?? new List<ServerCoreVersionOption>();
+                    if (options.Count == 0)
+                    {
+                        // 官网没有这个 MC 版本的构建 → 与当前版本不兼容，变灰
+                        _coreStates[kind] = CoreCardState.Incompatible;
+                        panel.Children.Add(BuildPlaceholder($"当前版本没有可用的 {kind} 服务端"));
+                        continue;
+                    }
+                    _coreStates[kind] = CoreCardState.Ready;
+                    var defaultOption = options.FirstOrDefault(o => o.IsDefault) ?? options[0];
+                    // 最新 / 推荐置顶，与 NeoForge 卡片一致
+                    panel.Children.Add(BuildVersionItem(kind, defaultOption, "最新 · 推荐"));
+                    panel.Children.Add(new TextBlock
+                    {
+                        Text = "全部版本 (" + options.Count + ")",
+                        HorizontalAlignment = HorizontalAlignment.Left,
+                        Margin = new Thickness(6, 13, 0, 4),
+                        Opacity = 0.7,
+                        FontSize = 12
+                    });
+                    foreach (var option in options)
+                        panel.Children.Add(BuildVersionItem(kind, option, option.IsDefault ? "推荐" : ""));
                 }
-                foreach (var option in options)
-                    ComboBuild.Items.Add(new MyComboBoxItem { Content = option.DisplayName, Tag = option.Id });
-                var index = options.FindIndex(o => o.Id == previous);
-                ComboBuild.SelectedIndex = index >= 0 ? index : 0;
+
+                // 已选核心如果变成不兼容，自动回落到原版；否则保留用户的选择
+                if (_coreStates.GetValueOrDefault(_selectedCore, CoreCardState.Ready) != CoreCardState.Ready)
+                {
+                    _selectedCore = ServerCoreKind.Vanilla;
+                    _selectedBuild = null;
+                }
+                else if (_selectedCore != ServerCoreKind.Vanilla &&
+                         string.IsNullOrEmpty(_selectedBuild) &&
+                         result.GetValueOrDefault(_selectedCore) is { Count: > 0 } current)
+                {
+                    _selectedBuild = (current.FirstOrDefault(o => o.IsDefault) ?? current[0]).Id;
+                }
+                RefreshCoreCards();
             }));
+        }
+
+        private MyListItem BuildVersionItem(ServerCoreKind kind, ServerCoreVersionOption option, string info)
+        {
+            var item = new MyListItem
+            {
+                Title = option.DisplayName,
+                Info = info,
+                Height = 42d,
+                Type = MyListItem.CheckType.Clickable,
+                Tag = (kind, option.Id),
+                Logo = LogoFor(kind)
+            };
+            item.Click += (_, _) => SelectVersion(kind, option.Id);
+            return item;
+        }
+
+        private void SelectVersion(ServerCoreKind kind, string? build)
+        {
+            if (_coreStates.GetValueOrDefault(kind, CoreCardState.Ready) != CoreCardState.Ready) return;
+            _selectedCore = kind;
+            _selectedBuild = kind == ServerCoreKind.Vanilla ? null : build;
+            var card = CardFor(kind);
+            if (card is not null && card.CanSwap && !card.IsSwapped) card.IsSwapped = true;
+            RefreshCoreCards();
         }
 
         private void StartInstall()
@@ -274,30 +628,24 @@ namespace PCL
                 ModMain.Hint("请先选择服务器安装根目录！", ModMain.HintType.Red);
                 return;
             }
-            var name = TextName.Text.Trim();
-            if (string.IsNullOrWhiteSpace(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Contains('>') || name.Contains('|'))
-            {
-                ModMain.Hint("服务器名称不能为空，且不能包含路径非法字符！", ModMain.HintType.Red);
-                return;
-            }
-            var version = SelectedVersion;
+            var version = _selectedVersion;
             if (string.IsNullOrEmpty(version))
             {
-                ModMain.Hint("请先选择 Minecraft 版本！", ModMain.HintType.Red);
+                ModMain.Hint("请先选择一个 Minecraft 版本！", ModMain.HintType.Red);
                 return;
             }
 
+            // 服务端名称 / 备注在配置向导第一步填写；这里先用一个临时目录名，
+            // 下载完成后由配置页保存时按用户输入重命名。
+            var name = "新服务器-" + DateTime.Now.ToString("HHmmss");
             var target = Path.Combine(_root, name);
-            if (Directory.Exists(target) && Directory.EnumerateFileSystemEntries(target).Any())
-            {
-                ModMain.Hint("目标文件夹已存在且不为空，请换一个服务器名称！", ModMain.HintType.Red);
-                return;
-            }
+            var suffix = 1;
+            while (Directory.Exists(target))
+                target = Path.Combine(_root, $"新服务器-{DateTime.Now:HHmmss}-{++suffix}");
 
-            var build = (ComboBuild.SelectedItem as MyComboBoxItem)?.Tag as string;
-            _pendingChoice = new ServerCoreChoice(SelectedCore, version,
-                LoaderVersion: SelectedCore == ServerCoreKind.Fabric ? build : null,
-                Build: SelectedCore is ServerCoreKind.Paper or ServerCoreKind.Purpur ? build : null);
+            _pendingChoice = new ServerCoreChoice(_selectedCore, version,
+                LoaderVersion: _selectedCore == ServerCoreKind.Fabric ? _selectedBuild : null,
+                Build: _selectedCore is ServerCoreKind.Paper or ServerCoreKind.Purpur ? _selectedBuild : null);
             _pendingTarget = PathUtils.AddSlashSuffix(target);
             _pendingPlan = null;
             HintStatus.Visibility = Visibility.Collapsed;
@@ -308,11 +656,28 @@ namespace PCL
                 // 必须强制重启：LoaderCombo 不会重启已 Finished 的 LoaderDownload，
                 // 复用同一页面连续下载第二个服务器时会直接跳过文件下载。
                 _installCombo.Start(_pendingTarget, IsForceRestart: true);
+                OpenSetupWizard(_pendingTarget);
             }
             catch (Exception ex)
             {
                 Logger.Error(ex, "启动服务端下载失败");
                 ModMain.Hint("启动下载失败：" + ex.Message, ModMain.HintType.Red);
+            }
+        }
+
+        /// <summary>开始下载后立即进入配置向导（下载在后台继续）。</summary>
+        private void OpenSetupWizard(string target)
+        {
+            try
+            {
+                var setup = new PageServerSetup(target, _pendingChoice);
+                ModMain.FrmServerSetup = setup;
+                ModMain.FrmDownloadLeft?.PageChange(FormMain.PageSubType.DownloadServerSetup);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "进入服务端配置向导失败");
+                ModMain.Hint("下载已开始，但进入配置界面失败：" + ex.Message, ModMain.HintType.Red);
             }
         }
 
@@ -334,14 +699,19 @@ namespace PCL
                 ModServerRegistry.BrowsingRoot = ModServerRegistry.GetRoots()
                     .FirstOrDefault(r => PathUtils.IsSame(r.Path, _root!));
                 ModMain.FrmSelectLeft?.McFolderListUI();
-                ModMain.Hint($"服务端 {server.Name} 下载完成，正在初始化……", ModMain.HintType.Green);
-                ModMain.FrmMain.PageChange(FormMain.PageType.Launch);
+                ModMain.Hint($"服务端 {server.Name} 下载完成，请在配置界面完成设置。", ModMain.HintType.Green);
+                // 下载完成即回到配置向导（用户中途退回版本列表时也一并带回来），并自动翻到配置选项
+                ModMain.FrmDownloadLeft?.PageChange(FormMain.PageSubType.DownloadServerSetup);
+                if (ModMain.FrmServerSetup is { } setup)
+                    setup.OnDownloadFinished(server);
             }
             catch (Exception ex)
             {
-                Logger.Error(ex, "进入服务器管理页失败");
-                ModMain.Hint("下载完成，但进入服务器管理页失败：" + ex.Message, ModMain.HintType.Red);
+                Logger.Error(ex, "服务端下载完成回调失败");
+                ModMain.Hint("下载完成，但进入配置界面失败：" + ex.Message, ModMain.HintType.Red);
             }
         }
+
+        #endregion
     }
 }

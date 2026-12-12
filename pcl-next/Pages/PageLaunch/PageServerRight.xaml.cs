@@ -102,7 +102,7 @@ namespace PCL
             if (index == 2) UpdateRuntimeLabels();
             if (index == 4) RefreshPlugins();
             if (index == 5) RefreshLog();
-            if (index == 0) ScheduleAutoInitialize();
+            // 首次进入不再自动初始化：由用户在「初始化服务器」卡片手动触发（用户裁决）
 
             if (changed)
                 PanBack.ScrollToHome();
@@ -230,7 +230,7 @@ namespace PCL
             RefreshLog();
             UpdateStatus();
 
-            ScheduleAutoInitialize();
+            // 首次进入不再自动初始化：由用户手动点击 BtnInitialize（用户裁决）
         }
 
         /// <summary>

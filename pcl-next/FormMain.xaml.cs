@@ -1812,6 +1812,8 @@ namespace PCL
             DownloadResourcePack = 5,
             DownloadShader = 6,
             DownloadExt = 7,
+            /// <summary>服务端配置向导（下载后进入，不在侧栏显示）。</summary>
+            DownloadServerSetup = 8,
             SetupLaunch = 0,
             SetupLink = 1,
             SetupUI = 2,
@@ -2032,7 +2034,10 @@ namespace PCL
                         {
                             if (ModMain.FrmDownloadLeft is null)
                                 ModMain.FrmDownloadLeft = new PageDownloadLeft();
-                            ((MyListItem)ModMain.FrmDownloadLeft.PanItem.Children[(int)SubType]).SetChecked(true, true, Stack == PageCurrent);
+                            // 内部副页面（如服务端配置向导 DownloadServerSetup=8）在侧栏没有对应项，
+                            // 索引越界时跳过高亮，避免切回「下载」主选项卡时崩溃。
+                            if ((int)SubType < ModMain.FrmDownloadLeft.PanItem.Children.Count)
+                                ((MyListItem)ModMain.FrmDownloadLeft.PanItem.Children[(int)SubType]).SetChecked(true, true, Stack == PageCurrent);
                             break;
                         }
                     case PageType.Setup:

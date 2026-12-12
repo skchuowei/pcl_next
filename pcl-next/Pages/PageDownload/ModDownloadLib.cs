@@ -126,7 +126,7 @@ namespace PCL
 
         #region Minecraft 下载菜单
 
-        public static MyVirtualizingElement<MyListItem> McDownloadListItem(JObject Entry, MyListItem.ClickEventHandler OnClick, bool IsSaveOnly)
+        public static MyVirtualizingElement<MyListItem> McDownloadListItem(JObject Entry, MyListItem.ClickEventHandler OnClick, bool IsSaveOnly, bool IsMenuEnabled = true)
         {
             return new MyVirtualizingElement<MyListItem>(() =>
         {
@@ -177,14 +177,17 @@ namespace PCL
             if ((Entry["url"]?.ToString() ?? "").Contains("pcl"))
                 NewItem.Info = "[PCL Next 特供下载] " + NewItem.Info;
             NewItem.Click += OnClick;
-            // 建立菜单
-            if (IsSaveOnly)
+            // 建立菜单（服务端页只要点击进入加载器安装，传 IsMenuEnabled:=False 关掉客户端下载菜单）
+            if (IsMenuEnabled)
             {
-                NewItem.ContentHandler = McDownloadSaveMenuBuild;
-            }
-            else
-            {
-                NewItem.ContentHandler = McDownloadMenuBuild;
+                if (IsSaveOnly)
+                {
+                    NewItem.ContentHandler = McDownloadSaveMenuBuild;
+                }
+                else
+                {
+                    NewItem.ContentHandler = McDownloadMenuBuild;
+                }
             }
             // 结束
             return NewItem;
