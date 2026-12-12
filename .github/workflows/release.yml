@@ -29,6 +29,11 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
+    # 流水线自己会改写这两个已跟踪文件（Inject API keys 注入密钥、Update Help 覆盖帮助包）。
+    # 声明给 scripts\Get-BuildSmallVersion.ps1 后，这两个路径的改动不再被算作「未提交改动」，
+    # 发布件不再带 .dirty；多出任何其他改动仍判脏（2026-12-12，v2.1010-1519 实测误伤）。
+    env:
+      PCL_BUILD_INJECTED_PATHS: 'pcl-next/Modules/ModSecret.cs;pcl-next/Resources/Help.zip'
 
     steps:
 
@@ -148,6 +153,46 @@ jobs:
       # 必须用独立的 win-arm64-single profile：它的 PublishDir 是 publish\win-arm64\<渠道>\，
       # 与 win-x64 分开，否则两个 RID 会互相覆盖，事后无法从路径分辨架构。
       run: dotnet publish "pcl-next\pcl-next.csproj" -c Release -r win-arm64 -p:PclChannel=${{ steps.channel.outputs.channel }} -p:PublishProfile=win-arm64-single -p:PclNoBump=true
+
+    - name: Verify clean tree (only pipeline-injected files may differ)
+      shell: pwsh
+      run: |
+        # 发布件必须来自干净工作树（AGENTS §五.6 /《分支与发布规范》§5.2.1）。
+        # 流水线自己会改写两个已跟踪文件（ModSecret.cs 注入密钥、Help.zip 覆盖帮助包），
+        # 这两个路径已在 job env 的 PCL_BUILD_INJECTED_PATHS 中声明。这里做机械校验：
+        # 除声明路径外出现任何改动 → 发布件不可信，直接失败；同时确认产物已不带 .dirty。
+        $allowed = @($env:PCL_BUILD_INJECTED_PATHS -split ';' |
+          ForEach-Object { $_.Trim().Replace('\', '/') } | Where-Object { $_ })
+        $bad = @()
+        foreach ($line in @(& git status --porcelain --untracked-files=no)) {
+          if ([string]::IsNullOrWhiteSpace($line)) { continue }
+          # 不按固定列切：首行可能没有状态位的前导空格
+          $m = [regex]::Match($line, '^\s*\S+\s+(?<path>.+)$')
+          if (-not $m.Success) { continue }
+          $path = $m.Groups['path'].Value.Trim()
+          $arrow = $path.IndexOf(' -> ')
+          if ($arrow -ge 0) { $path = $path.Substring($arrow + 4) }
+          $path = $path.Trim('"').Replace('\', '/')
+          if ($allowed -notcontains $path) { $bad += $path }
+        }
+        if ($bad.Count -gt 0) {
+          Write-Host "::error::工作树出现注入路径之外的改动：$($bad -join ', ') —— 该构建不可发布"
+          exit 1
+        }
+        Write-Host "工作树除注入路径外干净（允许：$($allowed -join ', ')）"
+        $x64 = [System.Diagnostics.FileVersionInfo]::GetVersionInfo("pcl-next\publish\win-x64\${{ steps.channel.outputs.channel }}\pcl-next.exe").ProductVersion
+        Write-Host "x64 ProductVersion = $x64"
+        if ($x64 -like '*.dirty') {
+          Write-Host "::error::产物仍带 .dirty（$x64）—— PCL_BUILD_INJECTED_PATHS 豁免未生效"
+          exit 1
+        }
+
+    - name: Restore injected files
+      if: always()
+      shell: pwsh
+      run: |
+        # 注入的密钥与帮助包只服务本次构建，收尾还原，别把脏树留给后续步骤。
+        & git checkout -- pcl-next/Modules/ModSecret.cs pcl-next/Resources/Help.zip
 
     - name: Prepare artifacts (x64 + arm64 + ini as separate files, not bundled)
       id: pack

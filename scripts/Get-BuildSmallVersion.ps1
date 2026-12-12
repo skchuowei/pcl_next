@@ -180,6 +180,45 @@ else {
     # 只认「已跟踪文件的改动」：bin/obj 等已在 .gitignore 内，未跟踪的杂物不应污染编号
     $porcelain = Invoke-Git @('status', '--porcelain', '--untracked-files=no')
     $dirty = -not [string]::IsNullOrWhiteSpace($porcelain)
+
+    # ---- 流水线注入路径豁免（2026-12-12）----------------------------------
+    # 症状：v2.1010-1519 的发布产物 ProductVersion 是 `5.19.g5cd34f8.c…dirty`，
+    # 而 release.yml 是在 tag 上干净检出的——脏东西是流水线自己造的：
+    # Inject API keys 步骤改写 pcl-next\Modules\ModSecret.cs，
+    # Update Help 步骤覆盖 pcl-next\Resources\Help.zip。
+    # 这两步使「干净检出」在构建期变成脏树，于是发布件被判为不可发布（.dirty），
+    # 规则本意「发布件必须来自干净工作树」被误伤。
+    #
+    # 处理：由调用方（release.yml 的 job 级 env）用 PCL_BUILD_INJECTED_PATHS 声明这些
+    # 「流水线注入路径」（分号分隔、正斜杠）。只有当脏文件**全部**落在声明范围内才判为干净；
+    # 多出任何一条改动仍然判脏并保留 .dirty。判定没有放宽，只是把流水线自己造的脏排除掉。
+    # 未设置该变量时行为与旧版完全一致（本地开发照旧）。
+    if ($dirty -and $env:PCL_BUILD_INJECTED_PATHS) {
+        $injected = @($env:PCL_BUILD_INJECTED_PATHS -split ';' |
+            ForEach-Object { $_.Trim().Replace('\', '/') } |
+            Where-Object { $_ })
+        $unexpected = @()
+        foreach ($line in ($porcelain -split "`r?`n")) {
+            if ([string]::IsNullOrWhiteSpace($line)) { continue }
+            # 形如 " M path" / "?? path" / "R  old -> new"。
+            # 注意不能按固定列切：Invoke-Git 对整段做了 Trim()，首行可能丢掉状态位的前导空格，
+            # 按固定第 4 字符切会把首行路径啃掉一个字（实测踩到）。改用「状态位 + 空白 + 路径」。
+            $m = [regex]::Match($line, '^\s*\S+\s+(?<path>.+)$')
+            if (-not $m.Success) { continue }
+            $path = $m.Groups['path'].Value.Trim()
+            $arrow = $path.IndexOf(' -> ')
+            if ($arrow -ge 0) { $path = $path.Substring($arrow + 4) }
+            $path = $path.Trim('"').Replace('\', '/')
+            if ($injected -notcontains $path) { $unexpected += $path }
+        }
+        $dirty = ($unexpected.Count -gt 0)
+        if (-not $dirty) {
+            Write-Verbose "工作树仅含流水线注入路径的改动（$($injected -join ', ')），按干净树处理"
+        }
+        else {
+            Write-Verbose "工作树存在注入路径之外的改动：$($unexpected -join ', ')"
+        }
+    }
 }
 
 # ---- 内容指纹：这份产物实际包含哪些代码（2026-11-13）------------------------

@@ -50,6 +50,10 @@ jobs:
     strategy:
       matrix:
         configuration: [Debug, Release]
+    # 与 release.yml 同源：流水线注入密钥 / 覆盖帮助包不算「未提交改动」，
+    # 否则每次 CI 产物都被判为 .dirty（2026-12-12 修复）。
+    env:
+      PCL_BUILD_INJECTED_PATHS: 'pcl-next/Modules/ModSecret.cs;pcl-next/Resources/Help.zip'
 
     steps:
 

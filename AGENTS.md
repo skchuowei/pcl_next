@@ -564,6 +564,9 @@ ReleaseArtifacts/<开发代号>/<版本名>/<运行环境>/
    - 构建产物会自动把同一编号写进 `AssemblyInformationalVersion`、启动日志、关于页，
      并另存一份 `PCL-Next-<版本名>-<代号>-<构建号>.exe`，
      发布制品必须来自干净工作树（否则带 `.dirty` 后缀，视为不可发布）。
+     流水线注入的两个路径（`ModSecret.cs` / `Help.zip`）由工作流声明在
+     `PCL_BUILD_INJECTED_PATHS` 中、不计入 dirty；清单外任何改动仍判脏，
+     发布工作流构建后另有机械校验（2026-12-12，见《分支与发布规范》§5.2.1）。
 7. 提交后同步更新：在 `ReleaseNotes/` 追加本轮发布说明（若已到发布阶段），并在相关规范文档登记改动。
 
 ---
