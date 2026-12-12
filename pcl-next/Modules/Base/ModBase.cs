@@ -38,9 +38,9 @@ namespace PCL
         //   与「先比大版本号、再比渠道位、最后比构建号」的字典序等价，必须单调递增，
         //   否则会误触发 DowngradeSub。
         // 本值由 scripts\Set-VersionInfo.ps1 依据标签写入，不可手工填写。
-        public const string VersionBaseName = "2.1010-1208"; // 显示用版本名
-        public const string CommitHash = "531535d82e0493e9396218c9348ed1dc0d6af99d"; // Commit Hash，由 GitHub Workflow 自动替换
-        public const int VersionCode = 101010208;
+        public const string VersionBaseName = "2.1010-1209"; // 显示用版本名
+        public const string CommitHash = "21edf3265ce5b7a199448e33fab48bd58b1baf20"; // Commit Hash，由 GitHub Workflow 自动替换
+        public const int VersionCode = 101010209;
 
         // 版本信息
         /// <summary>
