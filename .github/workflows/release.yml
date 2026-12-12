@@ -115,12 +115,27 @@ jobs:
     - name: Refresh build number cache
       shell: pwsh
       run: |
-        # 产物目录名带构建号（bin-net10\<代号>\<版本>-<构建号>\<RID>\）。
+        # 产物目录名带构建号（bin-net10\<代号>\<版本名>\<RID>\）。
         # MSBuild 求值阶段不能执行 git 命令，须在构建前把编号落盘。
         # 发布构建必须与制品名里的构建号同源，否则目录名与 exe 名会对不上。
         & "${{ GITHUB.WORKSPACE }}\scripts\Get-BuildSmallVersion.ps1" `
             -RepoRoot "${{ GITHUB.WORKSPACE }}" `
             -CacheFile "${{ GITHUB.WORKSPACE }}\pcl-next\.build-cache\pcl-build.small"
+
+        # 2026-12-12 用户裁决：构建号沿用 0.01 口径（M.mm），写进版本名时去小数点。
+        # CI 里没有本机 .build-cache\pcl-build.seq，脚本只能算出纯提交数（如 2.14），
+        # 与制品名里的 1516 不同源。因此这里按标签后缀反推 M.mm（1516 → 5.16）写入缓存，
+        # 让 exe 的 ProductVersion 与版本名一致（5.16.g<sha>...），不再出现「2.14 vs 2.1010-1516」。
+        $tag = '${{ github.ref_name }}'
+        $tm = [regex]::Match($tag, '^v2\.\d{4}-(?<suffix>\d{3,})')
+        if ($tm.Success) {
+          $build = [int]$tm.Groups['suffix'].Value.Substring(1)
+          $M = [math]::Floor($build / 100)
+          $mm = $build % 100
+          $small = '{0}.{1:D2}' -f $M, $mm
+          Set-Content -Path "${{ GITHUB.WORKSPACE }}\pcl-next\.build-cache\pcl-build.small" -Value $small -Encoding ascii -NoNewline
+          Write-Host "构建号按标签对齐：$tag → M.mm = $small（版本名后缀 $($tm.Groups['suffix'].Value)）"
+        }
 
     - name: Publish win-x64 (self-contained single file)
       # 入口工程必须显式带 -r：pubxml 内的 RuntimeIdentifier 是后期属性，

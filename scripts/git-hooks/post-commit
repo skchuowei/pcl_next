@@ -39,9 +39,20 @@ else
     COUNT=$((BASE + ROOTCOUNT))
 fi
 
-# 本机累计编译次数已于 2026-12-12 停用（《分支与发布规范》§5.0）：
-#   构建号 = 自锚点以来的提交数本身，不再叠加 pcl-build.seq，也不再写成 M.mm。
-SMALL=$COUNT
+# 本机累计编译次数（2026-11-14）：编号 = 提交数 + 编译次数，与编译期脚本同源
+SEQ=0
+if [ -f "$REPO_ROOT/pcl-next/.build-cache/pcl-build.seq" ]; then
+    RAWSEQ=$(tr -d '[:space:]' < "$REPO_ROOT/pcl-next/.build-cache/pcl-build.seq")
+    case "$RAWSEQ" in
+        ''|*[!0-9]*) SEQ=0 ;;
+        *) SEQ=$RAWSEQ ;;
+    esac
+fi
+COUNT=$((COUNT + SEQ))
+
+MAJOR=$((COUNT / 100))
+MINOR=$((COUNT % 100))
+SMALL=$(printf '%d.%02d' "$MAJOR" "$MINOR")
 
 mkdir -p "$(dirname "$CACHE")" 2>/dev/null
 

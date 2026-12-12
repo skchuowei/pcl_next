@@ -52,11 +52,21 @@ else
     COUNT=$((BASE + ROOTCOUNT))
 fi
 
-# 本机累计编译次数已于 2026-12-12 停用（《分支与发布规范》§5.0）：
-#   构建号 = 自锚点以来的提交数本身，不再 ×0.01、不叠加 pcl-build.seq。
-# 计数文件保留但不再读取。
+# 本机累计编译次数（2026-11-14 用户裁决「每次编译都要加 0.01」）：
+#   编号 = 提交数 + 编译次数，与 scripts/Get-BuildSmallVersion.ps1 完全同源。
+# 计数存在 pcl-next/.build-cache/pcl-build.seq（每次构建成功结束后 +1），读不到按 0 处理。
+TOP=$(git rev-parse --show-toplevel 2>/dev/null)
+SEQ=0
+if [ -n "$TOP" ] && [ -f "$TOP/pcl-next/.build-cache/pcl-build.seq" ]; then
+    RAWSEQ=$(tr -d '[:space:]' < "$TOP/pcl-next/.build-cache/pcl-build.seq")
+    case "$RAWSEQ" in
+        ''|*[!0-9]*) SEQ=0 ;;
+        *) SEQ=$RAWSEQ ;;
+    esac
+fi
+COUNT=$((COUNT + SEQ))
 
-MAJOR=0
-MINOR=0
-SMALL=$COUNT
+MAJOR=$((COUNT / 100))
+MINOR=$((COUNT % 100))
+SMALL=$(printf '%d.%02d' "$MAJOR" "$MINOR")
 printf '\nBuild: %s\n' "$SMALL" >> "$MSGFILE"

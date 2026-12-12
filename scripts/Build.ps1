@@ -96,7 +96,7 @@ if (-not $BuildSmall) {
     throw "无法取得构建号；请检查 scripts\Get-BuildSmallVersion.ps1 是否可执行。"
 }
 Write-Host "==> 构建标识：$($BuildInfo.Token)  UUID $($BuildInfo.Uuid)"
-Write-Host "    编号 = 提交 $($BuildInfo.Commits) + 继承基数（纯提交口径，2026-12-12 起不再叠加本机编译次数）"
+Write-Host "    编号 = 提交 $($BuildInfo.Commits) + 本机编译 $($BuildInfo.Seq) 次（M.mm，每次编译 +0.01）"
 
 # --- 2. 从工程配置查询三段输出路径（唯一真相源：Directory.Build.props 的 PclGuiTreeRoot） ---
 # 本脚本**不再自己拼路径**，也不再向 MSBuild 传 -p:OutputPath。
