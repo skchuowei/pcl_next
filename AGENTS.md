@@ -186,14 +186,21 @@
 所有 pcl-next 相关工程的编译产物，必须落在：
 
 ```
-bin-net10\<开发代号>\<版本名>-<构建号>\<运行环境>\
+bin-net10\<开发代号>\<版本名>\<运行环境>\
 ```
 
-- `<开发代号>`：与 `pcl-next.vbproj` 的 `PclChannel` 大小写一致，取 `Dev` / `Slush` / `Alpha` / `Beta` / `Rc` / `Snapshot`。
+> **2026-12-12 变更（现行）**：版本名已自带渠道位与构建号（如 `2.1010-1205`），
+> 目录名不再另拼 `-<构建号>`。上方的 `<版本名>-<构建号>` 写法自本日起作废，仅留作历史对照；
+> 构建号口径也改为**纯提交数**（取消 2026-11-14 的每次编译 +0.01）。
+> 唯一真源见《分支与发布规范》§5.0，专项计划见 `docs/plans/计划-版本号体系改造.md`。
+
+- `<开发代号>`：与 `pcl-next.csproj` 的 `PclChannel` 大小写一致，取 `Dev` / `Slush` / `Alpha` / `Beta` / `Rc` / `Snapshot`。
   > 口径裁决（2026-12-06）：`Rc`（rc）在本项目**就是正式版（stable）**，不是 Release Candidate 候选版、不标 Pre-release；
   > 对外文案一律称"正式版"。细则唯一真源见《分支与发布规范.md》§1.5。
-- `<版本名>-<构建号>`：`ModBase.VersionBaseName` + 构建小版本（§5.2.1），如 `2.100.0.3-0.20`。
-  **构建号必须出现在目录名里**：同一个版本名会被连续提交反复编译，只按版本名分目录会互相覆盖，
+- ~~`<版本名>-<构建号>`：`ModBase.VersionBaseName` + 构建小版本（§5.2.1），如 `2.100.0.3-0.20`。~~
+  **已过时（2026-12-12）**：版本名自带构建号（`2.1010-1205`），目录段直接取 `<版本名>`；
+  构建号 = 纯提交数，不再叠加本机编译次数。
+- *以下为旧口径正文（2026-12-12 起不再执行，只留追溯）*：**构建号必须出现在目录名里**：同一个版本名会被连续提交反复编译，只按版本名分目录会互相覆盖，
   事后无法判断某个目录里到底是哪次提交编的。构建号单调递增（(自固定锚点以来提交数 + 本机累计编译次数) × 0.01，
   2026-11-14 起每次编译 +0.01），
   所以「后编的目录名一定比先编的大」，一眼就能分辨新旧。
@@ -328,12 +335,17 @@ MSBuild 的属性求值发生在所有 Target 之前，那个阶段只能调用�
 > `PclBuildCacheDir` / `PclBuildCacheFile`、`pcl-next.csproj`、`Get-BuildSmallVersion.ps1`、
 > `Build.ps1` 与两个 Git 钩子必须保持同一路径，禁止各自手写副本。
 
-- **口径（2026-11-14 起）**：构建号 = (提交数 + 本机累计编译次数) × 0.01，
+- **口径（2026-11-14 起，2026-12-12 已废止）**：构建号 = (提交数 + 本机累计编译次数) × 0.01，
   每次编译 +0.01。计数只在构建**成功结束**时 +1（一次构建只加一次），
   本次构建的目录名 / `AssemblyInformationalVersion` / 制品名仍由同一份缓存决定，
   不会脱钩。发布构建必须 `-p:PclNoBump=true`（双 RID 同号 + 回到纯提交语义）。
   跨机器核对产物看 `BuildCommitFull` / `BuildContentId` / `BuildUuid`，不要拿 `M.mm` 跨机器比。
   唯一真源见《分支与发布规范》§5.2.1；专项计划见 `docs/plans/计划-构建号每次编译递增.md`。
+
+- **口径（2026-12-12 起，现行）**：构建号 = 自锚点以来的**纯提交数**（含 `scripts\build-number.base` 继承基数），
+  不再 ×0.01、不再叠加 `pcl-build.seq`；同一 commit 反复编译共用同一个编号，靠 `BuildContentId` / `BuildUuid`
+  区分「同号不同物」。写入版本名时补零到 3 位（205 → `1205`），满 999 进位后自然变 4 位（1000 → `11000`）。
+  唯一真源见《分支与发布规范》§5.0；`PclBuildSeqBump` 目标保留但已退化为空操作。
 
 - 钩子安装：`scripts\Install-GitHooks.ps1`（同时装 `prepare-commit-msg` 与 `post-commit`）。
 - 缓存缺失时（新克隆仓库、还没跑过任何脚本）目录名退化为纯版本名，第一次 `Build.ps1` / `post-commit`
@@ -428,7 +440,7 @@ ReleaseArtifacts/<开发代号>/<版本名>/<运行环境>/
 #### 0.6.4 构建命令与 GitHub 发布本地存档统一到此
 
 - `dotnet publish` 的 `PublishDir` 必须指向 `ReleaseArtifacts/<代号>/<版本名>/<运行环境>/`（对应工程相对路径 `../ReleaseArtifacts/<代号>/<版本名>/<运行环境>/`），**禁止**落到 `ReleaseArtifacts/` 根或打成扁平 zip。
-- CI（`release.yml`）构建的 GitHub Release 以**两个独立附件**分别上传：主程序 `PCL-<版本名>-<代号>.exe` 与可选的 `DownloadPolicy.ini`（**不打包成 zip**）；其本地对应物也在此目录，二者须同 commit / tag，便于回溯。
+- CI（`release.yml`）构建的 GitHub Release 以**两个独立附件**分别上传：主程序 `PCL-Next-<版本名>-<代号>[-arm64].exe`（2026-12-12 起版本名自带构建号，文件名不再单独拼构建号）与可选的 `DownloadPolicy.ini`（**不打包成 zip**）；其本地对应物也在此目录，二者须同 commit / tag，便于回溯。
 - 示例命令：
 
   ```bash
@@ -541,7 +553,7 @@ ReleaseArtifacts/<开发代号>/<版本名>/<运行环境>/
 4. **远端纪律（关键）**：`origin` = 上游 `Hex-Dragon/PCL2`，**严禁向其 push**；只推 `fork` 远端（见 `分支与发布规范.md` §6.1）。提交完成后立即推 `fork`。
 5. 版本常量（`ModBase.vb` / `AssemblyInfo.vb` / `VersionBaseName` / `VersionCode`）**一律由发布脚本/更新器写入**，任何功能 PR 手改这些常量应直接拒绝（见 §5.2 号段纪律）。
 6. **构建小版本（每次提交与推送必带，【强制】）**：见 `分支与发布规范.md` §5.2.1。
-   - 提交信息**末尾必须有一行** `Build: <M.mm>`，用于事后判断某个 exe 是否包含这次推送；
+   - 提交信息**末尾必须有一行** `Build: <构建号>`（纯提交数，如 `Build: 205`），用于事后判断某个 exe 是否包含这次推送；
    - 该值由 `scripts/Install-GitHooks.ps1` 安装的 `prepare-commit-msg` 钩子自动追加，
      装了钩子就不用管；未装钩子时必须手工执行 `scripts/Get-BuildSmallVersion.ps1` 补写；
    - 值由 `scripts\build-number.base` 的继承编号（Windows 65 / Linux 71 / Android 60）叠加基线提交数，
