@@ -163,16 +163,15 @@ jobs:
           }
         }
 
-        # 构建号一律取产物自身 ProductVersion 开头的 M.mm：
-        # 2026-11-14 起构建号 = (提交数 + 本机编译次数) × 0.01，且构建成功结束会把缓存预置成
-        # 「下一次」的编号；此处若读缓存会拿到下一个号，与附件里的 exe 脱钩。
+        # 构建号取产物自身 ProductVersion 的开头数字（2026-12-12 起是纯提交数，如 "207.g<sha>..."）。
+        # 只用来校验双 RID 是否同源；对外文件名用版本名（已含构建号），不再单独拼。
         $prodX64 = [System.Diagnostics.FileVersionInfo]::GetVersionInfo("$x64Dir\pcl-next.exe").ProductVersion
         $prodArm = [System.Diagnostics.FileVersionInfo]::GetVersionInfo("$armDir\pcl-next.exe").ProductVersion
-        $m = [regex]::Match($prodX64, '^(\d+\.\d{2})\.')
-        $buildSmall = if ($m.Success) { $m.Groups[1].Value } else { (& "scripts\Get-BuildSmallVersion.ps1" | Select-Object -First 1).Trim() }
-        $mA = [regex]::Match($prodArm, '^(\d+\.\d{2})\.')
-        if (-not $mA.Success -or $mA.Groups[1].Value -ne $buildSmall) {
-          Write-Host "::error::双 RID 构建号不一致（x64=$buildSmall，arm64=$($mA.Groups[1].Value)）——发布构建必须带 -p:PclNoBump=true"
+        $m = [regex]::Match($prodX64, '^(?<num>\d+(?:\.\d{1,2})?)\.')
+        $buildSmall = if ($m.Success) { $m.Groups['num'].Value } else { (& "scripts\Get-BuildSmallVersion.ps1" | Select-Object -First 1).Trim() }
+        $mA = [regex]::Match($prodArm, '^(?<num>\d+(?:\.\d{1,2})?)\.')
+        if (-not $mA.Success -or $mA.Groups['num'].Value -ne $buildSmall) {
+          Write-Host "::error::双 RID 构建号不一致（x64=$buildSmall，arm64=$($mA.Groups['num'].Value)）——发布构建必须带 -p:PclNoBump=true"
           exit 1
         }
         $name = "PCL-Next-$version-$suffix"
