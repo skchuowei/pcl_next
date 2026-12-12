@@ -355,49 +355,205 @@ namespace PCL
         }
 
         /// <summary>
-        /// 生成自替换脚本并启动它，然后由调用方退出本进程。
+        /// 就地替换正在运行的 exe：先复制到同目录的 <c>.new</c>，再把运行中的 exe 改名成 <c>.old</c>，
+        /// 最后把 <c>.new</c> 改名成正式文件名。
         ///
-        /// 单文件 exe 无法在运行中覆盖自己，标准做法是让一个独立脚本：
-        /// 等待本进程退出 → 用新 exe 覆盖旧 exe → 重新启动。
-        /// 用 tasklist 按 PID 轮询等待，比固定 sleep 更可靠。
+        /// 为什么这样而不是等进程退出再覆盖（2026-12-12 修复）：
+        /// 实测「生成批处理 → 由批处理等 PID 退出 → 覆盖 → 重启」这条链在 Windows 上不可靠——
+        /// apply.cmd 被 ShellExecute 以隐藏窗口拉起后一句都没执行就消失了，用户点「立即重启」只看到
+        /// 启动器关闭、新版本没起来（%TEMP%\PCL\Update\ 里 apply.cmd 还在、exe 没被覆盖、失败日志为空）。
+        /// NTFS 允许**改名正在运行的 exe**，也允许在原位置创建同名新文件，所以整个替换可以在本进程内完成，
+        /// 不依赖任何外部脚本、也不依赖「进程是否真的已经退出」。
+        ///
+        /// 失败时保证原程序仍在原位：改名 <c>.new</c> 失败会把 <c>.old</c> 改回来。
+        /// </summary>
+        private static bool TryApplyInPlace(string NewExePath, string CurrentExe)
+        {
+            string NewTarget = CurrentExe + ".new";
+            string OldTarget = CurrentExe + ".old";
+            try
+            {
+                File.Copy(NewExePath, NewTarget, true);
+                long Expect = new FileInfo(NewExePath).Length;
+                long Actual = new FileInfo(NewTarget).Length;
+                if (Actual != Expect)
+                {
+                    Logger.Error($"更新包复制后大小不一致（{Actual} != {Expect}），放弃就地替换");
+                    File.Delete(NewTarget);
+                    return false;
+                }
+
+                if (File.Exists(OldTarget))
+                    File.Delete(OldTarget);
+                File.Move(CurrentExe, OldTarget);
+                try
+                {
+                    File.Move(NewTarget, CurrentExe);
+                }
+                catch
+                {
+                    // 回滚：宁可这次更新不生效，也不能让启动器没有可执行文件
+                    File.Move(OldTarget, CurrentExe);
+                    throw;
+                }
+                Logger.Info($"更新包已就地替换：{CurrentExe}（旧版暂存为 {Path.GetFileName(OldTarget)}，下次启动清理）");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "就地替换更新包失败，改用自替换脚本");
+                try
+                {
+                    if (!File.Exists(CurrentExe) && File.Exists(OldTarget))
+                        File.Move(OldTarget, CurrentExe);
+                }
+                catch { /* 回滚失败只能记日志 */ }
+                try
+                {
+                    if (File.Exists(NewTarget))
+                        File.Delete(NewTarget);
+                }
+                catch { }
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// 以脱离本进程的方式启动一个 exe。
+        ///
+        /// 必须带 <c>--wait</c>：程序有单实例互斥锁（<c>Application.WaitingMutex</c>），
+        /// 新进程通常比旧进程先起来，没有这个参数会被「已有一个实例正在运行」直接结束掉。
+        /// 带上后新实例最多等 10 秒，等旧进程退出再继续启动。
+        /// </summary>
+        private static bool StartDetached(string ExePath)
+        {
+            try
+            {
+                ModBase.StartProcess(new System.Diagnostics.ProcessStartInfo(ExePath)
+                {
+                    Arguments = "--wait",
+                    UseShellExecute = true,
+                    WorkingDirectory = Path.GetDirectoryName(ExePath)
+                });
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "启动新版本失败");
+                return false;
+            }
+        }
+
+        /// <summary>清理上一次更新留下的 <c>.old</c> / <c>.new</c>（拿不到句柄就下次再清）。</summary>
+        public static void CleanupUpdateLeftovers()
+        {
+            try
+            {
+                string Current = Environment.ProcessPath;
+                if (string.IsNullOrEmpty(Current))
+                    return;
+                foreach (string Leftover in new[] { Current + ".old", Current + ".new" })
+                {
+                    try
+                    {
+                        if (File.Exists(Leftover))
+                            File.Delete(Leftover);
+                    }
+                    catch { /* 正在运行的那份删不掉，留着 */ }
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "清理更新残留失败");
+            }
+        }
+
+        /// <summary>
+        /// 安装更新并重启。
+        ///
+        /// 主路径：就地改名替换（见 <see cref="TryApplyInPlace"/>），成功后直接拉起新 exe，调用方随即退出。
+        /// 兜底路径：目标目录不可写（例如装在 Program Files）时，退回「等进程退出再覆盖」的批处理脚本，
+        /// 但改成显式调用 cmd.exe（不再让 ShellExecute 去解释 .cmd），并把每个阶段写进 update.log。
         /// </summary>
         public static void ApplyAndRestart(string NewExePath)
         {
             string CurrentExe = Environment.ProcessPath;
-            int Pid = Environment.ProcessId;
+            Logger.Info($"开始安装更新：{NewExePath} → {CurrentExe}");
+
+            if (TryApplyInPlace(NewExePath, CurrentExe))
+            {
+                if (!StartDetached(CurrentExe))
+                    Logger.Error("新版本已落盘但启动失败，请手动运行：" + CurrentExe);
+                return;
+            }
+
+            SpawnApplyScript(NewExePath, CurrentExe);
+        }
+
+        /// <summary>
+        /// 兜底：生成批处理并显式用 cmd.exe 执行。
+        ///
+        /// 与旧实现的差别（2026-12-12）：
+        /// · 不再用 ShellExecute 直接启动 .cmd —— 隐藏窗口下整段脚本不执行就退出，且没有任何痕迹；
+        /// · 不再用 tasklist/find 判断 PID 是否退出（PID 数字可能被别的行命中），改成「copy 失败就重试」，
+        ///   文件被占用本身就是最可靠的「还没退出」信号；
+        /// · 不再用 timeout（无控制台时直接报错退出），改用 ping 延时；
+        /// · 每一阶段写 update.log，失败时也把旧版本重新拉起来，避免用户被晾在桌面。
+        /// </summary>
+        private static void SpawnApplyScript(string NewExePath, string CurrentExe)
+        {
             string ScriptPath = UpdateDir + "apply.cmd";
-            // cmd 里 % 需要转义为 %%；路径统一用短路径避免空格/中文导致的解析问题。
+            string LogPath = UpdateDir + "update.log";
             string NewShort = PathUtils.ToShortPath(NewExePath);
             string CurShort = PathUtils.ToShortPath(CurrentExe);
+            string DirShort = PathUtils.ToShortPath(Path.GetDirectoryName(CurrentExe));
+            string LogShort = PathUtils.ToShortPath(LogPath);
+
             string Script = new StringBuilder()
                 .AppendLine("@echo off")
-                .AppendLine("title PCL Next Updater")
-                .AppendLine($":wait")
-                .AppendLine($"tasklist /FI \"PID eq {Pid}\" 2>NUL | find /I \"{Pid}\" >NUL")
-                .AppendLine("if errorlevel 1 goto replace")
-                .AppendLine("timeout /T 1 /NOBREAK >NUL")
-                .AppendLine("goto wait")
+                .AppendLine("setlocal")
+                .AppendLine($"echo [%date% %time%] 更新脚本启动 >> \"{LogShort}\"")
+                .AppendLine("set /a TRY=0")
                 .AppendLine(":replace")
-                .AppendLine("timeout /T 1 /NOBREAK >NUL")
-                .AppendLine($"copy /Y \"{NewShort}\" \"{CurShort}\" >NUL")
-                .AppendLine("if errorlevel 1 goto failed")
-                .AppendLine($"start \"\" \"{CurShort}\"")
+                .AppendLine($"copy /Y \"{NewShort}\" \"{CurShort}\" >NUL 2>&1")
+                .AppendLine("if not errorlevel 1 goto replaced")
+                .AppendLine("set /a TRY+=1")
+                .AppendLine($"echo [%date% %time%] 第 %TRY% 次覆盖失败（文件仍被占用？） >> \"{LogShort}\"")
+                .AppendLine("if %TRY% GEQ 60 goto failed")
+                .AppendLine("ping -n 2 127.0.0.1 >NUL")
+                .AppendLine("goto replace")
+                .AppendLine(":replaced")
+                .AppendLine($"echo [%date% %time%] 覆盖完成，正在启动 >> \"{LogShort}\"")
+                .AppendLine($"start \"\" /D \"{DirShort}\" \"{CurShort}\" --wait")
+                .AppendLine($"echo [%date% %time%] 已拉起新版本 >> \"{LogShort}\"")
                 .AppendLine($"del \"%~f0\"")
                 .AppendLine("exit /B 0")
                 .AppendLine(":failed")
-                .AppendLine($"echo 更新失败：无法覆盖 {CurShort} >> \"{UpdateDir}update-error.log\"")
-                .AppendLine("pause")
+                .AppendLine($"echo [%date% %time%] 覆盖失败（重试 %TRY% 次），回退启动旧版本 >> \"{LogShort}\"")
+                .AppendLine($"start \"\" /D \"{DirShort}\" \"{CurShort}\" --wait")
                 .AppendLine("exit /B 1")
                 .ToString();
             FileUtils.Write(ScriptPath, Script);
-            Logger.Info($"启动更新脚本：{ScriptPath}（新版本 {NewExePath}）");
-            ModBase.StartProcess(new System.Diagnostics.ProcessStartInfo(ScriptPath)
+            Logger.Info($"就地替换不可用，改用脚本：{ScriptPath}（日志 {LogPath}）");
+
+            string CmdExe = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+            if (!File.Exists(CmdExe))
+                CmdExe = "cmd.exe";
+            try
             {
-                UseShellExecute = true,
-                CreateNoWindow = true,
-                WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
-                WorkingDirectory = UpdateDir
-            });
+                ModBase.StartProcess(new System.Diagnostics.ProcessStartInfo(CmdExe)
+                {
+                    // 用 ""..."" 包一层：路径含空格时 /c 才会按整串解析
+                    Arguments = $"/c \"\"{ScriptPath}\" >> \"{LogPath}\" 2>&1\"",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WorkingDirectory = UpdateDir
+                });
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "启动更新脚本失败，请手动覆盖：" + NewExePath);
+            }
         }
 
         /// <summary>
@@ -429,6 +585,9 @@ namespace PCL
                 // 用户主动关闭了更新检查
                 if (Settings.Get<int>("SystemSystemUpdate") == 3)
                     return;
+
+                // 上次更新可能留下了 pcl-next.exe.old / .new：新版本已经跑起来了，旧的该清掉
+                CleanupUpdateLeftovers();
 
                 var Result = Check();
                 Settings.Set("SystemUpdateLastCheck", DateTime.Now.Ticks);
