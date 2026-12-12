@@ -1,15 +1,17 @@
 ﻿<#
 .SYNOPSIS
-    给编译产物复制一份带版本与构建号的文件名，便于一眼看出「这个 exe 是哪次提交编出来的」。
+    给编译产物复制一份带版本与代号的副本文件名，便于一眼看出「这个 exe 是哪个版本 / 哪个渠道」。
 
 .DESCRIPTION
     原始产物名固定为 pcl-next.exe（AssemblyName 不能改：XAML 里大量
     `/pcl-next;component/...` 的资源 URI 依赖它）。本脚本在其旁边**另存**一份
-    `PCL-Next-<版本名>-<代号>-<构建号>[-dirty].exe`，原文件保留，
+    `PCL-Next-<版本名>-<代号>[-dirty].exe`，原文件保留，
     因此不会影响增量构建、dotnet run 或 XAML 资源解析。
 
-    版本名取自产物自身的 FileVersion（即 AssemblyFileVersion，由发布脚本写入），
-    构建号取自 scripts\Get-BuildSmallVersion.ps1，两者都不需要额外维护。
+    2026-12-12 起版本名本身已含渠道位与构建号（如 2.1010-1205），
+    制品名不再重复拼构建号；版本名由 MSBuild 传 -Version（= $(PclVersion)）给出，
+    不再从 FileVersion 读——新体系下 AssemblyVersion 是 4 段数字（2.101.0.205），
+    与显示用版本名不是一回事。
 
 .PARAMETER ExePath
     原始产物路径（pcl-next.exe）。
@@ -17,13 +19,17 @@
 .PARAMETER Channel
     渠道（Dev / Slush / Alpha / Beta / Rc / Snapshot），映射为小写代号。
 
+.PARAMETER Version
+    显示用版本名（如 2.1010-1205），由 MSBuild 传入；缺省时退回读 FileVersion。
+
 .EXAMPLE
-    .\scripts\Copy-VersionedArtifact.ps1 -ExePath .\bin\pcl-next.exe -Channel Dev
+    .\scripts\Copy-VersionedArtifact.ps1 -ExePath .\bin\pcl-next.exe -Channel Dev -Version 2.1010-1205
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$ExePath,
-    [string]$Channel = 'Dev'
+    [string]$Channel = 'Dev',
+    [string]$Version = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -49,31 +55,21 @@ if ($clrRva -ne 0) {
     throw "Copy-VersionedArtifact: 拒绝复制 $ExePath —— 它是 .NET 托管程序集（含 CLR 头），不是可执行入口；请传 <AssemblyName>.exe apphost。"
 }
 
-# 版本名：读产物自己的 FileVersion（= AssemblyFileVersion，由 Set-VersionInfo.ps1 写入）
-$version = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($ExePath).FileVersion
-if ([string]::IsNullOrWhiteSpace($version)) { $version = '0.0.0.0' }
-
-# 构建号：优先读产物自身 ProductVersion（= AssemblyInformationalVersion，形如
-# 1.22.gaa500fa.c6295e4652f84.dirty），取开头的 M.mm —— 这样制品名与 exe 里的标识
-# **必然一致**；2026-11-14 起构建号每次编译 +0.01，缓存会在构建结束时预置下一次的编号，
-# 若在这里读缓存，Publish 阶段的副本就会拿到「下一个号」而与 exe 里的号脱钩。
-# 读不到 ProductVersion（老产物 / 非本工程 exe）时退回脚本取值，保持旧行为。
-$prodVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($ExePath).ProductVersion
-$buildSmall = ''
-$dirtyTag = ''
-if ($prodVersion -match '^(\d+\.\d{2})\.') { $buildSmall = $Matches[1] }
-if ($prodVersion -and $prodVersion.EndsWith('.dirty')) { $dirtyTag = '-dirty' }
-if ([string]::IsNullOrWhiteSpace($buildSmall)) {
-    # 退回脚本取值（老产物 / 非本工程产出的 exe）
-    $info = (& "$PSScriptRoot\Get-BuildSmallVersion.ps1" -Json) | ConvertFrom-Json
-    $buildSmall = $info.BuildSmall
-    if ($info.Dirty) { $dirtyTag = '-dirty' }
+# 版本名：优先用 MSBuild 传入的 $(PclVersion)（显示用版本名，含渠道位与构建号）；
+# 缺省时退回读产物 FileVersion（老产物只有 4 段数字，仍可兜底）。
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $Version = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($ExePath).FileVersion
 }
-if ([string]::IsNullOrWhiteSpace($buildSmall)) { $buildSmall = '0.00' }
+if ([string]::IsNullOrWhiteSpace($Version)) { $Version = '0.0.0.0' }
+
+# dirty 标记：产物自身的 ProductVersion（= AssemblyInformationalVersion）以 .dirty 结尾
+$prodVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($ExePath).ProductVersion
+$dirtyTag = ''
+if ($prodVersion -and $prodVersion.EndsWith('.dirty')) { $dirtyTag = '-dirty' }
 
 $code = $Channel.ToLowerInvariant()
 
-$name = "PCL-Next-$version-$code-$buildSmall$dirtyTag.exe"
+$name = "PCL-Next-$Version-$code$dirtyTag.exe"
 $dest = Join-Path (Split-Path -Parent $ExePath) $name
 
 # 内容一致就不重复复制（80MB 的单文件产物，避免每次构建都白写一遍）

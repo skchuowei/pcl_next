@@ -29,19 +29,18 @@ namespace PCL
         #region 声明
 
         // 下列版本信息由更新器自动修改
-        public const string VersionBaseName = "2.101.0.1"; // 显示用版本名
-        public const string CommitHash = ""; // Commit Hash，由 GitHub Workflow 自动替换
-                                             // 版本号按《分支与发布规范》§5.2 的号段表分配，必须全局单调递增，否则会误触发降级：
-                                             // 周期基址 base = 5000 + 100 × 周期序号（周期 1 = 2.100 → 5000）
-                                             // dev = base+0…9，slush = base+10…19，alpha = base+20…59，beta = base+60…89
-                                             // PC = base+90…94，SP = base+95…99
-                                             // 号段按代号阶梯严格递增，且每个代号都占独立区间——
-                                             // dev 与 slush 若共用同一号段，切换时代会被判成版本倒退而误弹降级提示。
-                                             // 本值由 scripts\Set-VersionInfo.ps1 依据标签写入，不可手工填写。
-        // 2026-11-13 渠道拆分：本目录（PCL_NEXT_Windows）= dev 渠道，版本名保持 2.100.0.7 不动，
-        // 仅把号段从 slush 的 5010 移回 dev 区间（5000–5009），取 5007（2.100.0.7 周期的 dev 序号 7）。
-        // slush 渠道（5010）已独立到目录 PCL_NEXT_Windows_slush，两条渠道不再共用号段。
-        public const int VersionCode = 5100;
+        // 2026-12-12 版本号体系改造（《计划-版本号体系改造.md》《分支与发布规范》§5.1）：
+        //   版本名 = 2.<大版本号4位>[-<渠道位><构建号>]，如 2.1010-1205
+        //   大版本号 = 3 位周期号 + 1 位修订位（0 = 正式版基号，1~9 = 快照 SP 序号）
+        //   渠道位：dev=1 / slush=2 / alpha=4 / beta=6；正式版不带；快照沿用 dev 的 1
+        //   构建号 = 自固定锚点以来的提交数（不再叠加本机编译次数）
+        // VersionCode = 大版本号 × 100000 + 渠道档位 × 10000 + 构建号，
+        //   与「先比大版本号、再比渠道位、最后比构建号」的字典序等价，必须单调递增，
+        //   否则会误触发 DowngradeSub。
+        // 本值由 scripts\Set-VersionInfo.ps1 依据标签写入，不可手工填写。
+        public const string VersionBaseName = "2.1010-1205"; // 显示用版本名
+        public const string CommitHash = "ed6c06d"; // Commit Hash，由 GitHub Workflow 自动替换
+        public const int VersionCode = 101010205;
 
         // 版本信息
         /// <summary>

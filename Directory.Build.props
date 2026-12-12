@@ -37,7 +37,11 @@
          而反斜杠在 Linux 上只是普通字符，会让 Exists() 判定为 false，进而 PclVersion 为空。
          （2026-11-07 跨平台护栏实测发现，见 .workbuddy/memory/2026-11-07.md） -->
     <PclModBaseFile>$(MSBuildThisFileDirectory)pcl-next/Modules/Base/ModBase.cs</PclModBaseFile>
-    <PclVersion Condition="'$(PclVersion)' == '' AND Exists('$(PclModBaseFile)')">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(PclModBaseFile)')), 'VersionBaseName[^&quot;]*&quot;([0-9][0-9.]*)&quot;').Groups[1].Value)</PclVersion>
+    <!--
+      2026-12-12：版本名改成 2.<大版本号4位>[-<渠道位><构建号>]（如 2.1010-1205），
+      正则必须允许短横，否则只会截到 2.1010，目录名里丢掉渠道位与构建号。
+    -->
+    <PclVersion Condition="'$(PclVersion)' == '' AND Exists('$(PclModBaseFile)')">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(PclModBaseFile)')), 'VersionBaseName\s*=\s*&quot;([^&quot;]+)&quot;').Groups[1].Value)</PclVersion>
 
     <!--
       构建小版本（0.20 这种），存在缓存文件里而不是现场跑 git。
@@ -84,13 +88,12 @@
     <PclPowerShell Condition="'$(PclPowerShell)' == ''">powershell</PclPowerShell>
 
     <!--
-      产物目录里使用的版本段：版本名 + 构建号，形如 2.100.0.3-0.20。
-      加构建号的目的：同名版本的不同提交编出来的目录不再互相覆盖，
-      看目录名就能判断里面是第几个提交编的（构建号单调递增，见 §5.2.1）。
-      无缓存时不带后缀，退化为 2.100.0.3。
+      产物目录里使用的版本段（2026-12-12 起）：版本名本身已含渠道位与构建号
+      （如 2.1010-1205），不再重复拼 -<构建号>，否则会变成 2.1010-1205-2.05。
+      构建号仍然完整出现在目录名里，「同一版本多次编译不再互相覆盖」的目标不变：
+      构建号只随提交变化。
     -->
     <PclVersionDir>$(PclVersion)</PclVersionDir>
-    <PclVersionDir Condition="'$(PclBuildSmall)' != ''">$(PclVersion)-$(PclBuildSmall)</PclVersionDir>
   </PropertyGroup>
 
   <!-- ── 2. 三段树路径片段（供各工程自行拼 OutputPath，见 AGENTS §0.1） ──── -->
@@ -174,11 +177,10 @@
   <Target Name="PclVersionDirGuard" BeforeTargets="BeforeBuild"
           Condition="'$(PclVersion)' != ''">
     <PropertyGroup>
-      <_PclExpectedVersionDir Condition="'$(PclBuildSmall)' != ''">$(PclVersion)-$(PclBuildSmall)</_PclExpectedVersionDir>
-      <_PclExpectedVersionDir Condition="'$(PclBuildSmall)' == ''">$(PclVersion)</_PclExpectedVersionDir>
+      <_PclExpectedVersionDir>$(PclVersion)</_PclExpectedVersionDir>
     </PropertyGroup>
     <Error Condition="'$(PclVersionDir)' != '$(_PclExpectedVersionDir)'"
-           Text="产物路径护栏：PclVersionDir 被命令行覆盖为「$(PclVersionDir)」，应为「$(_PclExpectedVersionDir)」。禁止用 -p:PclVersionDir 手工加 -fix / -blur 等后缀；版本段必须由 scripts\Get-BuildSmallVersion.ps1 推导（见 AGENTS §0.1 / §0.3.2）。" />
+           Text="产物路径护栏：PclVersionDir 被命令行覆盖为「$(PclVersionDir)」，应为「$(_PclExpectedVersionDir)」。禁止用 -p:PclVersionDir 手工加 -fix / -blur 等后缀；版本段（含渠道位与构建号）必须由 scripts\Set-VersionInfo.ps1 / Get-BuildSmallVersion.ps1 推导（见 AGENTS §0.1 / §0.3.2）。" />
   </Target>
 
   <Target Name="PclTreePathGuard" BeforeTargets="BeforeBuild"

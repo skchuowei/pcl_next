@@ -85,8 +85,8 @@ $RidCacheFile = Join-Path $RepoRoot 'obj\pcl-build.rid'
 if (Test-Path -LiteralPath $RidCacheFile) { [System.IO.File]::WriteAllText($RidCacheFile, '') }
 
 # --- 1.5 刷新构建号缓存 ------------------------------------------------------
-# 目录名里带构建号（bin-net10\<代号>\<版本>-<构建号>\<RID>\），而 MSBuild 求值期
-# 不能跑 git，所以必须**在这里**先把编号落到缓存文件，再让第 2 步去查 OutputPath。
+# 目录名里已含构建号（bin-net10\<代号>\<版本名>\<RID>\，版本名形如 2.1010-1205），
+# 而 MSBuild 求值期不能跑 git，所以必须**在这里**先把编号落到缓存文件，再让第 2 步去查 OutputPath。
 # 顺序不能颠倒：先查路径后刷缓存，查到的是上一次的编号。
 $CacheFile = Join-Path $RepoRoot 'pcl-next\.build-cache\pcl-build.small'
 $BuildInfo = (& (Join-Path $PSScriptRoot 'Get-BuildSmallVersion.ps1') `
@@ -96,7 +96,7 @@ if (-not $BuildSmall) {
     throw "无法取得构建号；请检查 scripts\Get-BuildSmallVersion.ps1 是否可执行。"
 }
 Write-Host "==> 构建标识：$($BuildInfo.Token)  UUID $($BuildInfo.Uuid)"
-Write-Host "    编号 = 提交 $($BuildInfo.Commits) + 本机编译 $($BuildInfo.Seq) 次；构建成功后本机编译次数 +1，下次自动换号"
+Write-Host "    编号 = 提交 $($BuildInfo.Commits) + 继承基数（纯提交口径，2026-12-12 起不再叠加本机编译次数）"
 
 # --- 2. 从工程配置查询三段输出路径（唯一真相源：Directory.Build.props 的 PclGuiTreeRoot） ---
 # 本脚本**不再自己拼路径**，也不再向 MSBuild 传 -p:OutputPath。
@@ -111,16 +111,16 @@ if ([string]::IsNullOrWhiteSpace($OutPath)) {
 }
 $OutPath = $OutPath.TrimEnd('\', '/')
 
-# 防漂移断言：查询结果必须以 <开发代号>\<版本名>-<构建号>\<运行环境> 收尾
+# 防漂移断言：查询结果必须以 <开发代号>\<版本名>\<运行环境> 收尾（版本名已含渠道位与构建号）
 # Directory.Build.props 的三段树统一改用正斜杠（跨平台护栏：反斜杠在 Linux 上只是普通字符，
 # 会让 Exists() 判定失败）。因此比较前把实际路径的分隔符规范化，
 # 避免 Windows 端仅因 / 与 \ 的差异就误判「产物落错目录」。
-$ExpectedTail = "$Channel\$Version-$BuildSmall\$Rid"
+$ExpectedTail = "$Channel\$Version\$Rid"
 $OutPathForCheck = $OutPath.Replace('/', '\')
 if (-not $OutPathForCheck.EndsWith($ExpectedTail, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "产物路径不符合三段树规范（AGENTS §0.1）：`n  实际：$OutPath`n  期望以：\$ExpectedTail 结尾`n请勿在工程体内手写 OutputPath，改用 `$(PclGuiTreeRoot)。"
 }
-Write-Host "==> 渠道 $Channel | 版本 $Version-$BuildSmall | RID $Rid | 配置 $Configuration" -ForegroundColor Cyan
+Write-Host "==> 渠道 $Channel | 版本 $Version（构建号 $BuildSmall）| RID $Rid | 配置 $Configuration" -ForegroundColor Cyan
 Write-Host "==> 输出：$OutPath"
 
 # --- 3. 可选清理（保留 PCL\ 运行数据目录） -------------------------------------

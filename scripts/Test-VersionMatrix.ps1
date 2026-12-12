@@ -1,28 +1,22 @@
 ﻿<#
 .SYNOPSIS
-    校验《分支与发布规范》§5.2 的版本号段表。
+    校验《分支与发布规范》§5.2 的版本号规则（2026-12-12 新体系）。
 
 .DESCRIPTION
     在临时目录里对 scripts\Set-VersionInfo.ps1 跑一组标签用例，逐个读回写入的
-    VersionCode，然后校验两件事：
+    版本名与 VersionCode，然后校验三件事：
 
-      1. 每个用例算出的版本号与规范给出的期望值完全一致；
-      2. 六个代号的号段区间严格递增且互不重叠——
-         dev < slush < alpha < beta < PC < SP。
+      1. 每个用例算出的版本名 / 版本号与规范给出的期望值一致；
+      2. 同一大版本号下，渠道档位严格递增：dev < slush < alpha < beta < 正式 < 快照；
+      3. 正式版不得带渠道位、大版本号末位必须为 0（反例必须被脚本拒绝）。
 
     脚本只读仓库源码，运行在临时副本上，不会改动工作区。
 
-.PARAMETER CycleMinor
-    周期序号对应的次版本号，默认 100（周期 1，即 2.100）。
-
 .EXAMPLE
     ./scripts/Test-VersionMatrix.ps1
-    ./scripts/Test-VersionMatrix.ps1 -CycleMinor 101
 #>
 [CmdletBinding()]
-param(
-    [int]$CycleMinor = 100
-)
+param()
 
 $ErrorActionPreference = 'Stop'
 
@@ -35,33 +29,27 @@ if (-not $Root) { throw '未找到仓库根目录（应包含 pcl-next\pcl-next.
 $Script = Join-Path $Root 'scripts\Set-VersionInfo.ps1'
 if (-not (Test-Path $Script)) { throw "未找到版本脚本：$Script" }
 
-$Base = 5000 + 100 * ($CycleMinor - 100)
-
-# ── 号段表（《分支与发布规范》§5.2）──────────────────────────────────────────
-# 每个代号的区间写成 [最小, 最大]，用于校验严格递增与互不重叠。
-$Ranges = [ordered]@{
-    'dev'     = @(($Base + 0),  ($Base + 9))
-    'slush'   = @(($Base + 10), ($Base + 19))
-    'alpha'   = @(($Base + 20), ($Base + 59))
-    'beta'    = @(($Base + 60), ($Base + 89))
-    'rc'      = @(($Base + 90), ($Base + 94))
-    'snapshot'= @(($Base + 95), ($Base + 99))
-}
-
-# ── 测试用例：标签 → 期望版本号 ──────────────────────────────────────────────
-# 用例覆盖每个代号的起点、终点与中间点。
+# ── 用例：标签 → 期望版本名 / 期望 VersionCode ───────────────────────────────
+# VersionCode = 大版本号 × 100000 + 档位 × 10000 + 构建号
+#              档位：dev 1 / slush 2 / alpha 4 / beta 6 / 正式 8 / 快照 1
 $Cases = @(
-    @{ Tag = "v2.$($CycleMinor).0.1-dev.1";      Expect = $Base + 0 }
-    @{ Tag = "v2.$($CycleMinor).0.1-dev.10";     Expect = $Base + 9 }
-    @{ Tag = "v2.$($CycleMinor).0.2-slush.1";    Expect = $Base + 10 }
-    @{ Tag = "v2.$($CycleMinor).0.2-slush.10";   Expect = $Base + 19 }
-    @{ Tag = "v2.$($CycleMinor).0.3-alpha.1";    Expect = $Base + 20 }
-    @{ Tag = "v2.$($CycleMinor).0.3-alpha.40";   Expect = $Base + 59 }
-    @{ Tag = "v2.$($CycleMinor).0.7-beta.1";     Expect = $Base + 60 }
-    @{ Tag = "v2.$($CycleMinor).0.7-beta.30";    Expect = $Base + 89 }
-    @{ Tag = "v2.$($CycleMinor).0.0";            Expect = $Base + 90 }
-    @{ Tag = "v2.$($CycleMinor).1.0-sp1";        Expect = $Base + 95 }
-    @{ Tag = "v2.$($CycleMinor).1.0-sp5";        Expect = $Base + 99 }
+    @{ Tag = 'v2.1010-1205';        Name = '2.1010-1205'; Code = 101010205; What = 'dev 起点' }
+    @{ Tag = 'v2.1010-1419';        Name = '2.1010-1419'; Code = 101010419; What = 'dev 4.19 示例' }
+    @{ Tag = 'v2.1010-1999';        Name = '2.1010-1999'; Code = 101010999; What = 'dev 满位' }
+    @{ Tag = 'v2.1010-11000';       Name = '2.1010-11000'; Code = 101011000; What = 'dev 进位成 5 位' }
+    @{ Tag = 'v2.1010-2205';        Name = '2.1010-2205'; Code = 101020205; What = 'slush' }
+    @{ Tag = 'v2.1010-4205';        Name = '2.1010-4205'; Code = 101040205; What = 'alpha' }
+    @{ Tag = 'v2.1010-6205';        Name = '2.1010-6205'; Code = 101060205; What = 'beta' }
+    @{ Tag = 'v2.1010';             Name = '2.1010';      Code = 101080000; What = '正式版（不带渠道位）' }
+    @{ Tag = 'v2.1011-1205';        Name = '2.1011-1205'; Code = 101110205; What = '快照 SP1（沿用 dev 渠道位）' }
+    @{ Tag = 'v2.1012-1205';        Name = '2.1012-1205'; Code = 101210205; What = '快照 SP2' }
+    @{ Tag = 'v2.1020-1205';        Name = '2.1020-1205'; Code = 102010205; What = '下一周期 dev' }
+    @{ Tag = 'v2.1010-1205-Windows'; Name = '2.1010-1205'; Code = 101010205; What = '带平台后缀' }
+)
+
+# ── 必须被拒绝的反例 ────────────────────────────────────────────────────────
+$BadCases = @(
+    @{ Tag = 'v2.1022'; Why = '正式版大版本号末位非 0' }
 )
 
 # ── 准备临时副本 ────────────────────────────────────────────────────────────
@@ -83,28 +71,58 @@ try {
     foreach ($c in $Cases) {
         & (Join-Path $Tmp 'scripts\Set-VersionInfo.ps1') -Tag $c.Tag -CommitHash 'matrix-test' *> $null
         $text = [System.IO.File]::ReadAllText((Join-Path $Tmp 'pcl-next\Modules\Base\ModBase.cs'))
-        $m = [regex]::Match($text, 'public const int VersionCode = (\d+)')
-        if (-not $m.Success) { throw "用例 $($c.Tag) 未能读回 VersionCode" }
-        $actual = [int]$m.Groups[1].Value
-        $ok = ($actual -eq $c.Expect)
+        $ms = [regex]::Match($text, 'VersionBaseName\s*=\s*"([^"]+)"')
+        $mc = [regex]::Match($text, 'public const int VersionCode = (\d+)')
+        if (-not $ms.Success -or -not $mc.Success) { throw "用例 $($c.Tag) 未能读回版本常量" }
+        $actualName = $ms.Groups[1].Value
+        $actualCode = [int]$mc.Groups[1].Value
+        $ok = ($actualName -eq $c.Name -and $actualCode -eq $c.Code)
         if (-not $ok) { $Failed++ }
         $Rows.Add([pscustomobject]@{
-            标签   = $c.Tag
-            期望   = $c.Expect
-            实际   = $actual
-            结果   = $(if ($ok) { '通过' } else { '失败' })
+            用例 = $c.What
+            标签 = $c.Tag
+            期望 = "$($c.Name) / $($c.Code)"
+            实际 = "$actualName / $actualCode"
+            结果 = $(if ($ok) { '通过' } else { '失败' })
         })
     }
 
-    # ── 校验号段严格递增且互不重叠 ──────────────────────────────────────────
-    $prev = $null
-    foreach ($k in $Ranges.Keys) {
-        $r = $Ranges[$k]
-        if ($r[0] -gt $r[1]) { throw "号段定义错误：$k 的下界大于上界" }
-        if ($prev -and $r[0] -le $prev) {
-            throw "号段未严格递增：$k 的下界 $($r[0]) 未大于上一段的上界 $prev"
+    foreach ($b in $BadCases) {
+        $rejected = $false
+        try { & (Join-Path $Tmp 'scripts\Set-VersionInfo.ps1') -Tag $b.Tag *> $null }
+        catch { $rejected = $true }
+        if (-not $rejected) { $Failed++ }
+        $Rows.Add([pscustomobject]@{
+            用例 = "反例：$($b.Why)"
+            标签 = $b.Tag
+            期望 = '脚本拒绝'
+            实际 = $(if ($rejected) { '已拒绝' } else { '被接受（错误）' })
+            结果 = $(if ($rejected) { '通过' } else { '失败' })
+        })
+    }
+
+    # ── 校验档位严格递增（同一大版本号、同一构建号）───────────────────────────
+    $Base = 1010
+    $Build = 205
+    $ladder = @(
+        @{ Name = 'dev';      Tag = "v2.$Base-1$Build" }
+        @{ Name = 'slush';    Tag = "v2.$Base-2$Build" }
+        @{ Name = 'alpha';    Tag = "v2.$Base-4$Build" }
+        @{ Name = 'beta';     Tag = "v2.$Base-6$Build" }
+        @{ Name = '正式';      Tag = "v2.$Base" }
+        @{ Name = '快照 SP1';  Tag = "v2.$($Base + 1)-1$Build" }
+        @{ Name = '下一周期';  Tag = "v2.$($Base + 10)-1$Build" }
+    )
+    $prev = -1
+    foreach ($step in $ladder) {
+        & (Join-Path $Tmp 'scripts\Set-VersionInfo.ps1') -Tag $step.Tag *> $null
+        $text = [System.IO.File]::ReadAllText((Join-Path $Tmp 'pcl-next\Modules\Base\ModBase.cs'))
+        $code = [int][regex]::Match($text, 'public const int VersionCode = (\d+)').Groups[1].Value
+        if ($code -le $prev) {
+            $Failed++
+            Write-Host "号段未严格递增：$($step.Name) 的 $code 未大于上一档 $prev" -ForegroundColor Red
         }
-        $prev = $r[1]
+        $prev = $code
     }
 }
 finally {
@@ -113,19 +131,13 @@ finally {
 
 # ── 输出 ────────────────────────────────────────────────────────────────────
 Write-Host ''
-Write-Host "号段表（周期基址 base = $Base）" -ForegroundColor Cyan
-Write-Host ('-' * 62)
-Write-Host ('代号'.PadRight(10) + '区间'.PadRight(18) + '说明')
-foreach ($k in $Ranges.Keys) {
-    $r = $Ranges[$k]
-    Write-Host ($k.PadRight(10) + ("{0} … {1}" -f $r[0], $r[1]).PadRight(18) + "base+$($r[0] - $Base)…base+$($r[1] - $Base)")
-}
-Write-Host ('-' * 62)
+Write-Host '版本号矩阵（2.<大版本号4位>[-<渠道位><构建号>]）' -ForegroundColor Cyan
+Write-Host ('-' * 78)
 $Rows | Format-Table -AutoSize | Out-String | Write-Host
 
 if ($Failed -gt 0) {
-    Write-Host "验证失败：$Failed 个用例的版本号与规范不符。" -ForegroundColor Red
+    Write-Host "验证失败：$Failed 个用例不符合《分支与发布规范》§5.2。" -ForegroundColor Red
     exit 1
 }
-Write-Host "验证通过：$($Cases.Count) 个用例全部符合《分支与发布规范》§5.2，六段号段严格递增且互不重叠。" -ForegroundColor Green
+Write-Host "验证通过：$($Cases.Count) 个正例 + $($BadCases.Count) 个反例，七档顺序严格递增。" -ForegroundColor Green
 exit 0

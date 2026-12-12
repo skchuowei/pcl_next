@@ -17,21 +17,17 @@ namespace PCL
     /// 按用户选择的「更新渠道」与「陆续退出测试版」策略挑出目标版本，下载对应架构的
     /// 单文件 exe，生成一个等待主进程退出后覆盖并重启的批处理脚本，最后退出本进程。
     ///
-    /// 设计要点：
-    /// 1. tag 解析完全复刻 scripts/Set-VersionInfo.ps1 的号段表，客户端与 CI 同源，
-    ///    避免"服务端算 5060、客户端算成别的"导致误判版本。
-    /// 2. VersionCode 本身就按渠道阶梯递增（dev +0 / slush +10 / alpha +20 / beta +60 /
-    ///    rc +90，每版 +1），所以"只升不降"和"晋级到最高渠道"都可直接用数值比较实现，
-    ///    无需另建渠道优先级表。
-    /// 3. 渠道是编译期常量，进程一旦被替换，重启后的 exe 天然就是新渠道——所以晋级只要
+    /// 设计要点（2026-12-12 版本号体系改造后）：
+    /// 1. 版本名本身就是自描述的：<c>2.1010-1205</c> 里已经含大版本号、渠道位与构建号，
+    ///    客户端不再需要复刻一套「周期基址 + 渠道偏移 + 序号」的号段公式，与 CI 天然同源。
+    /// 2. 比较规则与用户裁决一致：先比大版本号，再比渠道位，最后比构建号；
+    ///    正式版（2.1010，无后缀）只比大版本号。三者被编码进同一个整数
+    ///    （<see cref="ModBuildChannel.EncodeVersionCode"/>），所以「只升不降」仍可用数值比较实现。
+    /// 3. 旧 4 段标签（v2.101.0.1-dev.1）保留兼容解析：老版本的号段是 5000–5199，
+    ///    整体低于新体系（1 亿量级），升级后不会被当成更新，也不会触发降级。
+    /// 4. 渠道是编译期常量，进程一旦被替换，重启后的 exe 天然就是新渠道——所以晋级只要
     ///    选中目标 release 即可，生效渠道在下载完成时写回设置，防止重复提示。
-    /// 4. 全流程只读 GitHub 公开 API，失败一律记日志并静默返回，绝不阻塞启动。
-    ///
-    /// 迁入 dev 的改动（原实现在 rc-Windows 的 73b09b1）：
-    /// - 请求层改走 <see cref="ModGitHub"/>：API 用带 TTL 的文本缓存并吃 X-RateLimit 判定，
-    ///   附件走候选镜像轮询——这两点点是 dev 为「国内直连 GitHub 不稳」专门补的能力，
-    ///   沿用 ModNet 直连会让更新在 dev 上大概率连不上。
-    /// - 其余策略（tag 解析、渠道过滤、晋级、自替换脚本）与 rc 保持一致。
+    /// 5. 全流程只读 GitHub 公开 API，失败一律记日志并静默返回，绝不阻塞启动。
     /// </summary>
     public static class ModUpdate
     {
@@ -66,10 +62,20 @@ namespace PCL
             public string Message;       // 面向用户的说明
         }
 
-        #region tag 解析（与 Set-VersionInfo.ps1 同源）
+        #region tag 解析（新体系 2.1010-1205；旧 4 段标签兼容）
 
-        /// <summary>渠道 → 号段偏移，严格对照 Set-VersionInfo.ps1 的 $Offset。</summary>
-        private static int OffsetOf(ModBuildChannel.Channels Channel)
+        // 新体系：v2.1010-1205 / v2.1010（正式版）/ v2.1011-1205（SP1）/ 可带 -Windows 平台后缀。
+        private static readonly Regex TagRegex = new Regex(
+            @"^(?:v)?(?<ver>2\.\d{4}(?:-\d{3,})?)(?:-(?<platform>Windows|Linux|Android))?$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        // 旧体系（≤ 2026-12-11）：v2.101.0.1-dev.1，号段 5000–5199。保留解析只为兼容历史 Release。
+        private static readonly Regex LegacyTagRegex = new Regex(
+            @"^(?:v)?(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\.(?<build>\d+)(?:-(?<chan>dev|slush|alpha|beta|rc|sp|snapshot)\.?(?<seq>\d+)?)?(?:-(?<platform>Windows|Linux|Android))?$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        /// <summary>旧体系号段偏移（dev +0 / slush +10 / alpha +20 / beta +60 / rc +90 / sp +95）。</summary>
+        private static int LegacyOffsetOf(ModBuildChannel.Channels Channel)
         {
             switch (Channel)
             {
@@ -83,10 +89,6 @@ namespace PCL
             }
         }
 
-        private static readonly Regex TagRegex = new Regex(
-            @"^(?:v)?(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\.(?<build>\d+)(?:-(?<chan>dev|slush|alpha|beta|rc|sp|snapshot)\.?(?<seq>\d+)?)?(?:-(?<platform>Windows|Linux|Android))?$",
-            RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
         /// <summary>
         /// 解析一个 tag。返回 null 表示不是有效的 Windows 主阶梯版本 tag
         /// （Linux/Android 平台 tag、非版本号 tag 一律忽略）。
@@ -95,45 +97,69 @@ namespace PCL
         {
             if (string.IsNullOrEmpty(Tag))
                 return null;
-            var m = TagRegex.Match(Tag.Trim());
-            if (!m.Success)
-                return null;
-            // 平台后缀：只接受 Windows 与"无后缀"（旧 tag）。Linux / Android 是独立发布通道，忽略。
-            string Platform = m.Groups["platform"].Value;
-            if (Platform.Equals("Linux", StringComparison.OrdinalIgnoreCase)
-                || Platform.Equals("Android", StringComparison.OrdinalIgnoreCase))
-                return null;
+            string Trimmed = Tag.Trim();
 
-            int Minor = int.Parse(m.Groups["minor"].Value);
-            int Seq = m.Groups["seq"].Success ? int.Parse(m.Groups["seq"].Value) : 1;
-            string ChanStr = m.Groups["chan"].Value.ToLowerInvariant();
-            ModBuildChannel.Channels Channel;
-            switch (ChanStr)
+            var m = TagRegex.Match(Trimmed);
+            if (m.Success)
             {
-                case "dev": Channel = ModBuildChannel.Channels.Dev; break;
-                case "slush": Channel = ModBuildChannel.Channels.Slush; break;
-                case "alpha": Channel = ModBuildChannel.Channels.Alpha; break;
-                case "beta": Channel = ModBuildChannel.Channels.Beta; break;
-                case "sp":
-                case "snapshot": Channel = ModBuildChannel.Channels.Snapshot; break;
-                default: Channel = ModBuildChannel.Channels.Rc; break; // 无渠道段 = 正式版
+                string Platform = m.Groups["platform"].Value;
+                if (Platform.Equals("Linux", StringComparison.OrdinalIgnoreCase)
+                    || Platform.Equals("Android", StringComparison.OrdinalIgnoreCase))
+                    return null;
+
+                ModBuildChannel.VersionParts Parts;
+                string VersionName = m.Groups["ver"].Value;
+                if (!ModBuildChannel.TryParseVersion(VersionName, out Parts))
+                    return null;
+
+                var Channel = ModBuildChannel.ChannelOf(Parts);
+                int VersionCode = ModBuildChannel.EncodeVersionCode(
+                    Parts.BaseVersion, ModBuildChannel.RankOf(Channel), Parts.Build);
+                return new ReleaseInfo
+                {
+                    Tag = Trimmed,
+                    VersionName = VersionName,
+                    VersionCode = VersionCode,
+                    Channel = Channel
+                };
             }
 
-            // 《分支与发布规范》§5.2 / Set-VersionInfo.ps1：VersionCode = 5000 + 100 × 周期 + 渠道偏移 + 序号。
-            // 注意不能直接拿 ModBuildChannel.ChannelVersionCodeBase 当代入值——那个常量是"当前周期"的基址
-            // （dev 已推进到周期 2，值为 5100），代入后解析 2.100 的旧 tag 会整体多算 100，把 rc.1(5090)
-            // 算成 5190，比 dev 自认为的版本号还高，导致"发现更新"却装不了旧渠道。
+            // ── 旧 4 段标签：只为让历史 Release 仍能被识别（升级后它们的号段一定更小）──
+            var l = LegacyTagRegex.Match(Trimmed);
+            if (!l.Success)
+                return null;
+            string LegacyPlatform = l.Groups["platform"].Value;
+            if (LegacyPlatform.Equals("Linux", StringComparison.OrdinalIgnoreCase)
+                || LegacyPlatform.Equals("Android", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            int Minor = int.Parse(l.Groups["minor"].Value);
+            int Seq = l.Groups["seq"].Success ? int.Parse(l.Groups["seq"].Value) : 1;
+            string ChanStr = l.Groups["chan"].Value.ToLowerInvariant();
+            ModBuildChannel.Channels LegacyChannel;
+            switch (ChanStr)
+            {
+                case "dev": LegacyChannel = ModBuildChannel.Channels.Dev; break;
+                case "slush": LegacyChannel = ModBuildChannel.Channels.Slush; break;
+                case "alpha": LegacyChannel = ModBuildChannel.Channels.Alpha; break;
+                case "beta": LegacyChannel = ModBuildChannel.Channels.Beta; break;
+                case "sp":
+                case "snapshot": LegacyChannel = ModBuildChannel.Channels.Snapshot; break;
+                default: LegacyChannel = ModBuildChannel.Channels.Rc; break; // 无渠道段 = 正式版
+            }
+
+            // 旧口径：VersionCode = 5000 + 100 × (次版本 - 100) + 偏移 + 序号 - 1
             const int BaseOfCycle1 = 5000; // 周期 1（2.100）的基址
-            int Base = BaseOfCycle1 + 100 * (Minor - 100);
-            int VersionCode = Base + OffsetOf(Channel) + (Seq - 1);
-            string VersionName = $"{m.Groups["major"].Value}.{m.Groups["minor"].Value}.{m.Groups["patch"].Value}.{m.Groups["build"].Value}";
+            int LegacyBase = BaseOfCycle1 + 100 * (Minor - 100);
+            int LegacyCode = LegacyBase + LegacyOffsetOf(LegacyChannel) + (Seq - 1);
+            string LegacyVersionName = $"{l.Groups["major"].Value}.{l.Groups["minor"].Value}.{l.Groups["patch"].Value}.{l.Groups["build"].Value}";
 
             return new ReleaseInfo
             {
-                Tag = Tag.Trim(),
-                VersionName = VersionName,
-                VersionCode = VersionCode,
-                Channel = Channel
+                Tag = Trimmed,
+                VersionName = LegacyVersionName,
+                VersionCode = LegacyCode,
+                Channel = LegacyChannel
             };
         }
 
