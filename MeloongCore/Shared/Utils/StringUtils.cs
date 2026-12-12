@@ -120,6 +120,25 @@ public static class StringUtils {
     }
 
     /// <summary>
+    /// 将下载速度（字节/秒）格式化为带单位的速度文本，单位固定为 <c>KB/s</c>、<c>MB/s</c> 或 <c>GB/s</c>，
+    /// 不会出现 <c>B/s</c>，如 <c>"0 KB/s"</c>、<c>"128.4 KB/s"</c>、<c>"1.28 MB/s"</c>。
+    /// </summary>
+    public static string FormatSpeed(long bytePerSecond) {
+        var value = Math.Max(0L, bytePerSecond) / 1024D; // 一律从 KB/s 起算
+        if (value < 1000D) return FormatSpeedUnit(value, "KB/s");
+        value /= 1024D;
+        if (value < 1000D) return FormatSpeedUnit(value, "MB/s");
+        value /= 1024D;
+        return FormatSpeedUnit(value, "GB/s");
+    }
+
+    private static string FormatSpeedUnit(double value, string unit) {
+        // 与 FormatByteSize 同样的位数收敛：整数部分越长，小数位越少，整体不超过 3 位有效数字
+        var roundResult = Math.Round(value).ToString(CultureInfo.InvariantCulture);
+        return $"{Math.Round(value, (3 - roundResult.Length).Clamp(0, 2))} {unit}";
+    }
+
+    /// <summary>
     /// 将时间间隔格式化为适合阅读的文本。
     /// <para/>若指定了 <paramref name="isShort"/>，则只使用一个单位，如 <c>"5 分钟前"</c>，否则有可能会使用两个单位，如 <c>"5 分 10 秒前"</c>。
     /// </summary>

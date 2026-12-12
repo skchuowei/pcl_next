@@ -51,10 +51,6 @@
         <RowDefinition Height="Auto" />
         <RowDefinition Height="Auto" />
         <RowDefinition Height="Auto" />
-        <RowDefinition Height="0.4*" />
-        <RowDefinition Height="Auto" />
-        <RowDefinition Height="Auto" />
-        <RowDefinition Height="Auto" />
         <RowDefinition Height="1*" />
     </Grid.RowDefinitions>
     <TextBlock Text="总进度" Grid.Row="1" HorizontalAlignment="Center" FontSize="14" Foreground="{DynamicResource ColorBrush3}" />
@@ -62,20 +58,17 @@
     <TextBlock Text="00.00 %" Grid.Row="3" Name="LabProgress" HorizontalAlignment="Center" FontSize="20" />
     <TextBlock Text="下载速度" Grid.Row="5" HorizontalAlignment="Center" FontSize="14" Foreground="{DynamicResource ColorBrush3}" />
     <TextBlock Grid.Row="6" Style="{DynamicResource Split}" />
-    <TextBlock Text="0 B/s" Grid.Row="7" Name="LabSpeed" HorizontalAlignment="Center" FontSize="20" />
+    <TextBlock Text="0 KB/s" Grid.Row="7" Name="LabSpeed" HorizontalAlignment="Center" FontSize="20" />
     <TextBlock Text="剩余文件" Grid.Row="9" HorizontalAlignment="Center" FontSize="14" Foreground="{DynamicResource ColorBrush3}" />
     <TextBlock Grid.Row="10" Style="{DynamicResource Split}" />
     <TextBlock Text="123456789" Grid.Row="11" Name="LabFile" HorizontalAlignment="Center" FontSize="20" />
     <TextBlock Text="剩余线程" Grid.Row="13" HorizontalAlignment="Center" FontSize="14" Foreground="{DynamicResource ColorBrush3}" />
     <TextBlock Grid.Row="14" Style="{DynamicResource Split}" />
     <TextBlock Text="123456789" Grid.Row="15" Name="LabThread" HorizontalAlignment="Center" FontSize="20" />
-    <TextBlock Text="并发下载" Grid.Row="17" HorizontalAlignment="Center" FontSize="14" Foreground="{DynamicResource ColorBrush3}" />
+    <TextBlock Text="总处理线程" Grid.Row="17" HorizontalAlignment="Center" FontSize="14" Foreground="{DynamicResource ColorBrush3}" />
     <TextBlock Grid.Row="18" Style="{DynamicResource Split}" />
-    <TextBlock Text="0 个文件" Grid.Row="19" Name="LabConcurrent" HorizontalAlignment="Center" FontSize="20" />
+    <TextBlock Text="0" Grid.Row="19" Name="LabTotalThread" HorizontalAlignment="Center" FontSize="20" ToolTip="当前正在运行的下载线程数" />
     <TextBlock Text="当前文件" Grid.Row="21" HorizontalAlignment="Center" FontSize="14" Foreground="{DynamicResource ColorBrush3}" />
     <TextBlock Grid.Row="22" Style="{DynamicResource Split}" />
     <TextBlock Text="—" Grid.Row="23" Name="LabCurrentFile" HorizontalAlignment="Center" FontSize="13.5" MaxWidth="168" TextTrimming="CharacterEllipsis" TextAlignment="Center" ToolTip="—" />
-    <TextBlock Text="最慢文件" Grid.Row="25" HorizontalAlignment="Center" FontSize="14" Foreground="{DynamicResource ColorBrush3}" />
-    <TextBlock Grid.Row="26" Style="{DynamicResource Split}" />
-    <TextBlock Text="—" Grid.Row="27" Name="LabSlowestFile" HorizontalAlignment="Center" FontSize="13.5" MaxWidth="168" TextTrimming="CharacterEllipsis" TextAlignment="Center" ToolTip="—" />
 </local:MyPageLeft>

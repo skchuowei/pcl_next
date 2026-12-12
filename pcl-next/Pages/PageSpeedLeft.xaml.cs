@@ -64,14 +64,18 @@ namespace PCL
             {
 
                 #region 更新左边栏
+                int ThreadLimit = ModNet.NetTaskThreadLimit;
+                int ThreadCount = ModNet.NetTaskThreadCount;
                 if (!ModLoader.LoaderTaskbar.Any())
                 {
                     // 无任务
                     this.LabProgress.Text = "100 %";
-                    this.LabSpeed.Text = "0 B/s";
+                    this.LabSpeed.Text = "0 KB/s";
                     this.LabFile.Text = "0";
-                    this.LabThread.Text = "0 / " + ModNet.NetTaskThreadLimit;
-                    UpdateActiveFiles();
+                    this.LabThread.Text = ThreadLimit.ToString();
+                    this.LabThread.ToolTip = $"空闲线程数（线程上限 {ThreadLimit}，正在使用 0）";
+                    this.LabTotalThread.Text = "0";
+                    UpdateCurrentFile();
                     ResetStageTimes();
                 }
                 else
@@ -81,10 +85,14 @@ namespace PCL
                     double RawPercent = Tasks.Any() ? Tasks.Select(l => l.Progress).Average().Clamp(0d, 1d) : 1d;
                     string PredictText = Math.Floor(RawPercent * 100d) + "." + Math.Floor((RawPercent * 100d - Math.Floor(RawPercent * 100d)) * 100d).ToString().EnsureLength('0', 2) + " %";
                     this.LabProgress.Text = RawPercent > 0.999999d ? "100 %" : PredictText;
-                    this.LabSpeed.Text = StringUtils.FormatByteSize(ModNet.NetManager.Speed) + "/s";
+                    this.LabSpeed.Text = StringUtils.FormatSpeed(ModNet.NetManager.Speed);
                     this.LabFile.Text = Conversions.ToString(ModNet.NetManager.FileRemain < 0 ? "0*" : global::PCL.ModNet.NetManager.FileRemain);
-                    this.LabThread.Text = ModNet.NetTaskThreadCount + " / " + ModNet.NetTaskThreadLimit;
-                    UpdateActiveFiles();
+                    // 剩余线程 = 线程池里还没被占用的槽位；总处理线程 = 当前正在跑的线程数
+                    this.LabThread.Text = Math.Max(0, ThreadLimit - ThreadCount).ToString();
+                    this.LabThread.ToolTip = $"空闲线程数（线程上限 {ThreadLimit}，正在使用 {ThreadCount}）";
+                    this.LabTotalThread.Text = ThreadCount.ToString();
+                    this.LabTotalThread.ToolTip = $"当前正在运行的下载线程数 / 线程上限 {ThreadLimit}";
+                    UpdateCurrentFile();
                 }
             }
             #endregion
@@ -106,10 +114,10 @@ namespace PCL
             }
         }
         /// <summary>
-    /// 刷新左栏的并发文件数、当前正在下载的文件名与最慢文件（2026-11-22 新增）。
-    /// 数据直接取自下载管理器的活动文件快照，不额外维护计时状态。
+    /// 刷新左栏的「当前文件」（2026-11-22 新增，2026-12-12 调整）。
+    /// 并发数与最慢文件已移到右栏每个任务的下载阶段行上，左栏不再承载这两项。
     /// </summary>
-        private void UpdateActiveFiles()
+        private void UpdateCurrentFile()
         {
             try
             {
@@ -119,38 +127,79 @@ namespace PCL
                     if (File.State == ModNet.NetState.Connecting || File.State == ModNet.NetState.Reading || File.State == ModNet.NetState.Downloading)
                         Active.Add(File);
                 }
-                this.LabConcurrent.Text = Active.Count + " 个文件";
                 if (Active.Count == 0)
                 {
                     SetFileNameText(this.LabCurrentFile, "—", "—");
-                    SetFileNameText(this.LabSlowestFile, "—", "—");
                     return;
                 }
                 ModNet.NetFile Fastest = Active[0];
-                ModNet.NetFile Slowest = null;
                 foreach (var File in Active)
                 {
                     if (File.Speed > Fastest.Speed)
                         Fastest = File;
-                    if (File.Speed > 0L && (Slowest is null || File.Speed < Slowest.Speed))
-                        Slowest = File;
                 }
                 string FastName = Fastest.LocalName ?? "未知文件";
-                SetFileNameText(this.LabCurrentFile, FastName, FastName + " · " + StringUtils.FormatByteSize(Math.Max(0L, Fastest.Speed)) + "/s");
-                if (Slowest is null)
-                {
-                    SetFileNameText(this.LabSlowestFile, "—", "—");
-                }
-                else
-                {
-                    string SlowText = (Slowest.LocalName ?? "未知文件") + " · " + StringUtils.FormatByteSize(Slowest.Speed) + "/s";
-                    SetFileNameText(this.LabSlowestFile, SlowText, SlowText);
-                }
+                SetFileNameText(this.LabCurrentFile, FastName, FastName + " · " + StringUtils.FormatSpeed(Math.Max(0L, Fastest.Speed)));
             }
             catch (Exception ex)
             {
                 Logger.Warn(ex, "刷新下载文件信息失败");
             }
+        }
+
+        /// <summary>
+    /// 取某个加载器阶段自己的下载状态（2026-12-12 新增）。
+    /// 只有 <see cref="ModNet.LoaderDownload"/> 阶段才有文件级数据，其它阶段返回 false。
+    /// </summary>
+        private static bool TryGetStageDownloadInfo(ModLoader.LoaderBase Loader, out int ActiveFiles, out int ActiveThreads, out ModNet.NetFile Slowest)
+        {
+            ActiveFiles = 0;
+            ActiveThreads = 0;
+            Slowest = null;
+            if (Loader is not ModNet.LoaderDownload Download || Download.Files is null)
+                return false;
+            long SlowestSpeed = long.MaxValue;
+            foreach (var File in Download.Files)
+            {
+                if (File is null)
+                    continue;
+                if (File.State != ModNet.NetState.Connecting && File.State != ModNet.NetState.Reading && File.State != ModNet.NetState.Downloading)
+                    continue;
+                ActiveFiles += 1;
+                if (File.Threads is not null)
+                {
+                    foreach (var Thread in File.Threads)
+                    {
+                        if (!Thread.IsEnded)
+                            ActiveThreads += 1;
+                    }
+                }
+                // 速度并列时取先遇到的；速度为 0 的卡死文件同样算「最慢」，这样用户能看到卡在谁身上
+                long Speed = Math.Max(0L, File.Speed);
+                if (Speed < SlowestSpeed)
+                {
+                    SlowestSpeed = Speed;
+                    Slowest = File;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
+    /// 拼出某个下载阶段行的悬浮提示：最慢文件与这个阶段的并发下载数（2026-12-12 新增）。
+    /// </summary>
+        private static string BuildStageToolTip(int ActiveFiles, int ActiveThreads, ModNet.NetFile Slowest)
+        {
+            if (ActiveFiles == 0)
+                return "该阶段当前没有正在下载的文件";
+            var Lines = new List<string>();
+            if (Slowest is not null)
+            {
+                Lines.Add("最慢文件：" + (Slowest.LocalName ?? "未知文件"));
+                Lines.Add("速度：" + StringUtils.FormatSpeed(Math.Max(0L, Slowest.Speed)));
+            }
+            Lines.Add("并发下载：" + ActiveFiles + " 个文件" + (ActiveThreads > 0 ? $"（{ActiveThreads} 个线程）" : ""));
+            return string.Join("\n", Lines);
         }
 
         private static void SetFileNameText(System.Windows.Controls.TextBlock Target, string Text, string ToolTip)
@@ -227,16 +276,51 @@ namespace PCL
             return "  ·  " + Time;
         }
 
-        private void UpdateRowLabel(Grid Card, int Row, ModLoader.LoaderBase Loader)
+        /// <summary>
+    /// 刷新一张任务卡片里所有下载阶段行的文字、悬浮提示，以及卡片标题上的并发数（2026-12-12 新增）。
+    /// 每个阶段各自统计自己的并发文件数、线程数与最慢文件，互不干扰；没有文件级数据的阶段只保留名称与耗时。
+    /// </summary>
+        private void RefreshStageRows(MyCard Card, Grid RowGrid, ModLoader.LoaderBase Loader, List<ModLoader.LoaderBase> LoaderList)
         {
-            int Index = Row * 2 + 1;
-            if (Card.Children.Count <= Index)
-                return;
-            if (Card.Children[Index] is TextBlock Label)
+            try
             {
-                string Text = (Loader.Name ?? "") + FormatElapsedLabel(Loader);
-                if (Label.Text != Text)
-                    Label.Text = Text;
+                int TotalFiles = 0;
+                int TotalThreads = 0;
+                for (int Row = 0; Row < LoaderList.Count; Row++)
+                {
+                    ModLoader.LoaderBase SubTask = LoaderList[Row];
+                    int Index = Row * 2 + 1;
+                    string Text = (SubTask.Name ?? "") + FormatElapsedLabel(SubTask);
+                    string ToolTip = null;
+                    if (TryGetStageDownloadInfo(SubTask, out int StageFiles, out int StageThreads, out ModNet.NetFile Slowest))
+                    {
+                        TotalFiles += StageFiles;
+                        TotalThreads += StageThreads;
+                        if (StageFiles > 0)
+                            Text += "  ·  并发 " + StageFiles;
+                        ToolTip = BuildStageToolTip(StageFiles, StageThreads, Slowest);
+                    }
+                    if (RowGrid.Children.Count > Index && RowGrid.Children[Index] is TextBlock Label)
+                    {
+                        if (Label.Text != Text)
+                            Label.Text = Text;
+                        if ((Label.ToolTip as string) != ToolTip)
+                            Label.ToolTip = ToolTip;
+                    }
+                    // 行首的状态图标也挂上同一份提示，鼠标落在图标上同样能看到
+                    if (Index > 0 && RowGrid.Children.Count > Index - 1 && RowGrid.Children[Index - 1] is FrameworkElement Icon)
+                    {
+                        if ((Icon.ToolTip as string) != ToolTip)
+                            Icon.ToolTip = ToolTip;
+                    }
+                }
+                string Title = (Loader.Name ?? "") + (TotalFiles > 0 ? $"  ·  并发 {TotalFiles}" + (TotalThreads > TotalFiles ? $" / {TotalThreads} 线程" : "") : "");
+                if (Card.Title != Title)
+                    Card.Title = Title;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, $"刷新下载阶段信息失败（{Loader.Name}）");
             }
         }
 
@@ -266,9 +350,16 @@ namespace PCL
                 {
                     // 已有此卡片
                     Grid Card = RightCards[Loader.Name];
+                    MyCard CardControl = (MyCard)Card;
                     double NewValue = Loader.Progress + (double)Loader.State;
                     if (ModBase.Val(Card.Tag) == NewValue)
+                    {
+                        // 进度没变时早期返回会漏掉并发数、最慢文件与耗时的刷新（例如任务卡住但线程仍在跑），
+                        // 这里先补一次行刷新再返回（2026-12-12 修正）。
+                        if ((Loader.State == ModBase.LoadState.Loading || Loader.State == ModBase.LoadState.Waiting) && Card.Children.Count > 3 && Card.Children[3] is Grid SameRowGrid)
+                            RefreshStageRows(CardControl, SameRowGrid, Loader, LoaderList);
                         return;
+                    }
                     Card.Tag = NewValue;
                     if (Card.Children.Count <= 3)
                     {
@@ -344,7 +435,6 @@ namespace PCL
                                                             {
                                                                 ((TextBlock)Card.Children[Row * 2]).Text = Math.Floor(SubTask.Progress * 100d) + "%";
                                                             }
-                                                            UpdateRowLabel(Card, Row, SubTask);
                                                             break;
                                                         }
                                                     case ModBase.LoadState.Finished:
@@ -354,13 +444,13 @@ namespace PCL
                                                                 Card.Children.RemoveAt(Row * 2);
                                                                 Card.Children.Insert(Row * 2, (UIElement)ModBase.GetObjectFromXML("<Path xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" xmlns:local=\"clr-namespace:PCL;assembly=pcl-next\" Stretch=\"Uniform\" Tag=\"Finished\" Data=\"F1 M 23.7501,33.25L 34.8334,44.3333L 52.2499,22.1668L 56.9999,26.9168L 34.8334,53.8333L 19.0001,38L 23.7501,33.25 Z\" Height=\"16\" Width=\"15\" HorizontalAlignment=\"Center\" Grid.Column=\"0\" Grid.Row=\"" + Row + "\" Fill=\"{DynamicResource ColorBrush3}\" Margin=\"0,3,0,0\" VerticalAlignment=\"Top\"/>"));
                                                             }
-
-                                                            UpdateRowLabel(Card, Row, SubTask);
                                                             break;
                                                         }
                                                 }
                                                 Row += 1;
                                             }
+                                            // 统一刷新各行文字、并发数与悬浮提示（2026-12-12 新增）
+                                            RefreshStageRows(CardControl, Card, Loader, LoaderList);
                                         }
                                         catch (Exception ex)
                                         {
@@ -441,6 +531,9 @@ namespace PCL
                         ModMain.FrmSpeedRight.PanMain.Children.Insert(0, Card);
                         RightCards.Add(Loader.Name, Card);
                         Logger.Info($"新建任务管理卡片：{Loader.Name}");
+                        // 建卡时就按当前状态填一次各行文字、并发数与悬浮提示（2026-12-12 新增）
+                        if (Card.Children.Count > 3 && Card.Children[3] is Grid NewRowGrid)
+                            RefreshStageRows(Card, NewRowGrid, Loader, LoaderList);
                         // 添加取消按钮
                         var Cancel = new MyIconButton() { Name = "BtnCancel", Logo = "F1 M2,0 L0,2 8,10 0,18 2,20 10,12 18,20 20,18 12,10 20,2 18,0 10,8 2,0Z", Height = 20d, Margin = new Thickness(0d, 10d, 10d, 0d), LogoScale = 1.1d, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
                         Card.Children.Add(Cancel);
