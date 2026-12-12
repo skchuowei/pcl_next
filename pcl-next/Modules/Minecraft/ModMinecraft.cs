@@ -2166,6 +2166,18 @@ namespace PCL
 
         #region 支持库文件（Library）
 
+        /// <summary>
+        /// 修复 Minecraft2Shell 漏洞用的 FreeType 补丁文件，由 Mojang 重新发布。
+        /// 键为版本 Json 里原始的库名，值为替换后的库名与校验信息。
+        /// </summary>
+        private static readonly Dictionary<string, McLibEntry> McFreeTypePatches = new Dictionary<string, McLibEntry>
+        {
+            ["org.lwjgl:lwjgl-freetype:3.4.1"] = new McLibEntry { OriginalName = "org.lwjgl:lwjgl-freetype:3.4.1-mojang-2.15.0.3", Size = 465189L, SHA1 = "adc701da456af7e4efd08385e55428ce986739e8" },
+            ["org.lwjgl:lwjgl-freetype:3.4.1:natives-windows"] = new McLibEntry { OriginalName = "org.lwjgl:lwjgl-freetype:3.4.1-mojang-2.15.0.3:natives-windows", Size = 1190827L, SHA1 = "c9d78fd1df6e7ff7eff4db0126786755a6a19cd9" },
+            ["org.lwjgl:lwjgl-freetype:3.4.3"] = new McLibEntry { OriginalName = "org.lwjgl:lwjgl-freetype:3.4.3-mojang-2.15.0", Size = 469281L, SHA1 = "134bc57b83e78a7f954a0f078093e319739d42ea" },
+            ["org.lwjgl:lwjgl-freetype:3.4.3:natives-windows"] = new McLibEntry { OriginalName = "org.lwjgl:lwjgl-freetype:3.4.3-mojang-2.15.0:natives-windows", Size = 1190826L, SHA1 = "f85d0f5acaa594f9e93d657f8feff85d6a427b6a" }
+        };
+
         public class McLibEntry
         {
             /// <summary>
@@ -2490,6 +2502,21 @@ namespace PCL
                     ResultArray.Add(Key, BasicArray[i]);
                 }
             }
+
+            // 替换受影响的 FreeType 文件（Minecraft2Shell）
+            // Natives 的键与普通文件同名，旧式 Natives 条目没有分包后缀，替换后会被指向主 Jar，故跳过
+            foreach (McLibEntry Entry in ResultArray.Values)
+            {
+                McLibEntry Patch;
+                if (Entry.IsNatives || Entry.OriginalName is null || !McFreeTypePatches.TryGetValue(Entry.OriginalName, out Patch))
+                    continue;
+                Logger.Info($"检测到受 Minecraft2Shell 影响的支持库，替换为补丁版本：{Entry.OriginalName} -> {Patch.OriginalName}");
+                Entry.OriginalName = Patch.OriginalName;
+                Entry.LocalPath = McLibGet(Patch.OriginalName, CustomMcFolder: CustomMcFolder);
+                Entry.Url = "https://libraries.minecraft.net/" + McLibGet(Patch.OriginalName, false, CustomMcFolder: CustomMcFolder).Replace(@"\", "/");
+                Entry.Size = Patch.Size;
+                Entry.SHA1 = Patch.SHA1;
+            }
             return ResultArray.Values.ToList();
         }
 
@@ -2577,7 +2604,9 @@ namespace PCL
             if (Conversions.ToBoolean(ShouldIgnoreFileCheck(Instance)))
             {
                 Logger.Warn("设置要求尽量忽略文件检查，这可能会保留有误的文件");
-                Result = Result.Where(f => { if (FileUtils.Exists(f.LocalPath)) { Logger.Warn($"跳过下载的支持库文件：{f.LocalPath}"); return false; } else { return true; } }).ToList();
+                // 无论是否忽略文件检查，都必须把 FreeType 补丁文件装到位，否则 Minecraft2Shell 修复会被跳过
+                var FreeTypePatchPaths = new HashSet<string>(McFreeTypePatches.Values.Select(Patch => McLibGet(Patch.OriginalName)), StringComparer.OrdinalIgnoreCase);
+                Result = Result.Where(f => { if (FreeTypePatchPaths.Contains(f.LocalPath)) { return true; } if (FileUtils.Exists(f.LocalPath)) { Logger.Warn($"跳过下载的支持库文件：{f.LocalPath}"); return false; } else { return true; } }).ToList();
             }
 
             return Result;
