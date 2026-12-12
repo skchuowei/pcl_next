@@ -73,7 +73,7 @@ namespace PCL
                     this.LabSpeed.Text = "0 KB/s";
                     this.LabFile.Text = "0";
                     this.LabThread.Text = ThreadLimit.ToString();
-                    this.LabThread.ToolTip = $"空闲线程数（线程上限 {ThreadLimit}，正在使用 0）";
+                    this.LabThread.ToolTip = $"下载线程池空闲槽位（上限 {ThreadLimit}，正在使用 0）";
                     this.LabTotalThread.Text = "0";
                     UpdateCurrentFile();
                     ResetStageTimes();
@@ -87,11 +87,11 @@ namespace PCL
                     this.LabProgress.Text = RawPercent > 0.999999d ? "100 %" : PredictText;
                     this.LabSpeed.Text = StringUtils.FormatSpeed(ModNet.NetManager.Speed);
                     this.LabFile.Text = Conversions.ToString(ModNet.NetManager.FileRemain < 0 ? "0*" : global::PCL.ModNet.NetManager.FileRemain);
-                    // 剩余线程 = 线程池里还没被占用的槽位；总处理线程 = 当前正在跑的线程数
+                    // 剩余线程只统计下载线程池的空闲槽位；总处理线程是全部任务线程的总和（见 CountTaskThreads）
                     this.LabThread.Text = Math.Max(0, ThreadLimit - ThreadCount).ToString();
-                    this.LabThread.ToolTip = $"空闲线程数（线程上限 {ThreadLimit}，正在使用 {ThreadCount}）";
-                    this.LabTotalThread.Text = ThreadCount.ToString();
-                    this.LabTotalThread.ToolTip = $"当前正在运行的下载线程数 / 线程上限 {ThreadLimit}";
+                    this.LabThread.ToolTip = $"下载线程池空闲槽位（上限 {ThreadLimit}，正在使用 {ThreadCount}）";
+                    this.LabTotalThread.Text = CountTaskThreads().ToString();
+                    this.LabTotalThread.ToolTip = "所有任务正在运行的线程总数（含下载分片线程与加载线程）";
                     UpdateCurrentFile();
                 }
             }
@@ -145,6 +145,36 @@ namespace PCL
             {
                 Logger.Warn(ex, "刷新下载文件信息失败");
             }
+        }
+
+        /// <summary>
+    /// 统计所有任务的线程总数（2026-12-12 新增）。
+    /// 下载分片线程用引擎的全局计数（覆盖任务管理器之外的下载，如百宝箱自定义下载）；
+    /// 其余加载器逐个看自己的工作线程是否还活着，并跳过下载加载器以免与全局计数重复。
+    /// </summary>
+        private static int CountTaskThreads()
+        {
+            int Total = ModNet.NetTaskThreadCount;
+            foreach (var Task in ModLoader.LoaderTaskbar.ToList())
+            {
+                var Loaders = new List<ModLoader.LoaderBase>();
+                if (GeneralUtils.IsGenericInstanceOf(Task, typeof(ModLoader.LoaderCombo<>)))
+                {
+                    ModLoader.LoaderCombo<object>.GetLoaderList(Task, ref Loaders, false);
+                    Loaders.Add(Task); // 根加载器自身（组合加载器线程数为 0）
+                }
+                else
+                {
+                    Loaders.Add(Task);
+                }
+                foreach (var Loader in Loaders)
+                {
+                    if (Loader is null || Loader is ModNet.LoaderDownload)
+                        continue;
+                    Total += Loader.RunningThreadCount;
+                }
+            }
+            return Total;
         }
 
         /// <summary>

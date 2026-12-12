@@ -254,6 +254,20 @@ namespace PCL
         /// </summary>
             public double ProgressWeight { get; set; } = 1d;
 
+            /// <summary>
+        /// 该加载器自身当前正在运行的线程数（不含其子加载器），供任务管理页统计「总处理线程」。
+        /// 默认按状态估算：处于 Loading 时视为有 1 个工作线程；具体加载器应覆盖本属性给出实际值
+        /// （LoaderTask 检查线程是否存活，LoaderCombo 自身不常驻线程恒为 0）。
+        /// 下载分片线程不计在这里，它们由 ModNet.NetTaskThreadCount 全局统计。
+        /// </summary>
+            public virtual int RunningThreadCount
+            {
+                get
+                {
+                    return State == ModBase.LoadState.Loading ? 1 : 0;
+                }
+            }
+
             // 状态变化
             public abstract void Start(object Input = null, bool IsForceRestart = false);
             public abstract void Cancel();
@@ -396,6 +410,18 @@ namespace PCL
         /// 最后一次运行加载器的线程。可能为 Nothing，或线程已结束。
         /// </summary>
             public Thread LastRunningThread = null;
+
+            /// <summary>
+        /// 只有线程真正还活着时才计 1，避免已完成/已中断的加载器被算进「总处理线程」。
+        /// </summary>
+            public override int RunningThreadCount
+            {
+                get
+                {
+                    Thread Running = LastRunningThread;
+                    return Running is not null && Running.IsAlive ? 1 : 0;
+                }
+            }
             // 输入输出
             public TIn Input = default;
             public TOut Output = default;
@@ -653,6 +679,17 @@ namespace PCL
                 set
                 {
                     throw new Exception("多重加载器不支持设置进度");
+                }
+            }
+
+            /// <summary>
+        /// 组合加载器自身只做调度，不常驻工作线程，线程数一律算在子加载器头上，避免重复计数。
+        /// </summary>
+            public override int RunningThreadCount
+            {
+                get
+                {
+                    return 0;
                 }
             }
 
