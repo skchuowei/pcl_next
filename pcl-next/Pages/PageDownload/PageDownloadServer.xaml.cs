@@ -13,6 +13,7 @@ using MeloongCore.Wpf;
 using Newtonsoft.Json.Linq;
 using PCL.Download;
 using PCL.Download.Servers;
+using PCLCS;
 
 namespace PCL
 {
@@ -28,7 +29,9 @@ namespace PCL
             ServerCoreKind.Vanilla,
             ServerCoreKind.Paper,
             ServerCoreKind.Purpur,
-            ServerCoreKind.Fabric
+            ServerCoreKind.Fabric,
+            ServerCoreKind.Forge,
+            ServerCoreKind.NeoForge
         };
 
         private readonly ServerCoreCatalog _catalog;
@@ -105,6 +108,18 @@ namespace PCL
                             $"服务端文件下载未完成：{Path.GetFileName(file.LocalPath)} 不存在或为空，请重试下载");
                 }
 
+                // Forge / NeoForge：先跑安装器，最终启动入口由磁盘产物决定（run.bat 或 forge-*.jar）
+                var jarName = plan.JarName;
+                if (plan.Installer is not null)
+                {
+                    var java = ResolveInstallerJava(plan.Choice.MinecraftVersion);
+                    Logger.Info($"运行 {plan.Choice.Kind} 服务端安装器：{java} {plan.Installer.InstallerFileName} --installServer");
+                    var installed = ForgelikeServerInstaller.Install(java, target, plan.Installer,
+                        line => Logger.Info("[服务端安装器] " + line));
+                    jarName = installed.JarName;
+                    Logger.Info($"服务端安装器完成，启动入口：{jarName}");
+                }
+
                 var settings = new ServerLaunchSettings
                 {
                     MemoryMinMb = 1024,
@@ -114,7 +129,7 @@ namespace PCL
                 };
                 ServerLayout.EnsureServerProperties(target, settings);
                 ServerLayout.WriteEula(target, false);
-                ServerLayout.WriteStartScripts(target, plan.JarName, settings);
+                ServerLayout.WriteStartScripts(target, jarName, settings);
 
                 var metadata = new ModServerMetadata
                 {
@@ -123,7 +138,7 @@ namespace PCL
                     MinecraftVersion = plan.Choice.MinecraftVersion,
                     LoaderVersion = plan.Choice.LoaderVersion,
                     Build = plan.Choice.Build,
-                    Jar = plan.JarName,
+                    Jar = jarName,
                     Port = 25565,
                     MemoryMinMb = 1024,
                     MemoryMaxMb = 4096,
@@ -405,6 +420,8 @@ namespace PCL
             ServerCoreKind.Paper => PanPaper,
             ServerCoreKind.Purpur => PanPurpur,
             ServerCoreKind.Fabric => PanFabric,
+            ServerCoreKind.Forge => PanForge,
+            ServerCoreKind.NeoForge => PanNeoForge,
             _ => null
         };
 
@@ -414,6 +431,8 @@ namespace PCL
             ServerCoreKind.Paper => CardPaper,
             ServerCoreKind.Purpur => CardPurpur,
             ServerCoreKind.Fabric => CardFabric,
+            ServerCoreKind.Forge => CardForge,
+            ServerCoreKind.NeoForge => CardNeoForge,
             _ => null
         };
 
@@ -423,6 +442,8 @@ namespace PCL
             ServerCoreKind.Paper => LabPaper,
             ServerCoreKind.Purpur => LabPurpur,
             ServerCoreKind.Fabric => LabFabric,
+            ServerCoreKind.Forge => LabForge,
+            ServerCoreKind.NeoForge => LabNeoForge,
             _ => null
         };
 
@@ -433,8 +454,31 @@ namespace PCL
             ServerCoreKind.Paper => "Logos/Paper.png",
             ServerCoreKind.Purpur => "Logos/Purpur.png",
             ServerCoreKind.Fabric => "Logos/Fabric.png",
+            ServerCoreKind.Forge => "Blocks/Anvil.png", // 与客户端加载器安装页同一套图标
+            ServerCoreKind.NeoForge => "Blocks/NeoForge.png",
             _ => "Blocks/Grass.png"
         });
+
+        /// <summary>
+        /// 选一个主版本足够的 Java 来跑安装器；列表为空时回退到 PATH 里的 java。
+        /// </summary>
+        private static string ResolveInstallerJava(string minecraftVersion)
+        {
+            var required = ServerCoreCatalog.RequiredJavaMajor(minecraftVersion);
+            try
+            {
+                var pick = Configs.JavaList.Get()
+                    .Where(j => j.Version is not null && j.Version.Major >= required)
+                    .OrderBy(j => j.Version!.Major)
+                    .FirstOrDefault();
+                if (pick is not null && File.Exists(pick.JavaExePath)) return pick.JavaExePath;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "读取 Java 列表失败，安装器回退到 PATH 中的 java");
+            }
+            return "java";
+        }
 
         /// <summary>卡片当前状态：加载中 / 可选择 / 与当前 MC 版本不兼容（灰色不可点）。</summary>
         private enum CoreCardState
@@ -644,7 +688,9 @@ namespace PCL
                 target = Path.Combine(_root, $"新服务器-{DateTime.Now:HHmmss}-{++suffix}");
 
             _pendingChoice = new ServerCoreChoice(_selectedCore, version,
-                LoaderVersion: _selectedCore == ServerCoreKind.Fabric ? _selectedBuild : null,
+                LoaderVersion: _selectedCore is ServerCoreKind.Fabric or ServerCoreKind.Forge or ServerCoreKind.NeoForge
+                    ? _selectedBuild
+                    : null,
                 Build: _selectedCore is ServerCoreKind.Paper or ServerCoreKind.Purpur ? _selectedBuild : null);
             _pendingTarget = PathUtils.AddSlashSuffix(target);
             _pendingPlan = null;
@@ -653,6 +699,9 @@ namespace PCL
             try
             {
                 Directory.CreateDirectory(_pendingTarget);
+                if (_selectedCore is ServerCoreKind.Forge or ServerCoreKind.NeoForge)
+                    ModMain.Hint("Forge / NeoForge 服务端下载完还要运行安装器，等 1-3 分钟属正常，别关启动器。",
+                        ModMain.HintType.Blue);
                 // 必须强制重启：LoaderCombo 不会重启已 Finished 的 LoaderDownload，
                 // 复用同一页面连续下载第二个服务器时会直接跳过文件下载。
                 _installCombo.Start(_pendingTarget, IsForceRestart: true);

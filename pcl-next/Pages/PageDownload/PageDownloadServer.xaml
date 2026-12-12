@@ -121,6 +121,30 @@
                         </Grid>
                     </local:MyCard>
 
+                    <local:MyCard x:Name="CardForge" Title="Forge" Height="40" IsSwapped="True" CanSwap="True" SwapLogoRight="True" Margin="0,0,0,10">
+                        <StackPanel Margin="20,40,18,15" x:Name="PanForge" />
+                        <Grid x:Name="PanForgeInfo" Height="18" Margin="132,11,15,0" VerticalAlignment="Top">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <local:MyImage Margin="0,0,7,0" Height="18" RenderOptions.BitmapScalingMode="Linear"
+                                           Source="pack://application:,,,/images/Blocks/Anvil.png" />
+                            <TextBlock x:Name="LabForge" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="可以添加" />
+                        </Grid>
+                    </local:MyCard>
+
+                    <local:MyCard x:Name="CardNeoForge" Title="NeoForge" Height="40" IsSwapped="True" CanSwap="True" SwapLogoRight="True" Margin="0,0,0,10">
+                        <StackPanel Margin="20,40,18,15" x:Name="PanNeoForge" />
+                        <Grid x:Name="PanNeoForgeInfo" Height="18" Margin="132,11,15,0" VerticalAlignment="Top">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <local:MyImage Margin="0,0,7,0" Height="18" RenderOptions.BitmapScalingMode="Linear"
+                                           Source="pack://application:,,,/images/Blocks/NeoForge.png" />
+                            <TextBlock x:Name="LabNeoForge" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="可以添加" />
+                        </Grid>
+                    </local:MyCard>
+
                     <TextBlock Margin="12,4,12,0" FontSize="12" Opacity="0.55" TextWrapping="Wrap"
                                Text="灰色 = 该加载器没有当前 Minecraft 版本的构建（不兼容），换版本或选其他加载器。" />
 

@@ -37,9 +37,10 @@ namespace PCL
             ServerCoreKind.Vanilla => $"原版 {Metadata.MinecraftVersion}",
             ServerCoreKind.Paper => $"Paper {Metadata.MinecraftVersion}" + (string.IsNullOrEmpty(Metadata.Build) ? "" : $" #{Metadata.Build}"),
             ServerCoreKind.Purpur => $"Purpur {Metadata.MinecraftVersion}" + (string.IsNullOrEmpty(Metadata.Build) ? "" : $" #{Metadata.Build}"),
+            ServerCoreKind.Folia => $"Folia {Metadata.MinecraftVersion}" + (string.IsNullOrEmpty(Metadata.Build) ? "" : $" #{Metadata.Build}"),
             ServerCoreKind.Fabric => $"Fabric {Metadata.MinecraftVersion}" + (string.IsNullOrEmpty(Metadata.LoaderVersion) ? "" : $" / {Metadata.LoaderVersion}"),
-            ServerCoreKind.Forge => $"Forge {Metadata.MinecraftVersion}",
-            ServerCoreKind.NeoForge => $"NeoForge {Metadata.MinecraftVersion}",
+            ServerCoreKind.Forge => $"Forge {Metadata.MinecraftVersion}" + (string.IsNullOrEmpty(Metadata.LoaderVersion) ? "" : $" / {Metadata.LoaderVersion}"),
+            ServerCoreKind.NeoForge => $"NeoForge {Metadata.MinecraftVersion}" + (string.IsNullOrEmpty(Metadata.LoaderVersion) ? "" : $" / {Metadata.LoaderVersion}"),
             _ => Metadata.CoreKind.ToString()
         };
 

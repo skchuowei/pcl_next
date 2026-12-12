@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 namespace PCL.Download.Servers;
 
 /// <summary>
-/// 服务端核心种类。P0 先落地原版 / Paper / Fabric，其余为后续扩展保留枚举值。
+/// 服务端核心种类。P0 落地原版 / Paper / Purpur / Folia / Fabric / Forge / NeoForge。
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter<ServerCoreKind>))]
 public enum ServerCoreKind
@@ -13,7 +13,8 @@ public enum ServerCoreKind
     Purpur,
     Fabric,
     Forge,
-    NeoForge
+    NeoForge,
+    Folia
 }
 
 /// <summary>
@@ -68,6 +69,9 @@ public sealed record ServerCorePlan
     /// <summary>启动主类的参数是否需要额外处理（Forge 安装器为 true）。</summary>
     public bool NeedsInstaller { get; init; }
 
+    /// <summary>Forge / NeoForge 的安装器执行计划；其余核心为 null。</summary>
+    public ServerInstallerSpec? Installer { get; init; }
+
     /// <summary>展示名称。</summary>
     public string DisplayName => Choice.Kind switch
     {
@@ -76,13 +80,38 @@ public sealed record ServerCorePlan
                                 (string.IsNullOrEmpty(Choice.Build) ? "" : $" build {Choice.Build}"),
         ServerCoreKind.Purpur => $"Purpur {Choice.MinecraftVersion}" +
                                  (string.IsNullOrEmpty(Choice.Build) ? "" : $" build {Choice.Build}"),
+        ServerCoreKind.Folia => $"Folia {Choice.MinecraftVersion}" +
+                                (string.IsNullOrEmpty(Choice.Build) ? "" : $" build {Choice.Build}"),
         ServerCoreKind.Fabric => $"Fabric {Choice.MinecraftVersion}" +
                                  (string.IsNullOrEmpty(Choice.LoaderVersion) ? "" : $" loader {Choice.LoaderVersion}"),
-        ServerCoreKind.Forge => $"Forge {Choice.MinecraftVersion}",
-        ServerCoreKind.NeoForge => $"NeoForge {Choice.MinecraftVersion}",
+        ServerCoreKind.Forge => $"Forge {Choice.MinecraftVersion}" +
+                                (string.IsNullOrEmpty(Choice.LoaderVersion) ? "" : $" {Choice.LoaderVersion}"),
+        ServerCoreKind.NeoForge => $"NeoForge {Choice.MinecraftVersion}" +
+                                   (string.IsNullOrEmpty(Choice.LoaderVersion) ? "" : $" {Choice.LoaderVersion}"),
         _ => Choice.Kind.ToString()
     };
 }
+
+/// <summary>
+/// Forge / NeoForge 服务端安装器：下载完成后在服务端目录内执行
+/// <c>java -jar &lt;installer&gt; --installServer</c>，由安装器生成 libraries / run.bat。
+/// </summary>
+public sealed record ServerInstallerSpec
+{
+    /// <summary>安装器 jar 在服务端目录内的文件名（仅文件名，不含路径）。</summary>
+    public required string InstallerFileName { get; init; }
+
+    /// <summary>安装器参数；默认只做服务端安装。</summary>
+    public IReadOnlyList<string> Arguments { get; init; } = ["--installServer"];
+
+    /// <summary>安装器最长执行时间。</summary>
+    public int TimeoutSeconds { get; init; } = 900;
+}
+
+/// <summary>安装器跑完后的产物探测结果。</summary>
+/// <param name="JarName">最终启动入口：jar 文件名，或 run.bat 这类脚本文件名。</param>
+/// <param name="IsScriptLauncher">true 表示通过 run.bat / run.sh 启动（Forge 1.17+）。</param>
+public sealed record ServerInstallResult(string JarName, bool IsScriptLauncher);
 
 /// <summary>服务端可选的构建 / 加载器版本。</summary>
 public sealed record ServerCoreVersionOption(string Id, string DisplayName, bool IsDefault = false);

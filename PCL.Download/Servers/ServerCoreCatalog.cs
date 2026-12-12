@@ -4,17 +4,18 @@ using System.Text.Json.Nodes;
 namespace PCL.Download.Servers;
 
 /// <summary>
-/// 服务端核心元数据与安装计划解析。P0 支持原版 / Paper / Fabric。
+/// 服务端核心元数据与安装计划解析。P0 支持原版 / Paper / Purpur / Folia / Fabric / Forge / NeoForge。
 /// </summary>
 public sealed class ServerCoreCatalog
 {
-    private const string PaperFillBase = "https://fill.papermc.io/v3/projects/paper";
+    private const string PaperFillBase = "https://fill.papermc.io/v3/projects";
     private const string FabricMetaBase = "https://meta.fabricmc.net/v2";
     private const string BmclapiBase = "https://bmclapi2.bangbang93.com";
 
     private readonly IResourceApi _api;
     private readonly McVersionSourceMode _manifestMode;
     private readonly McVersionManifestClient _manifestClient;
+    private readonly LoaderListClient _loaderList;
     private McVersionManifest? _manifest;
 
     public ServerCoreCatalog(IResourceApi? api = null, McVersionSourceMode manifestMode = McVersionSourceMode.OfficialFirst)
@@ -22,6 +23,7 @@ public sealed class ServerCoreCatalog
         _api = api ?? ResourceApi.Resolve(null);
         _manifestMode = manifestMode;
         _manifestClient = new McVersionManifestClient(_api);
+        _loaderList = new LoaderListClient(_api);
     }
 
     /// <summary>可选的 Minecraft 正式版（新到旧）。</summary>
@@ -39,10 +41,13 @@ public sealed class ServerCoreCatalog
     {
         return kind switch
         {
-            ServerCoreKind.Paper => GetPaperBuilds(minecraftVersion),
+            ServerCoreKind.Paper => GetPaperLikeBuilds("paper", minecraftVersion),
+            ServerCoreKind.Folia => GetPaperLikeBuilds("folia", minecraftVersion),
             ServerCoreKind.Fabric => GetFabricLoaderVersions(minecraftVersion),
             ServerCoreKind.Vanilla => [],
             ServerCoreKind.Purpur => GetPurpurBuilds(minecraftVersion),
+            ServerCoreKind.Forge => GetForgeVersions(minecraftVersion),
+            ServerCoreKind.NeoForge => GetNeoForgeVersions(minecraftVersion),
             _ => throw new ServerCoreException($"{kind} 服务端尚未接入下载")
         };
     }
@@ -61,9 +66,12 @@ public sealed class ServerCoreCatalog
         return choice.Kind switch
         {
             ServerCoreKind.Vanilla => ResolveVanilla(choice, targetDirectory),
-            ServerCoreKind.Paper => ResolvePaper(choice, targetDirectory),
+            ServerCoreKind.Paper => ResolvePaperLike(choice, targetDirectory, "paper"),
+            ServerCoreKind.Folia => ResolvePaperLike(choice, targetDirectory, "folia"),
             ServerCoreKind.Purpur => ResolvePurpur(choice, targetDirectory),
             ServerCoreKind.Fabric => ResolveFabric(choice, targetDirectory),
+            ServerCoreKind.Forge => ResolveForgelike(choice, targetDirectory, isNeoForge: false),
+            ServerCoreKind.NeoForge => ResolveForgelike(choice, targetDirectory, isNeoForge: true),
             _ => throw new ServerCoreException($"{choice.Kind} 服务端尚未接入下载（P1）")
         };
     }
@@ -152,11 +160,12 @@ public sealed class ServerCoreCatalog
         };
     }
 
-    private ServerCorePlan ResolvePaper(ServerCoreChoice choice, string targetDirectory)
+    private ServerCorePlan ResolvePaperLike(ServerCoreChoice choice, string targetDirectory, string projectId)
     {
-        var builds = GetPaperBuildNodes(choice.MinecraftVersion);
+        var display = choice.Kind.ToString();
+        var builds = GetPaperLikeBuildNodes(projectId, choice.MinecraftVersion);
         if (builds.Count == 0)
-            throw new ServerCoreException($"Paper 没有 {choice.MinecraftVersion} 的可用构建");
+            throw new ServerCoreException($"{display} 没有 {choice.MinecraftVersion} 的可用构建");
 
         JsonObject? build = null;
         if (!string.IsNullOrWhiteSpace(choice.Build))
@@ -165,11 +174,11 @@ public sealed class ServerCoreCatalog
         build ??= builds[0];
 
         if (build["downloads"]?["server:default"] is not JsonObject download)
-            throw new ServerCoreException("Paper 构建缺少 server:default 下载项");
+            throw new ServerCoreException($"{display} 构建缺少 server:default 下载项");
 
         var url = download["url"]?.GetValue<string>();
         if (string.IsNullOrWhiteSpace(url))
-            throw new ServerCoreException("Paper 下载地址为空");
+            throw new ServerCoreException($"{display} 下载地址为空");
 
         var actualChoice = choice with { Build = build["id"]?.ToString() };
         return new ServerCorePlan
@@ -258,9 +267,75 @@ public sealed class ServerCoreCatalog
         };
     }
 
-    private IReadOnlyList<ServerCoreVersionOption> GetPaperBuilds(string minecraftVersion)
+    /// <summary>
+    /// Forge / NeoForge 服务端：先下安装器，再由调用方执行 <c>--installServer</c>。
+    /// 最终启动入口不是固定 jar 名，因此 <see cref="ServerCorePlan.JarName"/> 只是占位，
+    /// 安装结束后必须用 <see cref="ForgelikeServerInstaller.DetectInstalled"/> 覆盖。
+    /// </summary>
+    private ServerCorePlan ResolveForgelike(ServerCoreChoice choice, string targetDirectory, bool isNeoForge)
     {
-        return GetPaperBuildNodes(minecraftVersion)
+        var display = isNeoForge ? "NeoForge" : "Forge";
+        var mc = choice.MinecraftVersion;
+        var installerFileName = isNeoForge ? "neoforge-installer.jar" : "forge-installer.jar";
+
+        string loaderVersion;
+        ForgelikeInstallerFile installer;
+
+        if (isNeoForge)
+        {
+            var entries = GetNeoForgeEntries(mc);
+            if (entries.Count == 0)
+                throw new ServerCoreException($"{display} 没有 {mc} 的可用版本");
+
+            var requested = choice.LoaderVersion?.Trim();
+            var entry = string.IsNullOrWhiteSpace(requested)
+                ? entries.FirstOrDefault(e => !e.IsBeta) ?? entries[0]
+                : entries.FirstOrDefault(e => string.Equals(e.ApiName, requested, StringComparison.Ordinal));
+            if (entry is null)
+                throw new ServerCoreException($"{display} {requested} 不适用于 Minecraft {mc}");
+
+            loaderVersion = entry.ApiName;
+            installer = ForgelikeInstaller.BuildNeoForgeInstaller(mc, loaderVersion);
+        }
+        else
+        {
+            var entries = GetForgeEntries(mc);
+            if (entries.Count == 0)
+                throw new ServerCoreException($"{display} 没有 {mc} 的可用版本");
+
+            var requested = choice.LoaderVersion?.Trim();
+            var entry = string.IsNullOrWhiteSpace(requested)
+                ? entries.FirstOrDefault(e => e.IsRecommended) ?? entries[0]
+                : entries.FirstOrDefault(e => string.Equals(e.VersionName, requested, StringComparison.Ordinal));
+            if (entry is null)
+                throw new ServerCoreException($"{display} {requested} 不适用于 Minecraft {mc}");
+
+            loaderVersion = entry.VersionName;
+            installer = ForgelikeInstaller.BuildForgeInstaller(mc, entry.FileVersion, "installer", "jar", null);
+        }
+
+        return new ServerCorePlan
+        {
+            Choice = choice with { LoaderVersion = loaderVersion },
+            TargetDirectory = targetDirectory,
+            JarName = ServerLayout.DefaultJarName, // 占位：安装完成后由产物探测替换
+            NeedsInstaller = true,
+            Installer = new ServerInstallerSpec { InstallerFileName = installerFileName },
+            Files =
+            [
+                new ServerCoreFile
+                {
+                    Sources = installer.Urls,
+                    LocalPath = Path.Combine(targetDirectory, installerFileName),
+                    Size = -1
+                }
+            ]
+        };
+    }
+
+    private IReadOnlyList<ServerCoreVersionOption> GetPaperLikeBuilds(string projectId, string minecraftVersion)
+    {
+        return GetPaperLikeBuildNodes(projectId, minecraftVersion)
             .Select((b, i) =>
             {
                 var id = b["id"]?.ToString() ?? "";
@@ -274,11 +349,11 @@ public sealed class ServerCoreCatalog
             .ToList();
     }
 
-    private List<JsonObject> GetPaperBuildNodes(string minecraftVersion)
+    private List<JsonObject> GetPaperLikeBuildNodes(string projectId, string minecraftVersion)
     {
-        var root = GetJson($"{PaperFillBase}/versions/{Uri.EscapeDataString(minecraftVersion)}/builds", TimeSpan.FromSeconds(30));
+        var root = GetJson($"{PaperFillBase}/{Uri.EscapeDataString(projectId)}/versions/{Uri.EscapeDataString(minecraftVersion)}/builds", TimeSpan.FromSeconds(30));
         if (root is not JsonArray array)
-            throw new ServerCoreException($"Paper 构建列表格式异常（{minecraftVersion}）");
+            throw new ServerCoreException($"{projectId} 构建列表格式异常（{minecraftVersion}）");
         return array.OfType<JsonObject>().ToList();
     }
 
@@ -291,6 +366,49 @@ public sealed class ServerCoreCatalog
         return all.Select(b => b?.ToString() ?? "")
             .Where(b => b.Length > 0)
             .Select(b => new ServerCoreVersionOption(b, b == latest ? $"{b} · 最新" : b, b == latest))
+            .ToList();
+    }
+
+    private List<ForgeVersionEntry> GetForgeEntries(string minecraftVersion)
+    {
+        var result = _loaderList.FetchForgeVersions(minecraftVersion, null, _manifestMode);
+        if (result is null) return [];
+        return result.Items
+            .Where(e => string.Equals(e.Inherit, minecraftVersion, StringComparison.Ordinal))
+            .OrderByDescending(e => e.Version)
+            .ToList();
+    }
+
+    private IReadOnlyList<ServerCoreVersionOption> GetForgeVersions(string minecraftVersion)
+    {
+        var entries = GetForgeEntries(minecraftVersion);
+        return entries.Select((e, i) => new ServerCoreVersionOption(
+                e.VersionName,
+                e.VersionName
+                + (string.IsNullOrEmpty(e.Branch) ? "" : $" · {e.Branch}")
+                + (e.IsRecommended ? " · 推荐" : ""),
+                e.IsRecommended || i == 0))
+            .ToList();
+    }
+
+    private List<NeoForgeListEntry> GetNeoForgeEntries(string minecraftVersion)
+    {
+        var result = _loaderList.FetchNeoForge(_manifestMode);
+        if (result is null) return [];
+        return result.Items
+            .Where(e => string.Equals(e.Inherit, minecraftVersion, StringComparison.Ordinal))
+            .OrderByDescending(e => e.Version)
+            .ToList();
+    }
+
+    private IReadOnlyList<ServerCoreVersionOption> GetNeoForgeVersions(string minecraftVersion)
+    {
+        var entries = GetNeoForgeEntries(minecraftVersion);
+        var firstStable = entries.FirstOrDefault(e => !e.IsBeta)?.ApiName;
+        return entries.Select(e => new ServerCoreVersionOption(
+                e.ApiName,
+                e.VersionName + (e.IsBeta ? " · Beta" : ""),
+                string.Equals(e.ApiName, firstStable, StringComparison.Ordinal)))
             .ToList();
     }
 

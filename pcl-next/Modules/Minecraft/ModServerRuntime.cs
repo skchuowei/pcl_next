@@ -97,6 +97,9 @@ namespace PCL
             metadata.JavaMajor = javaMajor;
             server.Save();
 
+            // Forge / NeoForge 1.17+ 的启动入口是 run.bat：内部由 win_args.txt 拼系统属性，
+            // 不能再按 -jar 处理，必须交给 cmd 执行脚本。
+            var isScript = ServerLayout.IsScriptLauncher(metadata.Jar);
             var settings = ServerLayout.ReadSettings(server.Path, new ServerLaunchSettings
             {
                 MemoryMinMb = metadata.MemoryMinMb,
@@ -105,11 +108,16 @@ namespace PCL
                 JavaPath = javaPath
             });
             ServerLayout.EnsureServerProperties(server.Path, settings);
-            var args = ServerLayout.BuildJavaArguments(settings, metadata.Jar);
+            // 脚本模式下内存由 user_jvm_args.txt 承载，每次启动按当前设置重写，避免设置页改了内存不生效
+            if (isScript) ServerLayout.WriteJvmArguments(server.Path, settings);
+
+            IReadOnlyList<string> args = isScript
+                ? ["/c", metadata.Jar, "nogui"]
+                : ServerLayout.BuildJavaArguments(settings, metadata.Jar);
 
             var startInfo = new ProcessStartInfo
             {
-                FileName = javaPath,
+                FileName = isScript ? "cmd.exe" : javaPath,
                 WorkingDirectory = server.Path,
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -125,7 +133,7 @@ namespace PCL
             {
                 LogBuilder.Clear();
                 LogBuilder.AppendLine($"[PCL] 启动 {server.CoreDisplay}");
-                LogBuilder.AppendLine($"[PCL] {javaPath} {string.Join(' ', args)}");
+                LogBuilder.AppendLine($"[PCL] {startInfo.FileName} {string.Join(' ', args)}");
             }
 
             Process process;
