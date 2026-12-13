@@ -148,6 +148,47 @@ public static class ServerLayout
         File.WriteAllText(Path.Combine(serverDirectory, JvmArgsFileName), text.ToString(), new UTF8Encoding(false));
     }
 
+    /// <summary>
+    /// 解析 run.bat / run.sh 里的 <c>@参数</c>（user_jvm_args.txt + win_args.txt），
+    /// 直接交给 java 执行。
+    /// <para>
+    /// 不能走 <c>cmd /c run.bat</c>：Forge 生成的 run.bat 末尾带 <c>pause</c>，
+    /// 重定向 stdin 时它会一直等输入，初始化与停止都会被卡住。
+    /// </para>
+    /// 解析失败返回 null，调用方回退到脚本方式。
+    /// </summary>
+    public static IReadOnlyList<string>? TryReadScriptArguments(string serverDirectory, string launchScript)
+    {
+        var path = Path.Combine(serverDirectory, launchScript);
+        if (!File.Exists(path)) return null;
+
+        string? line;
+        try
+        {
+            line = File.ReadLines(path)
+                .FirstOrDefault(l => l.Contains("win_args.txt", StringComparison.OrdinalIgnoreCase)
+                                     || l.Contains("args.txt", StringComparison.OrdinalIgnoreCase)
+                                     && l.Contains('@'));
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+        if (line is null) return null;
+
+        var args = new List<string>();
+        foreach (var token in line.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var value = token.Trim('"');
+            if (value.StartsWith('@')) args.Add(value);
+        }
+
+        if (!args.Any(a => a.EndsWith("args.txt", StringComparison.OrdinalIgnoreCase))) return null;
+        if (!args.Any(a => a.EndsWith("win_args.txt", StringComparison.OrdinalIgnoreCase))) return null;
+        args.Add("nogui");
+        return args;
+    }
+
     /// <summary>构造启动参数（不含 java.exe 本身）。</summary>
     public static IReadOnlyList<string> BuildJavaArguments(ServerLaunchSettings settings, string jarName)
         =>

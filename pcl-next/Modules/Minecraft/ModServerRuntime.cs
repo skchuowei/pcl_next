@@ -111,13 +111,29 @@ namespace PCL
             // 脚本模式下内存由 user_jvm_args.txt 承载，每次启动按当前设置重写，避免设置页改了内存不生效
             if (isScript) ServerLayout.WriteJvmArguments(server.Path, settings);
 
-            IReadOnlyList<string> args = isScript
-                ? ["/c", metadata.Jar, "nogui"]
-                : ServerLayout.BuildJavaArguments(settings, metadata.Jar);
+            IReadOnlyList<string> args;
+            string executable;
+            if (isScript && ServerLayout.TryReadScriptArguments(server.Path, metadata.Jar) is { } scriptArgs)
+            {
+                // 优先直接执行 java @user_jvm_args.txt @.../win_args.txt：
+                // run.bat 末尾的 pause 在重定向 stdin 时会一直等输入，不能交给 cmd。
+                executable = javaPath;
+                args = scriptArgs;
+            }
+            else if (isScript)
+            {
+                executable = "cmd.exe";
+                args = ["/c", metadata.Jar, "nogui"];
+            }
+            else
+            {
+                executable = javaPath;
+                args = ServerLayout.BuildJavaArguments(settings, metadata.Jar);
+            }
 
             var startInfo = new ProcessStartInfo
             {
-                FileName = isScript ? "cmd.exe" : javaPath,
+                FileName = executable,
                 WorkingDirectory = server.Path,
                 UseShellExecute = false,
                 CreateNoWindow = true,

@@ -96,6 +96,31 @@ public sealed class ServerCoreTests : IDisposable
     }
 
     [Fact]
+    public void ScriptArgumentsAreReadFromRunBat()
+    {
+        File.WriteAllLines(Path.Combine(_root, "run.bat"),
+        [
+            "@echo off",
+            "REM Add custom JVM arguments to the user_jvm_args.txt",
+            "java @user_jvm_args.txt @libraries/net/minecraftforge/forge/1.20.1-47.2.0/win_args.txt %*",
+            "pause"
+        ]);
+
+        var args = ServerLayout.TryReadScriptArguments(_root, "run.bat");
+        Assert.NotNull(args);
+        Assert.Equal(
+            ["@user_jvm_args.txt", "@libraries/net/minecraftforge/forge/1.20.1-47.2.0/win_args.txt", "nogui"],
+            args);
+    }
+
+    [Fact]
+    public void ScriptArgumentsReturnNullWhenScriptHasNoWinArgs()
+    {
+        File.WriteAllText(Path.Combine(_root, "run.bat"), "@echo off\r\necho hello\r\npause");
+        Assert.Null(ServerLayout.TryReadScriptArguments(_root, "run.bat"));
+    }
+
+    [Fact]
     public void ForgeServerResolvesInstallerAndBuildList()
     {
         var api = new FakeApi().Map("/forge/minecraft/1.20.1", """
