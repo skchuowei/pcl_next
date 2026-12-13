@@ -213,12 +213,13 @@
                     <local:MyCard Title="插件 / Mod" Margin="0,0,0,15">
                         <StackPanel Margin="25,30,25,18">
                             <TextBlock TextWrapping="Wrap" Opacity="0.75"
-                                       Text="Paper / Purpur 使用 plugins 文件夹，Fabric 使用 mods 文件夹。现在可以直接选择本地 .jar 安装，并在列表中启用、停用或删除；在线搜索与更新会在后续版本接入资源下载页。" />
+                                       Text="Paper / Purpur 使用 plugins 文件夹，Fabric 使用 mods 文件夹。可以直接选择本地 .jar 安装，并在列表中启用、停用或删除；「检查更新」会用文件指纹到 Modrinth 查新版本（CurseForge 插件暂不支持）。删除或更新前会自动备份到 .pcl-backup。" />
                             <TextBlock x:Name="LabPluginInfo" Margin="0,12,0,0" Opacity="0.65" />
                             <StackPanel x:Name="PanPluginList" Margin="0,8,0,0" />
                             <WrapPanel Margin="0,18,0,0">
                                 <local:MyButton x:Name="BtnInstallPlugin" Text="安装插件" MinWidth="110" Height="34" Padding="16,0" />
                                 <local:MyButton x:Name="BtnFindPlugin" Text="在线查找插件" MinWidth="120" Height="34" Padding="16,0" Margin="10,0,0,0" />
+                                <local:MyButton x:Name="BtnCheckUpdate" Text="检查更新" MinWidth="110" Height="34" Padding="16,0" Margin="10,0,0,0" />
                                 <local:MyButton x:Name="BtnOpenPlugins" Text="打开插件目录" MinWidth="130" Height="34" Padding="16,0" Margin="10,0,0,0" />
                                 <local:MyButton x:Name="BtnOpenMods" Text="打开 Mod 目录" MinWidth="120" Height="34" Padding="16,0" Margin="10,0,0,0" />
                             </WrapPanel>

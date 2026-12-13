@@ -25,6 +25,8 @@ namespace PCL
         private ModServer? _server;
         private FrameworkElement _activeTabPanel;
         private int _tabAnimationToken;
+        private readonly Dictionary<string, PluginUpdateInfo> _pluginUpdates = new(StringComparer.OrdinalIgnoreCase);
+        private bool _checkingPluginUpdates;
 
         public PageServerRight()
         {
@@ -58,6 +60,7 @@ namespace PCL
             BtnOpenMods.Click += (_, _) => OpenFolder(_server?.Path + @"mods\");
             BtnInstallPlugin.Click += (_, _) => InstallPlugin();
             BtnFindPlugin.Click += (_, _) => FindPluginOnline();
+            BtnCheckUpdate.Click += async (_, _) => await CheckPluginUpdatesAsync();
 
             BtnRefreshLog.Click += (_, _) => RefreshLog();
             BtnClearLog.Click += (_, _) => TextLog.Clear();
@@ -328,6 +331,7 @@ namespace PCL
                 });
                 BtnInstallPlugin.IsEnabled = false;
                 BtnFindPlugin.IsEnabled = false;
+                BtnCheckUpdate.IsEnabled = false;
                 BtnOpenPlugins.IsEnabled = false;
                 BtnOpenMods.IsEnabled = false;
                 return;
@@ -335,6 +339,7 @@ namespace PCL
 
             BtnInstallPlugin.IsEnabled = true;
             BtnFindPlugin.IsEnabled = true;
+            BtnCheckUpdate.IsEnabled = !_checkingPluginUpdates;
             var useMods = kind is ServerCoreKind.Fabric or ServerCoreKind.Forge or ServerCoreKind.NeoForge;
             var pluginFolder = Path.Combine(server.Path, "plugins");
             var modFolder = Path.Combine(server.Path, "mods");
@@ -367,16 +372,43 @@ namespace PCL
                 return;
             }
 
-            foreach (var path in jars)
+            // 先整轮读一遍元信息：依赖判断需要知道「已启用的插件都叫什么」，不能边读边判。
+            var entries = jars.Select(path => (Path: path,
+                Disabled: path.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase),
+                Info: PluginJarReader.Read(path))).ToList();
+            var installedNames = entries
+                .Where(entry => !entry.Disabled && !string.IsNullOrWhiteSpace(entry.Info?.Name))
+                .Select(entry => entry.Info.Name)
+                .ToList();
+
+            foreach (var entry in entries)
             {
-                var disabled = path.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase);
+                var path = entry.Path;
+                var disabled = entry.Disabled;
                 var fileName = Path.GetFileName(path);
                 var displayName = disabled ? fileName[..^".disabled".Length] : fileName;
-                var info = PluginJarReader.Read(path);
+                var info = entry.Info;
                 var title = string.IsNullOrWhiteSpace(info?.Name) ? displayName : info.Name;
-                var details = new List<string> { disabled ? "已停用" : "已启用" };
+                var details = new List<string>();
+                _pluginUpdates.TryGetValue(path, out var update);
+                if (update is not null)
+                    details.Add($"可更新 → v{DisplayVersion(update.LatestVersion)}");
+                if (info is not null && !disabled)
+                {
+                    var missing = info.Depends
+                        .Where(dependency => !ModServerPlugins.IsSatisfied(dependency, installedNames))
+                        .ToList();
+                    if (missing.Count > 0)
+                        details.Add("缺少依赖：" + string.Join("、", missing));
+                    var missingSoft = info.SoftDepends
+                        .Where(dependency => !ModServerPlugins.IsSatisfied(dependency, installedNames))
+                        .ToList();
+                    if (missingSoft.Count > 0)
+                        details.Add("缺少可选依赖：" + string.Join("、", missingSoft));
+                }
+                details.Add(disabled ? "已停用" : "已启用");
                 if (!string.IsNullOrWhiteSpace(info?.Version))
-                    details.Add("v" + info.Version);
+                    details.Add("v" + DisplayVersion(info.Version));
                 if (!string.IsNullOrWhiteSpace(info?.Platform))
                     details.Add(info.Platform);
                 details.Add(displayName);
@@ -390,6 +422,17 @@ namespace PCL
                     Height = 42d,
                     Type = MyListItem.CheckType.Clickable
                 };
+                var buttons = new List<MyIconButton>();
+                if (update is not null)
+                {
+                    var updateButton = new MyIconButton
+                    {
+                        Logo = ModBase.Logo.IconButtonRefresh,
+                        ToolTip = $"更新到 v{DisplayVersion(update.LatestVersion)}"
+                    };
+                    updateButton.Click += async (_, _) => await UpdatePluginAsync(path, update);
+                    buttons.Add(updateButton);
+                }
                 var toggle = new MyIconButton
                 {
                     Logo = ModBase.Logo.IconButtonInfo,
@@ -402,7 +445,9 @@ namespace PCL
                     ToolTip = "删除"
                 };
                 delete.Click += (_, _) => DeletePlugin(path);
-                item.Buttons = [toggle, delete];
+                buttons.Add(toggle);
+                buttons.Add(delete);
+                item.Buttons = buttons;
                 PanPluginList.Children.Add(item);
             }
         }
@@ -506,12 +551,20 @@ namespace PCL
         private void DeletePlugin(string path)
         {
             var name = Path.GetFileName(path);
-            if (ModMain.MyMsgBox($"确定要删除 {name} 吗？删除后不可恢复，需要重新放入 jar 才能恢复。", "删除插件", "删除", "取消", IsWarn: true) != 1)
+            var folder = Path.GetDirectoryName(path);
+            if (folder is null)
+                return;
+            if (ModMain.MyMsgBox(
+                    $"确定要删除 {name} 吗？删除前会自动备份到 {ModServerPlugins.BackupFolderName}，备份文件不会自动加载。",
+                    "删除插件", "删除", "取消", IsWarn: true) != 1)
                 return;
             try
             {
+                var backup = ModServerPlugins.Backup(folder, path);
                 File.Delete(path);
+                _pluginUpdates.Remove(path);
                 RefreshPlugins();
+                ModMain.Hint($"已删除 {name}，备份在 {Path.GetRelativePath(folder, backup)}。", ModMain.HintType.Green);
             }
             catch (Exception ex)
             {
@@ -519,6 +572,109 @@ namespace PCL
                 ModMain.Hint("删除插件失败：" + ex.Message, ModMain.HintType.Red);
             }
         }
+
+        /// <summary>
+        /// 用文件 SHA1 到 Modrinth 查新版本。CurseForge 需要 API Key，本轮不查。
+        /// 只查不装：结果显示在列表项里，由用户点「更新」逐个确认。
+        /// </summary>
+        private async Task CheckPluginUpdatesAsync()
+        {
+            var server = _server;
+            if (server is null || _checkingPluginUpdates)
+                return;
+            var folder = GetPluginFolder(server);
+            if (!Directory.Exists(folder))
+            {
+                ModMain.Hint("这个服务器还没有插件目录。", ModMain.HintType.Blue);
+                return;
+            }
+            var jars = Directory.EnumerateFiles(folder, "*.jar*", SearchOption.TopDirectoryOnly)
+                .Where(path => path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase) ||
+                               path.EndsWith(".jar.disabled", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (jars.Count == 0)
+            {
+                ModMain.Hint("目录里还没有插件，先装一个再检查更新。", ModMain.HintType.Blue);
+                return;
+            }
+
+            _checkingPluginUpdates = true;
+            BtnCheckUpdate.IsEnabled = false;
+            BtnCheckUpdate.Text = "正在检查…";
+            _pluginUpdates.Clear();
+            var found = 0;
+            var failed = 0;
+            try
+            {
+                foreach (var path in jars)
+                {
+                    try
+                    {
+                        var update = await ModServerPlugins.CheckModrinthUpdateAsync(path);
+                        if (update is not null)
+                        {
+                            _pluginUpdates[path] = update;
+                            found++;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        failed++;
+                        Logger.Warn(ex, "检查插件更新失败：" + path);
+                    }
+                }
+            }
+            finally
+            {
+                _checkingPluginUpdates = false;
+                BtnCheckUpdate.IsEnabled = true;
+                BtnCheckUpdate.Text = "检查更新";
+                if (_selectedTab == 4)
+                    RefreshPlugins();
+            }
+
+            if (found > 0)
+                ModMain.Hint($"检查完成：{found} 个插件有新版本，点列表里的刷新图标即可更新。", ModMain.HintType.Green);
+            else if (failed > 0)
+                ModMain.Hint($"检查完成：没有发现更新（{failed} 个查询失败，可能是网络问题）。", ModMain.HintType.Red);
+            else
+                ModMain.Hint($"检查完成：{jars.Count} 个插件都是最新版本，或不在 Modrinth 上。", ModMain.HintType.Blue);
+        }
+
+        private async Task UpdatePluginAsync(string path, PluginUpdateInfo update)
+        {
+            var folder = Path.GetDirectoryName(path);
+            if (folder is null)
+                return;
+            var name = Path.GetFileName(path);
+            if (ModMain.MyMsgBox(
+                    $"把 {name} 更新到 v{DisplayVersion(update.LatestVersion)}？旧文件会先备份到 {ModServerPlugins.BackupFolderName}，需要重启服务器生效。",
+                    "更新插件", "更新", "取消") != 1)
+                return;
+            try
+            {
+                ModMain.Hint("正在下载新版本…", ModMain.HintType.Blue);
+                var newPath = await ModServerPlugins.ApplyUpdateAsync(folder, path, update);
+                _pluginUpdates.Remove(path);
+                RefreshPlugins();
+                ModMain.Hint($"已更新到 v{DisplayVersion(update.LatestVersion)}（{Path.GetFileName(newPath)}），重启服务器后生效。",
+                    ModMain.HintType.Green);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "更新插件失败");
+                ModMain.Hint("更新失败：" + ex.Message, ModMain.HintType.Red);
+            }
+        }
+
+        /// <summary>
+        /// 显示用版本号：Modrinth 的 version_number 常自带前缀 v（如 v5.5.95-bukkit），
+        /// 外面再拼一个 v 就会变成「vv5.5.95」，这里统一去掉前缀，由调用方决定要不要加 v。
+        /// </summary>
+        private static string DisplayVersion(string version) =>
+            string.IsNullOrEmpty(version)
+                ? version
+                : version[0] is 'v' or 'V' ? version[1..] : version;
 
         private void RefreshLog()
         {
