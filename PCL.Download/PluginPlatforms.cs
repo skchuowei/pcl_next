@@ -106,4 +106,33 @@ public static class PluginPlatformsExtensions
         ServerCoreKind.Folia => PluginPlatforms.Folia | PluginPlatforms.Paper | PluginPlatforms.Spigot | PluginPlatforms.Bukkit,
         _ => PluginPlatforms.None
     };
+
+    /// <summary>
+    /// 由 Modrinth 单个 loader 名反推插件平台；非插件 loader 返回 <see cref="PluginPlatforms.None"/>。
+    /// 与 <see cref="ToModrinthCategory"/> 互为逆映射。
+    /// </summary>
+    public static PluginPlatforms FromModrinthLoader(string? loader) => (loader ?? "").Trim().ToLowerInvariant() switch
+    {
+        "bukkit" => PluginPlatforms.Bukkit,
+        "spigot" => PluginPlatforms.Spigot,
+        "paper" => PluginPlatforms.Paper,
+        "purpur" => PluginPlatforms.Purpur,
+        "folia" => PluginPlatforms.Folia,
+        "sponge" => PluginPlatforms.Sponge,
+        "bungeecord" => PluginPlatforms.BungeeCord,
+        "waterfall" => PluginPlatforms.Waterfall,
+        "velocity" => PluginPlatforms.Velocity,
+        _ => PluginPlatforms.None
+    };
+
+    /// <summary>
+    /// 由 Modrinth 的 loaders 数组聚合插件平台位；没有任何插件 loader 时返回 <see cref="PluginPlatforms.None"/>。
+    /// </summary>
+    public static PluginPlatforms FromModrinthLoaders(IEnumerable<string?>? loaders)
+    {
+        var result = PluginPlatforms.None;
+        if (loaders is null) return result;
+        foreach (var loader in loaders) result |= FromModrinthLoader(loader);
+        return result;
+    }
 }

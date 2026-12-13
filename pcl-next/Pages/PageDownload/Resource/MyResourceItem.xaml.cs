@@ -10,6 +10,7 @@ using MeloongCore.Wpf.Extensions;
 using Microsoft.VisualBasic.CompilerServices;
 using Newtonsoft.Json.Linq;
 using PCLCS;
+using PluginPlatforms = PCL.Download.PluginPlatforms;
 
 namespace PCL
 {
@@ -155,6 +156,7 @@ namespace PCL
             var TargetType = default(ResourceTypes);
             string TargetInstance = null;
             var TargetLoader = ModLoaders.None;
+            var TargetPlatforms = PluginPlatforms.None;
             if (Main.PageCurrent.Page == FormMain.PageType.Download)
             {
                 // 从下载页进入
@@ -197,6 +199,7 @@ namespace PCL
                                 return;
                             }
                             TargetInstance = PluginInput.GameVersion;
+                            TargetPlatforms = PluginInput.Platforms;
                             break;
                         }
                     case FormMain.PageSubType.DownloadDataPack:
@@ -248,11 +251,13 @@ namespace PCL
                 }
                 TargetInstance = Conversions.ToString(Additional[2]);
                 TargetLoader = (ModLoaders)Conversions.ToInteger(Additional[3]);
+                if (Additional.Length >= 6)
+                    TargetPlatforms = (PluginPlatforms)Conversions.ToInteger(Additional[5]);
             }
             Main.PageChange(new FormMain.PageStackData()
             {
                 Page = FormMain.PageType.ResourceDetail,
-                Additional = new[] { ((MyResourceItem)sender).Tag, Titles, TargetInstance, TargetLoader, TargetType }
+                Additional = new[] { ((MyResourceItem)sender).Tag, Titles, TargetInstance, TargetLoader, TargetType, (object)TargetPlatforms }
             });
         }
 

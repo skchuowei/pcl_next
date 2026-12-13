@@ -234,6 +234,33 @@ public class ResourceVersionTests
     }
 
     [Theory]
+    [InlineData("[\"paper\"]", ResourceTypes.Plugin, PluginPlatforms.Paper)]
+    [InlineData("[\"paper\", \"purpur\", \"folia\", \"spigot\", \"bukkit\"]", ResourceTypes.Plugin,
+        PluginPlatforms.Bukkit | PluginPlatforms.Spigot | PluginPlatforms.Paper | PluginPlatforms.Purpur | PluginPlatforms.Folia)]
+    [InlineData("[\"velocity\"]", ResourceTypes.Plugin, PluginPlatforms.Velocity)]
+    [InlineData("[\"bungeecord\", \"waterfall\"]", ResourceTypes.Plugin, PluginPlatforms.BungeeCord | PluginPlatforms.Waterfall)]
+    [InlineData("[\"sponge\"]", ResourceTypes.Plugin, PluginPlatforms.Sponge)]
+    [InlineData("[\"paper\", \"fabric\"]", ResourceTypes.Mod, PluginPlatforms.Paper)] //含 Mod 加载器时仍归 Mod，但平台位保留
+    [InlineData("[\"fabric\"]", ResourceTypes.Mod, PluginPlatforms.None)]
+    public void FromPlatformJson_Modrinth_插件平台反推与类别判定(string loaders, ResourceTypes expectedType, PluginPlatforms expectedPlatforms)
+    {
+        var json = MrVersionJson.Replace("\"loaders\": [\"fabric\"]", $"\"loaders\": {loaders}");
+        var v = Parse(json, ResourceTypes.Mod);
+        Assert.Equal(expectedType, v.ResourceType);
+        Assert.Equal(expectedPlatforms, v.Platforms);
+    }
+
+    [Fact]
+    public void 缓存Json_插件平台字段可往返()
+    {
+        var json = MrVersionJson.Replace("\"loaders\": [\"fabric\"]", "\"loaders\": [\"paper\", \"folia\"]");
+        var v = Parse(json, ResourceTypes.Mod);
+        Assert.Equal(PluginPlatforms.Paper | PluginPlatforms.Folia, v.Platforms);
+        var v2 = ResourceVersion.FromCacheJson(JsonNode.Parse(v.ToCacheJson().ToJsonString())!);
+        Assert.Equal(v.Platforms, v2.Platforms);
+    }
+
+    [Theory]
     [InlineData("release", ResourceVersion.ReleaseTypes.Release)]
     [InlineData("beta", ResourceVersion.ReleaseTypes.Beta)]
     [InlineData("alpha", ResourceVersion.ReleaseTypes.Alpha)]

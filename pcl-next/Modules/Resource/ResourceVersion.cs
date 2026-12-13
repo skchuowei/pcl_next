@@ -53,6 +53,10 @@ namespace PCL
     /// </summary>
         public ModLoaders ModLoaders = ModLoaders.None;
         /// <summary>
+    /// 该版本支持的插件平台（仅插件有意义）。由 Modrinth 的 loaders 反推，未知时为 None。
+    /// </summary>
+        public Download.PluginPlatforms Platforms = Download.PluginPlatforms.None;
+        /// <summary>
     /// 支持的游戏版本列表。类型包括："26.1.5"，"26.1"，"26.1 预览版"，"1.18.5"，"1.18"，"1.18 预览版"，"21w15a"，"未知版本"。
     /// </summary>
         public List<string> GameVersions;
@@ -220,6 +224,7 @@ namespace PCL
                 // 结果可能混杂着 Mod、数据包和服务端插件
                 var RawLoaders = Data["loaders"].Select(v => v.ToString()).ToList();
                 Result.ModLoaders = ModLoaders.None;
+                Result.Platforms = Download.PluginPlatformsExtensions.FromModrinthLoaders(RawLoaders);
                 foreach (ModLoaders Loader in EnumUtils.GetAllFlags<ModLoaders>())
                 {
                     if (RawLoaders.Contains(Loader.ToString().Lower()))
@@ -227,7 +232,7 @@ namespace PCL
                 }
                 if (Result.ResourceType.HasFlagF(ResourceTypes.Mod) || Result.ResourceType.HasFlagF(ResourceTypes.DataPack))
                 {
-                    if (RawLoaders.Intersect(new[] { "bukkit", "folia", "paper", "purpur", "spigot" }).Any())
+                    if (Result.Platforms != Download.PluginPlatforms.None)
                         Result.ResourceType = ResourceTypes.Plugin; // Veinminer Enchantment 同时支持服务端与 Fabric
                     if (RawLoaders.Contains("datapack"))
                         Result.ResourceType = ResourceTypes.DataPack;
@@ -306,6 +311,7 @@ namespace PCL
             Version = Source.Version;
             // 字段名与类型名同为 ModLoaders，必须限定命名空间，否则 CType 会把第二个参数解析成字段
             ModLoaders = (ModLoaders)(int)Source.ModLoaders;
+            Platforms = (Download.PluginPlatforms)(int)Source.Platforms;
             GameVersions = Source.GameVersions;
             ReleaseType = (ReleaseTypes)(int)Source.ReleaseType;
             FileName = Source.FileName;
@@ -354,6 +360,8 @@ namespace PCL
                 Result.DownloadUrls = Data["DownloadUrls"].ToObject<List<string>>();
             if (Data.ContainsKey("ModLoaders"))
                 Result.ModLoaders = Data["ModLoaders"].ToObject<ModLoaders>();
+            if (Data.ContainsKey("Platforms"))
+                Result.Platforms = (Download.PluginPlatforms)Data["Platforms"].ToObject<int>();
             if (Data.ContainsKey("Size"))
                 Result.Size = Data["Size"].ToObject<int>();
             if (Data.ContainsKey("Hash"))
@@ -380,6 +388,7 @@ namespace PCL
             Result.Add("ReleaseDate", ReleaseDate);
             Result.Add("DownloadCount", DownloadCount);
             Result.Add("ModLoaders", (int)ModLoaders);
+            Result.Add("Platforms", (int)Platforms);
             Result.Add("GameVersions", new JArray(GameVersions));
             Result.Add("ReleaseType", (int)ReleaseType);
             if (FileName is not null)

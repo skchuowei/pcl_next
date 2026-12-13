@@ -46,6 +46,11 @@ public class ResourceVersion
     /// </summary>
     public ModLoaders ModLoaders { get; set; } = ModLoaders.None;
     /// <summary>
+    /// 该版本支持的插件平台（仅 <see cref="ResourceTypes.Plugin"/> 有意义）。
+    /// 由 Modrinth 的 loaders 反推；CurseForge 无插件平台字段，恒为 <see cref="PluginPlatforms.None"/>。
+    /// </summary>
+    public PluginPlatforms Platforms { get; set; } = PluginPlatforms.None;
+    /// <summary>
     /// 支持的游戏版本列表。类型包括："26.1.5"，"26.1"，"26.1 预览版"，"1.18.5"，"1.18"，"1.18 预览版"，"21w15a"，"未知版本"。
     /// </summary>
     public List<string>? GameVersions { get; set; }
@@ -214,7 +219,11 @@ public class ResourceVersion
                 if (rawLoaders.Contains(loader.ToString().ToLowerInvariant())) result.ModLoaders |= loader;
             if (result.ResourceType.HasFlagF(ResourceTypes.Mod) || result.ResourceType.HasFlagF(ResourceTypes.DataPack))
             {
-                if (rawLoaders.Intersect(["bukkit", "folia", "paper", "purpur", "spigot"]).Any()) result.ResourceType = ResourceTypes.Plugin; //Veinminer Enchantment 同时支持服务端与 Fabric
+                //Modrinth 的 loaders 同时承载插件平台与 Mod 加载器，按 loader 名反推插件平台位。
+                //此前只认 bukkit/folia/paper/purpur/spigot，Velocity / BungeeCord / Sponge 版本会被当成 Mod，
+                //在插件页按 ResourceType == Plugin 过滤时整批消失。
+                result.Platforms = PluginPlatformsExtensions.FromModrinthLoaders(rawLoaders);
+                if (result.Platforms != PluginPlatforms.None) result.ResourceType = ResourceTypes.Plugin; //Veinminer Enchantment 同时支持服务端与 Fabric
                 if (rawLoaders.Contains("datapack")) result.ResourceType = ResourceTypes.DataPack;
                 if (result.ModLoaders.FlagsOf().Any()) result.ResourceType = ResourceTypes.Mod;
             }
@@ -360,6 +369,7 @@ public class ResourceVersion
         if (data.AsObject().ContainsKey("FileName")) result.FileName = data["FileName"].AsString();
         if (data["DownloadUrls"] is JsonArray downloadUrls) result.DownloadUrls = downloadUrls.Select(u => u.AsString() ?? "").ToList();
         if (data.AsObject().ContainsKey("ModLoaders")) result.ModLoaders = (ModLoaders)data["ModLoaders"].AsInt();
+        if (data.AsObject().ContainsKey("Platforms")) result.Platforms = (PluginPlatforms)data["Platforms"].AsInt();
         if (data.AsObject().ContainsKey("Size")) result.Size = data["Size"].AsInt();
         if (data.AsObject().ContainsKey("Hash")) result.Hash = data["Hash"].AsString();
         if (data["GameVersions"] is JsonArray gameVersions) result.GameVersions = gameVersions.Select(v => v.AsString() ?? "").ToList();
@@ -383,6 +393,7 @@ public class ResourceVersion
         result["ReleaseDate"] = JsonValue.Create(ReleaseDate);
         result["DownloadCount"] = DownloadCount;
         result["ModLoaders"] = (int)ModLoaders;
+        result["Platforms"] = (int)Platforms;
         result["GameVersions"] = new JsonArray((GameVersions ?? []).Select(v => (JsonNode?)JsonValue.Create(v)).ToArray());
         result["ReleaseType"] = (int)ReleaseType;
         if (FileName is not null) result["FileName"] = FileName;

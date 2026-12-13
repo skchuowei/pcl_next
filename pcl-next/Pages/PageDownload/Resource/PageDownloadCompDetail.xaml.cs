@@ -13,6 +13,7 @@ using MeloongCore.Wpf.Extensions;
 using Microsoft.VisualBasic.CompilerServices;
 using Newtonsoft.Json.Linq;
 using PCLCS;
+using PluginPlatforms = PCL.Download.PluginPlatforms;
 
 namespace PCL
 {
@@ -29,6 +30,10 @@ namespace PCL
         private ResourceProject Project;
         private string TargetVersion;
         private ModLoaders TargetLoaders;
+        /// <summary>
+        /// 从插件页带入的平台筛选（<see cref="PluginPlatforms.None"/> 表示不筛选）。
+        /// </summary>
+        private PluginPlatforms TargetPlatforms = PluginPlatforms.None;
 
         public PageDownloadResourceDetail()
         {
@@ -60,6 +65,11 @@ namespace PCL
             if (TargetLoaders != ModLoaders.None && !TargetLoaders.Flags().IsSingle())
                 TargetLoaders = TargetLoaders.Flags().First(); // 强制取第一个
             TargetResourceType = (ResourceTypes)Conversions.ToInteger(((dynamic)ModMain.FrmMain.PageCurrent.Additional)[4]);
+            // 第 6 位是插件平台（仅插件页传入）；其他入口的 Additional 只有 5 位
+            TargetPlatforms = PluginPlatforms.None;
+            var Additional = (object[])ModMain.FrmMain.PageCurrent.Additional;
+            if (Additional.Length >= 6)
+                TargetPlatforms = (PluginPlatforms)Conversions.ToInteger(Additional[5]);
         }
 
         #region 加载器
@@ -154,6 +164,15 @@ namespace PCL
                         Results = Results.Where(r => r.ResourceType == TargetResourceType).ToList();
                         break;
                     }
+            }
+            // 插件按平台再筛一道：选中 Paper 服务器时不该把 Velocity/Bungee 版本混进来。
+            // 平台未知（CurseForge 或解析不到 loader）的版本保留，宁可多列也不误藏。
+            if (TargetResourceType == ResourceTypes.Plugin && TargetPlatforms != PluginPlatforms.None)
+            {
+                var Wanted = TargetPlatforms;
+                Results = Results
+                    .Where(r => r.Platforms == PluginPlatforms.None || (r.Platforms & Wanted) != 0)
+                    .ToList();
             }
             return Results;
         }
