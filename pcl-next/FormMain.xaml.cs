@@ -1814,6 +1814,8 @@ namespace PCL
             DownloadExt = 7,
             /// <summary>服务端配置向导（下载后进入，不在侧栏显示）。</summary>
             DownloadServerSetup = 8,
+            /// <summary>服务端插件（Bukkit / Spigot / Paper / Purpur / Folia / 代理端）。</summary>
+            DownloadPlugin = 9,
             SetupLaunch = 0,
             SetupLink = 1,
             SetupUI = 2,

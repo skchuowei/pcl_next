@@ -1,0 +1,21 @@
+<local:MyPageRight
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:PCL" xmlns:d="http://schemas.microsoft.com/expression/blend/2008" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d" x:Class="PCL.PageDownloadPlugin"
+    PanScroll="Content">
+    <local:PageResource x:Name="Content" PageType="Plugin" TypeName="插件" TypeNameSpaced="插件">
+        <local:MyComboBoxItem Content="全部" Tag="" IsSelected="True" />
+        <local:MyComboBoxItem Content="管理" Tag="/management" />
+        <local:MyComboBoxItem Content="经济" Tag="/economy" Margin="15,0,0,0" />
+        <local:MyComboBoxItem Content="社交与聊天" Tag="/social" />
+        <local:MyComboBoxItem Content="小游戏" Tag="/minigame" Margin="15,0,0,0" />
+        <local:MyComboBoxItem Content="世界与地形" Tag="/worldgen" />
+        <local:MyComboBoxItem Content="游戏机制" Tag="/game-mechanics" Margin="15,0,0,0" />
+        <local:MyComboBoxItem Content="实用" Tag="/utility" />
+        <local:MyComboBoxItem Content="存储" Tag="/storage" Margin="15,0,0,0" />
+        <local:MyComboBoxItem Content="性能优化" Tag="/optimization" />
+        <local:MyComboBoxItem Content="开发支持库" Tag="/library" Margin="15,0,0,0" />
+        <local:MyComboBoxItem Content="冒险" Tag="/adventure" />
+    </local:PageResource>
+</local:MyPageRight>

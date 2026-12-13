@@ -10,6 +10,7 @@ using Microsoft.VisualBasic;
 using Microsoft.VisualBasic.CompilerServices;
 using Newtonsoft.Json.Linq;
 using PCLCS;
+using PluginPlatforms = PCL.Download.PluginPlatforms;
 
 namespace PCL
 {
@@ -85,11 +86,43 @@ namespace PCL
                     return;
                 _Type = value;
                 this.BtnSearchInstallModPack.Visibility = value == ResourceTypes.ModPack && !ModDownloadPolicy.RestrictMcDownload ? Visibility.Visible : Visibility.Collapsed;
+                if (this.ComboSearchLoader is not null)
+                {
+                    ApplyPluginPlatformItems();
+                    UpdateSearchLoaderVisibility();
+                }
             }
         }
         private ResourceTypes _Type = (ResourceTypes)(-1);
 
         #endregion
+
+        /// <summary>
+        /// 插件页把「Mod 加载器」下拉复用为「插件平台」下拉；其他页面保留 XAML 中声明的加载器列表。
+        /// 重复调用不会重置用户已选平台。
+        /// </summary>
+        private void ApplyPluginPlatformItems()
+        {
+            if (PageType != ResourceTypes.Plugin)
+                return;
+            if (this.ComboSearchLoader.Items.Count > 0
+                && (this.ComboSearchLoader.Items[0] as MyComboBoxItem)?.Content?.ToString() == "任意平台")
+                return;
+            this.ComboSearchLoader.Items.Clear();
+            void Add(string Name, PluginPlatforms Platform)
+                => this.ComboSearchLoader.Items.Add(new MyComboBoxItem { Content = Name, Tag = ((int)Platform).ToString() });
+            Add("任意平台", PluginPlatforms.None);
+            Add("Paper", PluginPlatforms.Paper);
+            Add("Purpur", PluginPlatforms.Purpur);
+            Add("Folia", PluginPlatforms.Folia);
+            Add("Spigot", PluginPlatforms.Spigot);
+            Add("Bukkit", PluginPlatforms.Bukkit);
+            Add("BungeeCord", PluginPlatforms.BungeeCord);
+            Add("Waterfall", PluginPlatforms.Waterfall);
+            Add("Velocity", PluginPlatforms.Velocity);
+            Add("Sponge", PluginPlatforms.Sponge);
+            this.ComboSearchLoader.SelectedIndex = 0;
+        }
 
         #region 加载
 
@@ -131,6 +164,12 @@ namespace PCL
 
         private void PageResource_Loaded(object sender, EventArgs e)
         {
+            // 插件页：XAML 里没有声明平台项，这里按类型补上并让下拉常显
+            if (PageType == ResourceTypes.Plugin)
+            {
+                ApplyPluginPlatformItems();
+                UpdateSearchLoaderVisibility();
+            }
             // 不知道从 Initialized 改成 Loaded 会不会有问题，但用 Initialized 会导致初始的筛选器修改被覆盖回默认值
             if (TargetInstance is not null)
             {
@@ -203,6 +242,12 @@ namespace PCL
             Request.GameVersion = GameVersion;
             Request.Tag = Conversions.ToString(((dynamic)this.ComboSearchTag.SelectedItem).Tag);
             Request.ModLoaders = (ModLoaders)Math.Round(PageType == ResourceTypes.Mod ? ModBase.Val(((dynamic)this.ComboSearchLoader.SelectedItem).Tag) : (double)ModLoaders.None);
+            // 插件页：同一个下拉复用为「插件平台」，下发给搜索请求做平台 facet 过滤
+            if (PageType == ResourceTypes.Plugin)
+            {
+                var PlatformItem = this.ComboSearchLoader.SelectedItem as MyComboBoxItem;
+                Request.Platforms = PlatformItem is null ? PluginPlatforms.None : (PluginPlatforms)Math.Round(ModBase.Val(PlatformItem.Tag));
+            }
             // 未配置 CurseForge Key 时裁掉该源，避免向 CurseForge 发必然 403 的请求
             Request.Sources = ResourceSourceGate.ResolveSources((ResourcePlatforms)Math.Round(ModBase.Val(((dynamic)this.ComboSearchSource.SelectedItem).Tag)), ref Notice);
             return Request;
@@ -408,6 +453,16 @@ namespace PCL
         }
         private void UpdateSearchLoaderVisibility()
         {
+            if (this.ComboSearchLoader is null)
+                return;
+            // 插件页：平台下拉与游戏版本无关，始终展示
+            if (PageType == ResourceTypes.Plugin)
+            {
+                ApplyPluginPlatformItems();
+                this.ComboSearchLoader.Visibility = Visibility.Visible;
+                Grid.SetColumnSpan(this.TextSearchVersion, 1);
+                return;
+            }
             if (PageType == ResourceTypes.Mod && (this.TextSearchVersion.Text.Contains(".") || this.TextSearchVersion.Text.Contains("w")))
             {
                 this.ComboSearchLoader.Visibility = Visibility.Visible;

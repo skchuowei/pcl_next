@@ -67,6 +67,11 @@ namespace PCL
         /// </summary>
             public ModLoaders ModLoaders = ModLoaders.None;
             /// <summary>
+        /// 筛选插件平台（仅 <see cref="ResourceTypes.Plugin"/> 生效）。
+        /// <see cref="PCL.Download.PluginPlatforms.None"/> 代表不筛选。
+        /// </summary>
+            public PCL.Download.PluginPlatforms Platforms = PCL.Download.PluginPlatforms.None;
+            /// <summary>
         /// 筛选 MC 版本。
         /// </summary>
             public string GameVersion = null;
@@ -123,10 +128,16 @@ namespace PCL
                             Address += "&classId=12";
                             break;
                         }
+                    case ResourceTypes.Plugin:
+                        {
+                            // CurseForge 的 Bukkit 插件分类；该分类没有平台字段，结果不区分 Paper/Velocity 等
+                            Address += "&classId=5";
+                            break;
+                        }
                 }
                 if (!string.IsNullOrEmpty(Tag))
                     Address += "&categoryId=" + Tag.BeforeFirst("/");
-                if (ModLoaders != ModLoaders.None && !IgnoreModLoaderFilter)
+                if (ModLoaders != ModLoaders.None && !IgnoreModLoaderFilter && !Type.HasFlagF(ResourceTypes.Plugin))
                     Address += "&modLoaderType=" + Resource.ToCurseForgeModLoaderType(ModLoaders.Flags().First());
                 if (!string.IsNullOrEmpty(GameVersion))
                     Address += "&gameVersion=" + GameVersion;
@@ -151,10 +162,17 @@ namespace PCL
                     Address += "&offset=" + Storage.ModrinthOffset;
                 // facets=[["categories:'game-mechanics'"],["categories:forge","categories:fabric"],["versions:1.19.3"],["project_type:mod"]]
                 var Facets = new List<string>();
-                Facets.Add($"[\"project_type:{Type.ToString().Lower()}\"]");
+                // 插件要显式下发 project_type:plugin；Modrinth 不会把它当 mod 处理
+                Facets.Add($"[\"project_type:{(Type.HasFlagF(ResourceTypes.Plugin) && !Type.HasFlagF(ResourceTypes.Mod) ? "plugin" : Type.ToString().Lower())}\"]");
                 if (!string.IsNullOrEmpty(Tag))
                     Facets.Add($"[\"categories:'{Tag.AfterLast("/")}'\"]");
-                if (ModLoaders != ModLoaders.None && !IgnoreModLoaderFilter)
+                if (Type.HasFlagF(ResourceTypes.Plugin) && Platforms != PCL.Download.PluginPlatforms.None)
+                {
+                    // 同一组内 OR：选了 Paper 就能匹配标 bukkit / paper 的项目
+                    var PlatformCategories = PCL.Download.PluginPlatformsExtensions.ToModrinthCategories(Platforms);
+                    Facets.Add("[" + Enumerable.Select(PlatformCategories, c => $"\"categories:{c}\"").Join(",") + "]");
+                }
+                if (ModLoaders != ModLoaders.None && !IgnoreModLoaderFilter && !Type.HasFlagF(ResourceTypes.Plugin))
                 {
                     Facets.Add($"[\"categories:{Enumerable.Select(ModLoaders.Flags(), f => f.ToString().Lower()).Join("\",\"categories:")}\"]");
                 }
@@ -168,7 +186,7 @@ namespace PCL
             public override bool Equals(object obj)
             {
                 SearchRequest request = obj as SearchRequest;
-                return request is not null && Type == request.Type && TargetResultCount == request.TargetResultCount && (Tag ?? "") == (request.Tag ?? "") && ModLoaders == request.ModLoaders && Sources == request.Sources && (GameVersion ?? "") == (request.GameVersion ?? "") && (SearchText ?? "") == (request.SearchText ?? "");
+                return request is not null && Type == request.Type && TargetResultCount == request.TargetResultCount && (Tag ?? "") == (request.Tag ?? "") && ModLoaders == request.ModLoaders && Platforms == request.Platforms && Sources == request.Sources && (GameVersion ?? "") == (request.GameVersion ?? "") && (SearchText ?? "") == (request.SearchText ?? "");
             }
             public static bool operator ==(SearchRequest left, SearchRequest right)
             {
@@ -180,7 +198,7 @@ namespace PCL
             }
             public override int GetHashCode()
             {
-                return (Type, Tag, ModLoaders, GameVersion, SearchText, Sources).GetHashCode();
+                return (Type, Tag, ModLoaders, Platforms, GameVersion, SearchText, Sources).GetHashCode();
             }
 
         }

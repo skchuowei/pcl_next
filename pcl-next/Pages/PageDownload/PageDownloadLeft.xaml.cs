@@ -26,6 +26,7 @@ namespace PCL
             this.ItemInstall.Click += (p1, p2) => ItemInstall_Click(p1, p2);
             this.ItemServer.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
             this.ItemMod.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
+            this.ItemPlugin.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
             this.ItemPack.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
             this.ItemResourcePack.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
             this.ItemShader.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
@@ -75,6 +76,12 @@ namespace PCL
                         if (ModMain.FrmDownloadServer is null)
                             ModMain.FrmDownloadServer = new PageDownloadServer();
                         return ModMain.FrmDownloadServer;
+                    }
+                case FormMain.PageSubType.DownloadPlugin:
+                    {
+                        if (ModMain.FrmDownloadPlugin is null)
+                            ModMain.FrmDownloadPlugin = new PageDownloadPlugin();
+                        return ModMain.FrmDownloadPlugin;
                     }
                 case FormMain.PageSubType.DownloadPack:
                     {
@@ -210,6 +217,17 @@ namespace PCL
                     {
                         ModMain.FrmDownloadServer?.ReloadFromOutside();
                         this.ItemServer.Checked = true;
+                        break;
+                    }
+                case FormMain.PageSubType.DownloadPlugin:
+                    {
+                        if (ModMain.FrmDownloadPlugin?.Content is not null)
+                        {
+                            ModMain.FrmDownloadPlugin.Content.Storage = new ResourceSearcher.SearchResult();
+                            ModMain.FrmDownloadPlugin.Content.Page = 0;
+                            ModMain.FrmDownloadPlugin.PageLoaderRestart();
+                        }
+                        this.ItemPlugin.Checked = true;
                         break;
                     }
                 case FormMain.PageSubType.DownloadPack:

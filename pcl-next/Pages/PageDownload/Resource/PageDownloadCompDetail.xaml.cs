@@ -524,6 +524,40 @@ namespace PCL
         }
         // 资源下载；整合包另存为
         public static Dictionary<ResourceTypes, string> CachedFolder = new Dictionary<ResourceTypes, string>(); // 仅在本次缓存的下载文件夹
+
+        /// <summary>
+        /// 插件默认保存目录：优先最近有插件变动的服务器 plugins\，没有服务器时退回当前 MC 文件夹下的 plugins\。
+        /// </summary>
+        private static string GetPluginSaveFolder()
+        {
+            try
+            {
+                foreach (var Root in ModServerRegistry.GetRoots())
+                {
+                    var Servers = ModServerRegistry.ScanServers(Root);
+                    if (Servers.Count == 0)
+                        continue;
+                    var Chosen = Servers.OrderByDescending(s =>
+                    {
+                        var Plugins = System.IO.Path.Combine(s.Path, "plugins");
+                        return System.IO.Directory.Exists(Plugins) ? System.IO.Directory.GetLastWriteTimeUtc(Plugins) : System.IO.Directory.GetLastWriteTimeUtc(s.Path);
+                    }).First();
+                    var Folder = System.IO.Path.Combine(Chosen.Path, "plugins");
+                    DirectoryUtils.Create(Folder);
+                    Logger.Info($"插件默认保存到服务器「{Chosen.Name}」：{Folder}");
+                    return Folder;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "查找服务器 plugins 目录失败，回退到当前 MC 文件夹");
+            }
+            var Fallback = System.IO.Path.Combine(ModMinecraft.McFolderSelected ?? Environment.CurrentDirectory, "plugins");
+            DirectoryUtils.Create(Fallback);
+            Logger.Info($"未找到服务器，插件默认保存到：{Fallback}");
+            return Fallback;
+        }
+
         public void Save_Click(object sender, EventArgs e)
         {
             ResourceVersion File = (ResourceVersion)(sender is MyListItem ? sender : ((dynamic)sender).Parent).Tag;
@@ -559,10 +593,20 @@ namespace PCL
                             Desc = "数据包";
                             break;
                         }
+                    case ResourceTypes.Plugin:
+                        {
+                            Desc = "插件";
+                            break;
+                        }
                 }
                 // 确认默认保存位置
                 string DefaultFolder = null;
-                if (File.ResourceType != ResourceTypes.ModPack)
+                if (File.ResourceType == ResourceTypes.Plugin)
+                {
+                    // 插件属于服务端，不能沿用客户端实例的 mods\ 逻辑
+                    DefaultFolder = GetPluginSaveFolder();
+                }
+                else if (File.ResourceType != ResourceTypes.ModPack)
                 {
                     string SubFolder = null;
                     switch (File.ResourceType)
@@ -744,7 +788,9 @@ namespace PCL
         {
             // 弹窗要求选择保存位置
                     string Target;
-                    string Ext = File.ResourceType == ResourceTypes.Mod ? PathUtils.GetExtension(File.FileName) == "litemod" ? "litemod" : "jar" : PathUtils.GetExtension(File.FileName) == "mrpack" ? "mrpack" : "zip";
+                    string Ext = File.ResourceType == ResourceTypes.Plugin ? "jar"
+                        : File.ResourceType == ResourceTypes.Mod ? PathUtils.GetExtension(File.FileName) == "litemod" ? "litemod" : "jar"
+                        : PathUtils.GetExtension(File.FileName) == "mrpack" ? "mrpack" : "zip";
                     Target = Dialogs.SaveFile("选择保存位置", FileName, DefaultFolder, new[] { (Ext, Desc + "文件") });
                     if (Target is null)
                         return;
@@ -762,6 +808,8 @@ namespace PCL
                             ModDownloadLib.LoaderStateChangedHintOnly(MyLoader);
                             if (MyLoader.State == ModBase.LoadState.Finished && File.ResourceType == ResourceTypes.ModPack)
                                 ModBase.OpenExplorer(Target);
+                            if (MyLoader.State == ModBase.LoadState.Finished && File.ResourceType == ResourceTypes.Plugin)
+                                ModMain.Hint($"插件已保存到 {PathUtils.RemoveLastPart(Target)}，重启服务器后生效");
                         })
                     };
                     Loader.Start(1);
