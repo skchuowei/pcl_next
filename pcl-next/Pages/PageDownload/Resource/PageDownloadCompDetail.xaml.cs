@@ -524,6 +524,10 @@ namespace PCL
         }
         // 资源下载；整合包另存为
         public static Dictionary<ResourceTypes, string> CachedFolder = new Dictionary<ResourceTypes, string>(); // 仅在本次缓存的下载文件夹
+        /// <summary>
+        /// 由插件页「安装到」下拉写入的直接落盘目录；命中时保存不再弹对话框，直接写进服务器的 plugins\。
+        /// </summary>
+        public static Dictionary<ResourceTypes, string> ServerSaveFolder = new Dictionary<ResourceTypes, string>();
 
         /// <summary>
         /// 插件默认保存目录：优先最近有插件变动的服务器 plugins\，没有服务器时退回当前 MC 文件夹下的 plugins\。
@@ -791,9 +795,37 @@ namespace PCL
                     string Ext = File.ResourceType == ResourceTypes.Plugin ? "jar"
                         : File.ResourceType == ResourceTypes.Mod ? PathUtils.GetExtension(File.FileName) == "litemod" ? "litemod" : "jar"
                         : PathUtils.GetExtension(File.FileName) == "mrpack" ? "mrpack" : "zip";
-                    Target = Dialogs.SaveFile("选择保存位置", FileName, DefaultFolder, new[] { (Ext, Desc + "文件") });
-                    if (Target is null)
-                        return;
+                    // 插件页选了「安装到某服务器」：直接落盘，不弹保存对话框
+                    if (File.ResourceType == ResourceTypes.Plugin
+                        && ServerSaveFolder.TryGetValue(ResourceTypes.Plugin, out var ServerFolder)
+                        && !string.IsNullOrWhiteSpace(ServerFolder))
+                    {
+                        DirectoryUtils.Create(ServerFolder);
+                        Target = System.IO.Path.Combine(ServerFolder, FileName);
+                        if (System.IO.File.Exists(Target))
+                        {
+                            if (ModMain.MyMsgBox(
+                                    $"{FileName} 已存在于 {System.IO.Path.GetFileName(ServerFolder)}\\ 目录，是否覆盖？旧文件会先备份到 {ModServerPlugins.BackupFolderName}。",
+                                    "覆盖插件", "覆盖", "取消", IsWarn: true) != 1)
+                                return;
+                            try
+                            {
+                                ModServerPlugins.Backup(ServerFolder, Target);
+                            }
+                            catch (Exception ex)
+                            {
+                                Logger.Warn(ex, "覆盖前备份旧插件失败");
+                                ModMain.Hint("备份旧文件失败，已取消覆盖：" + ex.Message, ModMain.HintType.Red);
+                                return;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        Target = Dialogs.SaveFile("选择保存位置", FileName, DefaultFolder, new[] { (Ext, Desc + "文件") });
+                        if (Target is null)
+                            return;
+                    }
             // 构造步骤加载器
                     string LoaderName = Desc + "下载：" + PathUtils.GetFileNameWithoutExtension(Target) + " ";
                     if (!PathUtils.IsSame(PathUtils.RemoveLastPart(Target), DefaultFolder))

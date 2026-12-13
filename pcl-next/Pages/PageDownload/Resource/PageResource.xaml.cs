@@ -91,6 +91,8 @@ namespace PCL
                     ApplyPluginPlatformItems();
                     UpdateSearchLoaderVisibility();
                 }
+                if (this.ComboServerTarget is not null)
+                    PopulateServerTargets();
             }
         }
         private ResourceTypes _Type = (ResourceTypes)(-1);
@@ -122,6 +124,86 @@ namespace PCL
             Add("Velocity", PluginPlatforms.Velocity);
             Add("Sponge", PluginPlatforms.Sponge);
             this.ComboSearchLoader.SelectedIndex = 0;
+        }
+
+        /// <summary>
+        /// 插件页的「安装到」下拉：列出已注册的服务器，选中后保存插件直接落进它的 plugins\ 目录。
+        /// 只改「装到哪」，不影响搜索条件。
+        /// </summary>
+        private void PopulateServerTargets()
+        {
+            if (PageType != ResourceTypes.Plugin || this.ComboServerTarget is null)
+                return;
+            var Previous = this.ComboServerTarget.SelectedItem as MyComboBoxItem;
+            var PreviousPath = Previous?.Tag?.ToString() ?? "";
+            this.ComboServerTarget.Items.Clear();
+            this.ComboServerTarget.Items.Add(new MyComboBoxItem { Content = "保存时询问（不指定服务器）", Tag = "" });
+            try
+            {
+                foreach (var Root in ModServerRegistry.GetRoots())
+                {
+                    foreach (var Server in ModServerRegistry.ScanServers(Root))
+                    {
+                        var Kind = Server.Metadata.CoreKind is PCL.Download.Servers.ServerCoreKind.Fabric
+                            or PCL.Download.Servers.ServerCoreKind.Forge
+                            or PCL.Download.Servers.ServerCoreKind.NeoForge
+                            ? "mods"
+                            : "plugins";
+                        var Folder = System.IO.Path.Combine(Server.Path, Kind);
+                        this.ComboServerTarget.Items.Add(new MyComboBoxItem
+                        {
+                            Content = $"{Server.Name}（{Server.Metadata.CoreKind} {Server.Metadata.MinecraftVersion}）",
+                            Tag = Folder
+                        });
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "枚举服务器目录失败，安装目标只保留「保存时询问」");
+            }
+            // 还原上次的选择；找不到就回到第一项
+            MyComboBoxItem Restore = null;
+            if (!string.IsNullOrEmpty(PreviousPath))
+            {
+                foreach (MyComboBoxItem Item in this.ComboServerTarget.Items)
+                {
+                    if (string.Equals(Item.Tag?.ToString(), PreviousPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Restore = Item;
+                        break;
+                    }
+                }
+            }
+            this.ComboServerTarget.SelectedItem = Restore ?? this.ComboServerTarget.Items[0];
+            this.PanServerTarget.Visibility = this.ComboServerTarget.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void ComboServerTarget_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (PageType != ResourceTypes.Plugin)
+                return;
+            var Folder = (this.ComboServerTarget.SelectedItem as MyComboBoxItem)?.Tag?.ToString() ?? "";
+            if (string.IsNullOrWhiteSpace(Folder))
+            {
+                PageDownloadResourceDetail.ServerSaveFolder.Remove(ResourceTypes.Plugin);
+                return;
+            }
+            PageDownloadResourceDetail.ServerSaveFolder[ResourceTypes.Plugin] = Folder;
+            Logger.Info($"插件安装目标设为服务器目录：{Folder}");
+        }
+
+        /// <summary>
+        /// 插件页用 CurseForge 源时提示平台不确定：CF 没有插件平台字段，搜出来的可能是别的平台版本。
+        /// </summary>
+        private void ApplyPluginPlatformHint()
+        {
+            if (PageType != ResourceTypes.Plugin || this.HintSource is null)
+                return;
+            if (!ResourceSourceGate.CurseForgeAvailable || !IsCurseForgeRequested())
+                return;
+            this.HintSource.Text = "CurseForge 不区分插件平台（Bukkit / Spigot / Paper / Velocity 等），结果里可能混有其它平台的插件；下载前请打开详情确认支持的平台。";
+            this.HintSource.Visibility = Visibility.Visible;
         }
 
         #region 加载
@@ -169,6 +251,7 @@ namespace PCL
             {
                 ApplyPluginPlatformItems();
                 UpdateSearchLoaderVisibility();
+                PopulateServerTargets();
             }
             // 不知道从 Initialized 改成 Loaded 会不会有问题，但用 Initialized 会导致初始的筛选器修改被覆盖回默认值
             if (TargetInstance is not null)
@@ -222,6 +305,7 @@ namespace PCL
                     return;
             _PageResource_Loaded_IsFirstLoaded = true;
             ApplySourceAvailability();
+            ApplyPluginPlatformHint();
             ((MyPageRight)this.Parent).PageLoaderInit(this.Load, this.PanLoad, this.PanContent, this.PanAlways, Loader, (_) => Load_OnFinish(), this.LoaderInput);
             // 将最高 Drop 加入筛选
             if (ModDownload.AllDrops is not null && ModDownload.AllDrops.First() > 250)
@@ -421,6 +505,7 @@ namespace PCL
             if (IsCurseForgeRequested())
                 ResourceSourceGate.EnsureCurseForgeKey();
             ApplySourceAvailability();
+            ApplyPluginPlatformHint();
             var argInput = LoaderInput();
             if (Loader.ShouldStart(ref argInput))
                 Storage = new ResourceSearcher.SearchResult(); // 避免连续搜索两次导致 ProjectStorage 引用丢失（#1311）

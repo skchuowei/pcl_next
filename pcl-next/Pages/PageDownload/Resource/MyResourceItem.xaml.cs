@@ -185,6 +185,20 @@ namespace PCL
                             TargetInstance = PackInput.GameVersion;
                             break;
                         }
+                    case FormMain.PageSubType.DownloadPlugin:
+                        {
+                            // 插件页此前没有这个分支：TargetType 停在 default(0)，详情页 GetResults() 按
+                            // r.ResourceType == 0 过滤，插件版本会被全部滤掉，页面只剩介绍卡片。
+                            TargetType = ResourceTypes.Plugin;
+                            var pluginPage = ModMain.FrmDownloadPlugin;
+                            if (pluginPage?.Content?.Loader?.Input is not { } PluginInput)
+                            {
+                                WarnDownloadPageNotReady("插件");
+                                return;
+                            }
+                            TargetInstance = PluginInput.GameVersion;
+                            break;
+                        }
                     case FormMain.PageSubType.DownloadDataPack:
                         {
                             TargetType = ResourceTypes.DataPack;

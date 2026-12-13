@@ -474,8 +474,10 @@ namespace PCL
             var useMods = server.Metadata.CoreKind is ServerCoreKind.Fabric or ServerCoreKind.Forge or ServerCoreKind.NeoForge;
             var folder = GetPluginFolder(server);
             try { Directory.CreateDirectory(folder); } catch { }
-            // 详情页保存时先查 CachedFolder，把这个服务器的目录放进去就能直接装到它的目录里
+            // 详情页保存时先查 CachedFolder，把这个服务器的目录放进去就能直接装到它的目录里；
+            // ServerSaveFolder 让插件页的「安装到」下拉预先选中这台服务器（选中后保存不再弹对话框）
             PageDownloadResourceDetail.CachedFolder[useMods ? PCLCS.ResourceTypes.Mod : PCLCS.ResourceTypes.Plugin] = folder;
+            PageDownloadResourceDetail.ServerSaveFolder[PCLCS.ResourceTypes.Plugin] = folder;
             ModMain.FrmMain?.PageChange(
                 new FormMain.PageStackData { Page = FormMain.PageType.Download },
                 useMods ? FormMain.PageSubType.DownloadMod : FormMain.PageSubType.DownloadPlugin);

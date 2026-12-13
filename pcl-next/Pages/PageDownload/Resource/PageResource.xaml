@@ -68,6 +68,11 @@
                     <local:MyButton x:Name="BtnSearchInstallModPack" Text="安装已有整合包" MinWidth="140" Padding="13,0" Margin="0,0,20,0" Grid.Column="2"
                                     ToolTip="在当前选择的 Minecraft 文件夹下安装整合包" />
                 </Grid>
+                <StackPanel x:Name="PanServerTarget" Orientation="Horizontal" Margin="0,6,0,0" Visibility="Collapsed">
+                    <TextBlock VerticalAlignment="Center" HorizontalAlignment="Left" Text="安装到" Margin="0,0,18,0" />
+                    <local:MyComboBox x:Name="ComboServerTarget" MinWidth="320" SelectionChanged="ComboServerTarget_SelectionChanged"
+                                      ToolTip="选中某个服务器后，保存插件会直接放进它的 plugins 文件夹，不再弹出保存对话框" />
+                </StackPanel>
             </StackPanel>
         </local:MyCard>
         <StackPanel x:Name="PanContent">
