@@ -216,20 +216,72 @@ namespace PCL
         }
 
         /// <summary>
-    /// 拼出某个下载阶段行的悬浮提示：最慢文件与这个阶段的并发下载数（2026-12-12 新增）。
+    /// 拼出某个阶段行的悬浮提示（2026-12-12 新增，2026-12-13 改为每个阶段都有内容）。
+    /// 下载阶段给出并发下载数与最慢文件，非下载阶段说明没有文件级数据，末尾统一附上状态，
+    /// 这样鼠标停在任意阶段都能看到信息，不会出现「没内容所以不显示」。
     /// </summary>
-        private static string BuildStageToolTip(int ActiveFiles, int ActiveThreads, ModNet.NetFile Slowest)
+        private static string BuildStageToolTip(ModLoader.LoaderBase Loader, bool IsDownloadStage, int ActiveFiles, int ActiveThreads, ModNet.NetFile Slowest)
         {
-            if (ActiveFiles == 0)
-                return "该阶段当前没有正在下载的文件";
             var Lines = new List<string>();
-            if (Slowest is not null)
+            if (IsDownloadStage)
             {
-                Lines.Add("最慢文件：" + (Slowest.LocalName ?? "未知文件"));
-                Lines.Add("速度：" + StringUtils.FormatSpeed(Math.Max(0L, Slowest.Speed)));
+                Lines.Add("并发下载：" + ActiveFiles + " 个文件" + (ActiveThreads > 0 ? $"（{ActiveThreads} 个线程）" : ""));
+                if (ActiveFiles > 0 && Slowest is not null)
+                {
+                    Lines.Add("最慢文件：" + (Slowest.LocalName ?? "未知文件"));
+                    Lines.Add("速度：" + StringUtils.FormatSpeed(Math.Max(0L, Slowest.Speed)));
+                }
+                else
+                {
+                    Lines.Add("该阶段当前没有正在下载的文件");
+                }
             }
-            Lines.Add("并发下载：" + ActiveFiles + " 个文件" + (ActiveThreads > 0 ? $"（{ActiveThreads} 个线程）" : ""));
+            else
+            {
+                Lines.Add("该阶段不是文件下载阶段，没有文件级数据");
+            }
+            Lines.Add("状态：" + GetStateText(Loader.State));
             return string.Join("\n", Lines);
+        }
+
+        /// <summary>
+    /// 加载器状态的中文说明（2026-12-13 新增），用于悬浮提示。
+    /// </summary>
+        private static string GetStateText(ModBase.LoadState State)
+        {
+            switch (State)
+            {
+                case ModBase.LoadState.Waiting:
+                    return "等待中";
+                case ModBase.LoadState.Loading:
+                    return "执行中";
+                case ModBase.LoadState.Finished:
+                    return "已完成";
+                case ModBase.LoadState.Canceled:
+                    return "已中断";
+                case ModBase.LoadState.Failed:
+                    return "失败";
+                default:
+                    return State.ToString();
+            }
+        }
+
+        /// <summary>
+    /// 给控件挂一个常驻 ToolTip，并返回里面的文本块（2026-12-13 新增）。
+    /// 以前每次刷新都整体替换 ToolTip 字符串，提示正显示时被替换会立刻关掉，表现为「有时显示有时不显示」；
+    /// 改成复用同一个 ToolTip、只改内部文本，就能一边显示一边更新。
+    /// </summary>
+        private static void EnsureToolTip(FrameworkElement Target, out TextBlock Content)
+        {
+            if (Target.ToolTip is ToolTip Tip && Tip.Content is TextBlock Block)
+            {
+                Content = Block;
+                return;
+            }
+            Content = new TextBlock() { TextWrapping = TextWrapping.Wrap, MaxWidth = 460d };
+            Target.ToolTip = new ToolTip() { Content = Content };
+            // 默认 5 秒会自动收起，鼠标不动也会消失；任务信息需要长时间停留，这里放宽到 1 分钟
+            ToolTipService.SetShowDuration(Target, 60000);
         }
 
         private static void SetFileNameText(System.Windows.Controls.TextBlock Target, string Text, string ToolTip)
@@ -321,27 +373,30 @@ namespace PCL
                     ModLoader.LoaderBase SubTask = LoaderList[Row];
                     int Index = Row * 2 + 1;
                     string Text = (SubTask.Name ?? "") + FormatElapsedLabel(SubTask);
-                    string ToolTip = null;
-                    if (TryGetStageDownloadInfo(SubTask, out int StageFiles, out int StageThreads, out ModNet.NetFile Slowest))
+                    bool IsDownloadStage = TryGetStageDownloadInfo(SubTask, out int StageFiles, out int StageThreads, out ModNet.NetFile Slowest);
+                    if (IsDownloadStage)
                     {
                         TotalFiles += StageFiles;
                         TotalThreads += StageThreads;
                         if (StageFiles > 0)
                             Text += "  ·  并发 " + StageFiles;
-                        ToolTip = BuildStageToolTip(StageFiles, StageThreads, Slowest);
                     }
+                    // 每个阶段都有一份提示，下载阶段给最慢文件，其它阶段说明没有文件级数据
+                    string ToolTip = BuildStageToolTip(SubTask, IsDownloadStage, StageFiles, StageThreads, Slowest);
                     if (RowGrid.Children.Count > Index && RowGrid.Children[Index] is TextBlock Label)
                     {
                         if (Label.Text != Text)
                             Label.Text = Text;
-                        if ((Label.ToolTip as string) != ToolTip)
-                            Label.ToolTip = ToolTip;
+                        EnsureToolTip(Label, out TextBlock LabelTip);
+                        if (LabelTip.Text != ToolTip)
+                            LabelTip.Text = ToolTip;
                     }
-                    // 行首的状态图标也挂上同一份提示，鼠标落在图标上同样能看到
+                    // 行首的状态图标也挂同一份提示，鼠标落在图标上同样能看到；图标会随状态重建，因此每次都补挂
                     if (Index > 0 && RowGrid.Children.Count > Index - 1 && RowGrid.Children[Index - 1] is FrameworkElement Icon)
                     {
-                        if ((Icon.ToolTip as string) != ToolTip)
-                            Icon.ToolTip = ToolTip;
+                        EnsureToolTip(Icon, out TextBlock IconTip);
+                        if (IconTip.Text != ToolTip)
+                            IconTip.Text = ToolTip;
                     }
                 }
                 string Title = (Loader.Name ?? "") + (TotalFiles > 0 ? $"  ·  并发 {TotalFiles}" + (TotalThreads > TotalFiles ? $" / {TotalThreads} 线程" : "") : "");
@@ -542,7 +597,8 @@ namespace PCL
                                         break;
                                     }
                             }
-                            CardXAML += "<TextBlock Text=\"" + StringUtils.XmlEscape(SubTask.Name) + FormatElapsedLabel(SubTask).Replace("\"", "") + "\" HorizontalAlignment=\"Left\" Grid.Column=\"1\" Grid.Row=\"" + Row + "\"/>";
+                            // Background="Transparent" 让整行宽度都可命中鼠标，否则只有文字笔画上能触发悬浮提示（2026-12-13）
+                            CardXAML += "<TextBlock Text=\"" + StringUtils.XmlEscape(SubTask.Name) + FormatElapsedLabel(SubTask).Replace("\"", "") + "\" HorizontalAlignment=\"Stretch\" Background=\"Transparent\" Grid.Column=\"1\" Grid.Row=\"" + Row + "\"/>";
                             Row += 1;
                         }
                         CardXAML += "</Grid></local:MyCard>";
