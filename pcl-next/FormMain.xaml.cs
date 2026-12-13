@@ -1812,10 +1812,13 @@ namespace PCL
             DownloadResourcePack = 5,
             DownloadShader = 6,
             DownloadExt = 7,
-            /// <summary>服务端配置向导（下载后进入，不在侧栏显示）。</summary>
-            DownloadServerSetup = 8,
-            /// <summary>服务端插件（Bukkit / Spigot / Paper / Purpur / Folia / 代理端）。</summary>
-            DownloadPlugin = 9,
+            /// <summary>服务端配置向导（下载后进入，不在侧栏显示）。编号避开侧栏索引，见 DownloadPlugin 注释。</summary>
+            DownloadServerSetup = 10,
+            /// <summary>
+            /// 服务端插件（Bukkit / Spigot / Paper / Purpur / Folia / 代理端）。
+            /// 该值同时作为下载页侧栏 Children 的索引，必须与 ItemPlugin 在 XAML 中的位置一致。
+            /// </summary>
+            DownloadPlugin = 8,
             SetupLaunch = 0,
             SetupLink = 1,
             SetupUI = 2,
@@ -2036,10 +2039,12 @@ namespace PCL
                         {
                             if (ModMain.FrmDownloadLeft is null)
                                 ModMain.FrmDownloadLeft = new PageDownloadLeft();
-                            // 内部副页面（如服务端配置向导 DownloadServerSetup=8）在侧栏没有对应项，
-                            // 索引越界时跳过高亮，避免切回「下载」主选项卡时崩溃。
-                            if ((int)SubType < ModMain.FrmDownloadLeft.PanItem.Children.Count)
-                                ((MyListItem)ModMain.FrmDownloadLeft.PanItem.Children[(int)SubType]).SetChecked(true, true, Stack == PageCurrent);
+                            // 侧栏里有「服务端」「社区资源」这类 TextBlock 分组标题，Children 索引与 PageSubType
+                            // 的数值并不相等；按 Tag 查找目标项，找不到（如配置向导这类不在侧栏的内部页）就跳过高亮。
+                            var TargetItem = ModMain.FrmDownloadLeft.PanItem.Children
+                                .OfType<MyListItem>()
+                                .FirstOrDefault(item => item.Tag is not null && Conversions.ToInteger(item.Tag) == (int)SubType);
+                            TargetItem?.SetChecked(true, true, Stack == PageCurrent);
                             break;
                         }
                     case PageType.Setup:

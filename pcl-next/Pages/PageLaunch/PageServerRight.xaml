@@ -218,6 +218,7 @@
                             <StackPanel x:Name="PanPluginList" Margin="0,8,0,0" />
                             <WrapPanel Margin="0,18,0,0">
                                 <local:MyButton x:Name="BtnInstallPlugin" Text="安装插件" MinWidth="110" Height="34" Padding="16,0" />
+                                <local:MyButton x:Name="BtnFindPlugin" Text="在线查找插件" MinWidth="120" Height="34" Padding="16,0" Margin="10,0,0,0" />
                                 <local:MyButton x:Name="BtnOpenPlugins" Text="打开插件目录" MinWidth="130" Height="34" Padding="16,0" Margin="10,0,0,0" />
                                 <local:MyButton x:Name="BtnOpenMods" Text="打开 Mod 目录" MinWidth="120" Height="34" Padding="16,0" Margin="10,0,0,0" />
                             </WrapPanel>

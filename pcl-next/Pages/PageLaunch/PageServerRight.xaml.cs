@@ -57,6 +57,7 @@ namespace PCL
             BtnOpenPlugins.Click += (_, _) => OpenFolder(_server?.Path + @"plugins\");
             BtnOpenMods.Click += (_, _) => OpenFolder(_server?.Path + @"mods\");
             BtnInstallPlugin.Click += (_, _) => InstallPlugin();
+            BtnFindPlugin.Click += (_, _) => FindPluginOnline();
 
             BtnRefreshLog.Click += (_, _) => RefreshLog();
             BtnClearLog.Click += (_, _) => TextLog.Clear();
@@ -326,12 +327,14 @@ namespace PCL
                     Margin = new Thickness(0, 4, 0, 4)
                 });
                 BtnInstallPlugin.IsEnabled = false;
+                BtnFindPlugin.IsEnabled = false;
                 BtnOpenPlugins.IsEnabled = false;
                 BtnOpenMods.IsEnabled = false;
                 return;
             }
 
             BtnInstallPlugin.IsEnabled = true;
+            BtnFindPlugin.IsEnabled = true;
             var useMods = kind is ServerCoreKind.Fabric or ServerCoreKind.Forge or ServerCoreKind.NeoForge;
             var pluginFolder = Path.Combine(server.Path, "plugins");
             var modFolder = Path.Combine(server.Path, "mods");
@@ -369,10 +372,21 @@ namespace PCL
                 var disabled = path.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase);
                 var fileName = Path.GetFileName(path);
                 var displayName = disabled ? fileName[..^".disabled".Length] : fileName;
+                var info = PluginJarReader.Read(path);
+                var title = string.IsNullOrWhiteSpace(info?.Name) ? displayName : info.Name;
+                var details = new List<string> { disabled ? "已停用" : "已启用" };
+                if (!string.IsNullOrWhiteSpace(info?.Version))
+                    details.Add("v" + info.Version);
+                if (!string.IsNullOrWhiteSpace(info?.Platform))
+                    details.Add(info.Platform);
+                details.Add(displayName);
+                details.Add(FormatBytes(new FileInfo(path).Length));
+                if (info is null)
+                    details.Add("未识别元信息");
                 var item = new MyListItem
                 {
-                    Title = displayName,
-                    Info = (disabled ? "已停用 · " : "已启用 · ") + FormatBytes(new FileInfo(path).Length),
+                    Title = title,
+                    Info = string.Join(" · ", details),
                     Height = 42d,
                     Type = MyListItem.CheckType.Clickable
                 };
@@ -398,6 +412,33 @@ namespace PCL
                 server.Metadata.CoreKind is ServerCoreKind.Fabric or ServerCoreKind.Forge or ServerCoreKind.NeoForge
                     ? "mods"
                     : "plugins");
+
+        /// <summary>
+        /// 打开资源下载页并把保存目标绑定到当前服务器：后端服务器去插件页，Mod 服务器去 Mod 页。
+        /// </summary>
+        private void FindPluginOnline()
+        {
+            var server = _server;
+            if (server is null)
+                return;
+            if (server.Metadata.CoreKind == ServerCoreKind.Vanilla)
+            {
+                ModMain.Hint("原版服务端不支持插件或 Mod。", ModMain.HintType.Red);
+                return;
+            }
+            var useMods = server.Metadata.CoreKind is ServerCoreKind.Fabric or ServerCoreKind.Forge or ServerCoreKind.NeoForge;
+            var folder = GetPluginFolder(server);
+            try { Directory.CreateDirectory(folder); } catch { }
+            // 详情页保存时先查 CachedFolder，把这个服务器的目录放进去就能直接装到它的目录里
+            PageDownloadResourceDetail.CachedFolder[useMods ? PCLCS.ResourceTypes.Mod : PCLCS.ResourceTypes.Plugin] = folder;
+            ModMain.FrmMain?.PageChange(
+                new FormMain.PageStackData { Page = FormMain.PageType.Download },
+                useMods ? FormMain.PageSubType.DownloadMod : FormMain.PageSubType.DownloadPlugin);
+            ModMain.Hint(useMods
+                ? $"在 Mod 页点「保存」会默认装到「{server.Name}」的 mods 文件夹，重启服务器后生效。"
+                : $"在插件页点「保存」会默认装到「{server.Name}」的 plugins 文件夹，重启服务器后生效。",
+                ModMain.HintType.Blue);
+        }
 
         private void InstallPlugin()
         {

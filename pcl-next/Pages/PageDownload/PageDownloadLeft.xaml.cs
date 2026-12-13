@@ -57,6 +57,8 @@ namespace PCL
         {
             if ((int)ID == -1)
                 ID = PageID;
+            else
+                PageID = ID; // 外部指定了子页（如从服务器页跳到插件页），同步记录，刷新与返回才有正确目标
             switch (ID)
             {
                 case FormMain.PageSubType.DownloadInstall:
