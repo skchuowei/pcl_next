@@ -28,6 +28,11 @@ public static class ResourceSearcher
         public string Tag { get; init; } = "";
         /// <summary>筛选 Mod 加载器类别。None 代表不筛选。对于 Modrinth 请求，支持多个枚举值。</summary>
         public ModLoaders ModLoaders { get; init; } = ModLoaders.None;
+        /// <summary>
+        /// 筛选插件平台。仅在 <see cref="Type"/> 含 <see cref="ResourceTypes.Plugin"/> 时生效：
+        /// Modrinth 映射为 categories facet，CurseForge 不支持平台字段（页面需自行提示）。
+        /// </summary>
+        public PluginPlatforms Platforms { get; init; } = PluginPlatforms.None;
         /// <summary>筛选 MC 版本。</summary>
         public string? GameVersion { get; init; }
         /// <summary>搜索的初始内容。</summary>
@@ -68,9 +73,11 @@ public static class ResourceSearcher
                 case ResourceTypes.DataPack: address += "&classId=6945"; break;
                 case ResourceTypes.Shader: address += "&classId=6552"; break;
                 case ResourceTypes.ResourcePack: address += "&classId=12"; break;
+                case ResourceTypes.Plugin: address += "&classId=5"; break; // Bukkit 插件
             }
             if (Tag != "") address += "&categoryId=" + Tag.BeforeFirst("/");
-            if (ModLoaders != ModLoaders.None && !ignoreModLoaderFilter)
+            // CurseForge 的 modLoaderType 不适用于 Bukkit 插件，插件请求不能带
+            if (ModLoaders != ModLoaders.None && !ignoreModLoaderFilter && !Type.HasFlagF(ResourceTypes.Plugin))
                 address += "&modLoaderType=" + ToCurseForgeModLoaderType(ModLoaders.FlagsOf().First());
             if (!string.IsNullOrEmpty(GameVersion)) address += "&gameVersion=" + GameVersion;
             if (!string.IsNullOrEmpty(searchText)) address += "&searchFilter=" + UrlEscape(searchText);
@@ -98,7 +105,16 @@ public static class ResourceSearcher
                 if (projectTypes.Count > 0) facets.Add("[" + string.Join(",", projectTypes) + "]");
             }
             if (!string.IsNullOrEmpty(Tag)) facets.Add($"[\"categories:'{Tag.AfterLast("/")}'\"]");
-            if (ModLoaders != ModLoaders.None && !ignoreModLoaderFilter)
+            // 插件平台：同一组内 OR，等价于「兼容其中任一平台」；CurseForge 不支持平台筛选
+            if (Type.HasFlagF(ResourceTypes.Plugin) && Platforms != PluginPlatforms.None)
+            {
+                var platformCategories = Platforms.ToModrinthCategories()
+                    .Select(category => $"\"categories:{category}\"")
+                    .ToList();
+                if (platformCategories.Count > 0) facets.Add("[" + string.Join(",", platformCategories) + "]");
+            }
+            // 插件没有 Forge/Fabric 加载器语义，不能带 categories:forge 之类的 facet
+            if (ModLoaders != ModLoaders.None && !ignoreModLoaderFilter && !Type.HasFlagF(ResourceTypes.Plugin))
                 facets.Add("[" + string.Join(",", ModLoaders.FlagsOf().Select(f => $"\"categories:{f.ToString().ToLowerInvariant()}\"")) + "]");
             if (!string.IsNullOrEmpty(GameVersion)) facets.Add($"[\"versions:'{GameVersion}'\"]");
             address += "&facets=[" + string.Join(",", facets) + "]";
@@ -110,11 +126,12 @@ public static class ResourceSearcher
             if (obj is not SearchRequest request) return false;
             return Type == request.Type && TargetResultCount == request.TargetResultCount &&
                    Tag == request.Tag && ModLoaders == request.ModLoaders && Sources == request.Sources &&
-                   GameVersion == request.GameVersion && SearchText == request.SearchText;
+                   GameVersion == request.GameVersion && SearchText == request.SearchText &&
+                   Platforms == request.Platforms;
         }
 
         public override int GetHashCode()
-            => (Type, Tag, ModLoaders, GameVersion, SearchText, Sources).GetHashCode();
+            => (Type, Tag, ModLoaders, GameVersion, SearchText, Sources, Platforms).GetHashCode();
     }
 
     /// <summary>

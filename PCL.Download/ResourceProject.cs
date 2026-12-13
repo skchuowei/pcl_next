@@ -171,7 +171,10 @@ public class ResourceProject
                 }
                 if (LogoUrl == "") LogoUrl = null;
                 //Type
-                if (Website.Contains("/mc-mods/", StringComparison.Ordinal) || Website.Contains("/mod/", StringComparison.Ordinal))
+                // Bukkit 插件的站点路径是 /bukkit-plugins/，必须先于 /mod/ 判定，否则会落到 DataPack
+                if (Website.Contains("/bukkit-plugins/", StringComparison.Ordinal))
+                    Types = ResourceTypes.Plugin;
+                else if (Website.Contains("/mc-mods/", StringComparison.Ordinal) || Website.Contains("/mod/", StringComparison.Ordinal))
                     Types = ResourceTypes.Mod;
                 else if (Website.Contains("/modpacks/", StringComparison.Ordinal))
                     Types = ResourceTypes.ModPack;
@@ -302,12 +305,26 @@ public class ResourceProject
                 UnsafeGameVersions = (data["game_versions"] ?? data["versions"]).AsArrayOrEmpty().Select(v => v.AsString() ?? "").Distinct().ToList();
                 Drops = UnsafeGameVersions.Select(McVersionUtil.VersionToDrop).Where(v => v != 209).Distinct().OrderByDescending(v => v).ToList();
                 //Type
-                switch (data["project_type"].AsString())
+                // Modrinth 把服务端插件也报成 project_type=mod，真正的类型在 all_project_types（新接口）
+                // 或 categories 的平台标签里；只认 project_type 会把 LuckPerms 这类插件当成普通 Mod。
+                var projectType = data["project_type"].AsString();
+                var allProjectTypes = data["all_project_types"].AsArrayOrEmpty()
+                    .Select(t => t?.AsString() ?? "").ToList();
+                var isPlugin = projectType == "plugin"
+                               || allProjectTypes.Contains("plugin")
+                               || HasPluginPlatformCategory(data);
+                switch (projectType)
                 {
                     case "modpack": Types = ResourceTypes.ModPack; break;
                     case "resourcepack": Types = ResourceTypes.ResourcePack; break;
                     case "shader": Types = ResourceTypes.Shader; break;
-                    default: Types = ResourceTypes.Mod; break; //Modrinth 将数据包标为 Mod，但 categories 字段里有 datapack
+                    case "plugin": Types = ResourceTypes.Plugin; break;
+                    default:
+                        // 同时支持 Mod 与插件的项目（如 LuckPerms）保留组合，Mod 页与插件页都能搜到
+                        if (!isPlugin) Types = ResourceTypes.Mod;
+                        else if (allProjectTypes.Count > 0 && !allProjectTypes.Contains("mod")) Types = ResourceTypes.Plugin;
+                        else Types = ResourceTypes.Mod | ResourceTypes.Plugin;
+                        break;
                 }
                 //Tags & ModLoaders
                 Tags = [];
@@ -460,6 +477,22 @@ public class ResourceProject
         {
             yield return new ResourceProject(project!);
         }
+    }
+
+    /// <summary>
+    /// Modrinth 项目是否带服务端插件平台标签（bukkit / paper / ...）。
+    /// 用于 <c>project_type</c> 恒为 mod、又没有 <c>all_project_types</c> 的旧接口回退。
+    /// </summary>
+    private static bool HasPluginPlatformCategory(JsonNode data)
+    {
+        foreach (var category in data["categories"].AsArrayOrEmpty())
+        {
+            if (category?.AsString() is not { } name) continue;
+            if (name is "bukkit" or "spigot" or "paper" or "purpur" or "folia" or "sponge"
+                or "bungeecord" or "waterfall" or "velocity")
+                return true;
+        }
+        return false;
     }
 
     /// <summary>

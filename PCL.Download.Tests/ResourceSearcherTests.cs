@@ -264,4 +264,91 @@ public class ResourceSearcherTests
             "未看到 Modrinth 的改写请求：\n" + diagnostics);
         Assert.DoesNotContain(_api.Requests, r => r.Url.Contains("中文测试"));
     }
+
+    // ---- 插件链路（P1）----
+
+    private const string CfLuckPerms = """
+    { "data": [ {
+        "id": 444, "slug": "luckperms", "name": "LuckPerms", "summary": "permissions",
+        "links": { "websiteUrl": "https://www.curseforge.com/minecraft/bukkit-plugins/luckperms/" },
+        "dateReleased": "2026-01-01T00:00:00Z", "downloadCount": 90000,
+        "logo": { "url": "https://e.com/l.png", "thumbnailUrl": "https://e.com/t.png" },
+        "latestFiles": [ { "id": 222, "gameId": 432, "displayName": "5", "fileDate": "2026-01-01T00:00:00Z", "releaseType": 1,
+          "downloadCount": 1, "fileName": "LuckPerms-5.jar", "fileLength": 1, "hashes": [ {"algo":1,"value":"bb"} ],
+          "downloadUrl": "https://edge.forgecdn.net/files/0/222/LuckPerms-5.jar", "gameVersions": [ "1.20.1", "Paper", "Spigot" ] } ],
+        "latestFilesIndexes": [], "categories": [ {"id": 1} ] } ],
+      "pagination": { "resultCount": 1, "totalCount": 1 } }
+    """;
+
+    [Fact]
+    public void GetCurseForgeAddress_Plugin使用classId5且不带加载器()
+    {
+        var req = new ResourceSearcher.SearchRequest(ResourceTypes.Plugin, new ResourceSearcher.SearchResult(), 40)
+        {
+            ModLoaders = ModLoaders.Forge, // 插件不该用加载器过滤
+            GameVersion = "1.20.1",
+        };
+        var url = req.GetCurseForgeAddress("", ignoreModLoaderFilter: false);
+        Assert.Contains("classId=5", url); // Bukkit 插件
+        Assert.DoesNotContain("modLoaderType", url);
+        Assert.Contains("gameVersion=1.20.1", url);
+    }
+
+    [Fact]
+    public void GetModrinthAddress_Plugin下发project_type与平台facet()
+    {
+        var req = new ResourceSearcher.SearchRequest(ResourceTypes.Plugin, new ResourceSearcher.SearchResult(), 40)
+        {
+            Platforms = PluginPlatforms.Paper | PluginPlatforms.Purpur,
+        };
+        var url = req.GetModrinthAddress("", ignoreModLoaderFilter: false);
+        Assert.Contains("project_type:plugin", url);
+        Assert.Contains("categories:paper", url);
+        Assert.Contains("categories:purpur", url);
+    }
+
+    [Fact]
+    public void GetModrinthAddress_插件请求忽略ModLoaders()
+    {
+        var req = new ResourceSearcher.SearchRequest(ResourceTypes.Plugin, new ResourceSearcher.SearchResult(), 40)
+        {
+            ModLoaders = ModLoaders.Fabric,
+            Platforms = PluginPlatforms.Paper,
+        };
+        var url = req.GetModrinthAddress("", ignoreModLoaderFilter: false);
+        Assert.DoesNotContain("categories:fabric", url);
+        Assert.Contains("categories:paper", url);
+    }
+
+    [Fact]
+    public void Search_插件项目被正确识别并保留()
+    {
+        // 修复前：CF 项目没有 /bukkit-plugins/ 判定 → 标成 DataPack → 被类型过滤丢弃，结果 0 条
+        _api.MapJson("api.curseforge.com/v1/mods/search", CfLuckPerms);
+        var storage = new ResourceSearcher.SearchResult();
+        var req = new ResourceSearcher.SearchRequest(ResourceTypes.Plugin, storage, 10)
+        {
+            Sources = ResourcePlatforms.CurseForge,
+            Platforms = PluginPlatforms.Paper,
+            GameVersion = "1.20.1",
+        };
+        ResourceSearcher.Search(req, _api);
+
+        Assert.Single(storage.Results);
+        Assert.Equal(ResourceTypes.Plugin, storage.Results[0].Types);
+        Assert.Contains(_api.Requests, r => r.Url.Contains("classId=5"));
+    }
+
+    [Fact]
+    public void PluginPlatforms_展开为Modrinth类别与核心推断()
+    {
+        Assert.Equal(["paper", "purpur"],
+            (PluginPlatforms.Paper | PluginPlatforms.Purpur).ToModrinthCategories());
+        Assert.Empty(PluginPlatforms.None.ToModrinthCategories());
+        Assert.Equal(
+            PluginPlatforms.Purpur | PluginPlatforms.Paper | PluginPlatforms.Spigot | PluginPlatforms.Bukkit,
+            PluginPlatformsExtensions.ForServerCore(Servers.ServerCoreKind.Purpur));
+        Assert.Equal(PluginPlatforms.None,
+            PluginPlatformsExtensions.ForServerCore(Servers.ServerCoreKind.Vanilla));
+    }
 }

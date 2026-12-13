@@ -94,6 +94,7 @@ public class ResourceProjectTests
     [InlineData("https://www.curseforge.com/minecraft/texture-packs/faithful", ResourceTypes.ResourcePack)]
     [InlineData("https://www.curseforge.com/minecraft/shaders/bsl", ResourceTypes.Shader)]
     [InlineData("https://www.curseforge.com/minecraft/worlds/map", ResourceTypes.DataPack)] //其余 → 数据包
+    [InlineData("https://www.curseforge.com/minecraft/bukkit-plugins/luckperms", ResourceTypes.Plugin)]
     public void 构造_CurseForge_网址映射类别(string website, ResourceTypes expected)
     {
         var json = """
@@ -152,6 +153,33 @@ public class ResourceProjectTests
         var p = Parse(json);
         Assert.Equal("AAbbCCDD", p.Id); //回退到 id
         Assert.Equal(new[] { "1.21.1", "1.21.2", "23w13a" }, p.UnsafeGameVersions); //回退到 versions
+    }
+
+    [Fact]
+    public void 构造_Modrinth_插件靠all_project_types识别()
+    {
+        // 真实接口：LuckPerms 这类项目的 project_type 仍是 "mod"，插件标记在 all_project_types
+        var json = MrProjectJson
+            .Replace("\"project_type\": \"mod\"",
+                "\"project_type\": \"mod\", \"all_project_types\": [\"mod\", \"plugin\"]")
+            .Replace("\"loaders\": [\"fabric\"]", "\"loaders\": [\"paper\", \"spigot\"]")
+            .Replace("\"categories\": [\"optimization\", \"fabric\", \"utility\"]",
+                "\"categories\": [\"management\", \"paper\"]");
+        var p = Parse(json);
+        Assert.Equal(ResourceTypes.Mod | ResourceTypes.Plugin, p.Types);
+        Assert.Equal("https://modrinth.com/mod/sodium", p.Website);
+        Assert.Equal(ModLoaders.None, p.ModLoaders); //插件平台不走 ModLoaders
+    }
+
+    [Fact]
+    public void 构造_Modrinth_纯插件项目只标Plugin()
+    {
+        var json = MrProjectJson
+            .Replace("\"project_type\": \"mod\"",
+                "\"project_type\": \"mod\", \"all_project_types\": [\"plugin\"]")
+            .Replace("\"categories\": [\"optimization\", \"fabric\", \"utility\"]",
+                "\"categories\": [\"management\", \"paper\"]");
+        Assert.Equal(ResourceTypes.Plugin, Parse(json).Types);
     }
 
     [Fact]
