@@ -27,6 +27,8 @@ namespace PCL
         private int _tabAnimationToken;
         private readonly Dictionary<string, PluginUpdateInfo> _pluginUpdates = new(StringComparer.OrdinalIgnoreCase);
         private bool _checkingPluginUpdates;
+        /// <summary>本次启动已提示过的故障类型，避免同一问题每行输出都弹一次。</summary>
+        private readonly HashSet<ServerIssueKind> _reportedIssues = [];
 
         public PageServerRight()
         {
@@ -827,6 +829,8 @@ namespace PCL
             }
 
             HintStart.Visibility = Visibility.Collapsed;
+            HintDiagnosis.Visibility = Visibility.Collapsed;
+            _reportedIssues.Clear();
             BtnStart.IsEnabled = false;
             try
             {
@@ -891,6 +895,33 @@ namespace PCL
         private void OnServerOutput(string line)
         {
             AppendConsole(line);
+            ReportDiagnosis(line);
+        }
+
+        /// <summary>
+        /// 逐行做故障诊断：命中常见启动失败特征时在「启动」页给出说明与建议，
+        /// 同一次启动里同类型故障只提示一次。
+        /// </summary>
+        private void ReportDiagnosis(string line)
+        {
+            var issue = ServerLogDiagnostics.DetectLine(line);
+            if (issue is null || !_reportedIssues.Add(issue.Kind)) return;
+
+            ShowDiagnosis(issue);
+            Logger.Warn($"[Server] 检测到故障（{issue.Kind}）：{issue.Title}");
+        }
+
+        private void ShowDiagnosis(ServerIssue issue)
+        {
+            var theme = issue.Kind is ServerIssueKind.EulaNotAccepted
+                ? MyHint.Themes.Yellow
+                : MyHint.Themes.Red;
+            ModBase.RunInUi(() =>
+            {
+                HintDiagnosis.Text = $"{issue.Title}：{issue.Suggestion}";
+                HintDiagnosis.Theme = theme;
+                HintDiagnosis.Visibility = Visibility.Visible;
+            });
         }
 
         private void ShowStartHint(string message, MyHint.Themes theme)
