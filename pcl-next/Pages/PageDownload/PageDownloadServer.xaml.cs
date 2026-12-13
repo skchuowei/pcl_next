@@ -45,6 +45,11 @@ namespace PCL
         private bool _versionsLoaded;
         private int _buildLoadToken;
 
+        // 下载阶段的进度桥：下载在后台跑，但界面已经跳到配置向导，
+        // 所以要把组合加载器的进度转发到那个页面上，否则用户看不到任何进度。
+        private System.Threading.CancellationTokenSource? _progressBridge;
+        private volatile string? _installPhaseText;
+
         // 当前选择：Minecraft 版本 / 核心 / 构建（Vanilla 没有构建，_selectedBuild 为 null）。
         private string? _selectedVersion;
         private ServerCoreKind _selectedCore = ServerCoreKind.Vanilla;
@@ -114,8 +119,47 @@ namespace PCL
                 {
                     var java = ResolveInstallerJava(plan.Choice.MinecraftVersion);
                     Logger.Info($"运行 {plan.Choice.Kind} 服务端安装器：{java} {plan.Installer.InstallerFileName} --installServer");
-                    var installed = ForgelikeServerInstaller.Install(java, target, plan.Installer,
-                        line => Logger.Info("[服务端安装器] " + line));
+                    // 安装器要联网拉依赖，耗时与网络强相关（NeoForge 首次常见 1–3 分钟）。
+                    // 期间没有任何可量化的进度回调，这里平滑推进百分比并换掉提示文案，
+                    // 否则用户只会看到百分比卡死、以为程序挂了。
+                    ModBase.RunInUi(() => Load.Text = "准备安装器依赖");
+                    _installPhaseText = "正在下载服务端安装器依赖";
+                    using var pulseCts = new System.Threading.CancellationTokenSource();
+                    var pulse = new System.Threading.Thread(() =>
+                    {
+                        // 预下载依赖阶段有真实进度（见下面的回调）；进入安装器进程后没有可量化进度，
+                        // 这里只在那之后缓慢逼近 96%，避免进度条看起来卡死。
+                        while (!pulseCts.Token.WaitHandle.WaitOne(800))
+                        {
+                            var current = task.Progress;
+                            if (current < 0.78d) continue;
+                            task.Progress = Math.Min(0.96d, current + (0.96d - current) * 0.05d + 0.002d);
+                        }
+                    })
+                    { IsBackground = true };
+                    pulse.Start();
+                    ServerInstallResult installed;
+                    try
+                    {
+                        installed = ForgelikeServerInstaller.Install(java, target, plan.Installer,
+                            line => Logger.Info("[服务端安装器] " + line),
+                            (done, total, name) =>
+                            {
+                                var safeTotal = Math.Max(1, total);
+                                task.Progress = 0.02d + 0.75d * done / safeTotal;
+                                _installPhaseText = done >= safeTotal
+                                    ? "正在运行服务端安装器（可能需要 1–3 分钟）"
+                                    : $"正在下载安装器依赖 {done}/{safeTotal}";
+                                ModBase.RunInUi(() => Load.Text = $"下载安装器依赖 {done}/{safeTotal}");
+                                Logger.Info($"[服务端安装器] 依赖 {done}/{safeTotal}：{name}");
+                            });
+                    }
+                    finally
+                    {
+                        pulseCts.Cancel();
+                        task.Progress = 1d;
+                        ModBase.RunInUi(() => Load.Text = "正在准备服务端");
+                    }
                     jarName = installed.JarName;
                     Logger.Info($"服务端安装器完成，启动入口：{jarName}");
                 }
@@ -149,7 +193,9 @@ namespace PCL
                 ModServerMetadata.Save(target, metadata);
                 task.Output = target;
             })
-            { ProgressWeight = 0.5d };
+            // 安装器运行时间与网络强相关，权重按「预计秒数」给足，
+            // 否则整体进度会停在个位数百分比，看起来像卡死。
+            { ProgressWeight = 90d };
 
             _installCombo = new ModLoader.LoaderCombo<string>("安装服务端", [resolveTask, prepareTask, _downloadLoader, finishTask]);
             PageLoaderInit(Load, PanLoad, PanBack, null, _installCombo, OnInstallFinished, AutoRun: false);
@@ -566,77 +612,79 @@ namespace PCL
             if (string.IsNullOrEmpty(version))
                 return;
 
-            var work = Task.Run(() =>
+            // 5 个核心各自独立请求：并行发起、谁先回来谁先填。
+            // 之前是在一个 Task 里 for 循环串行请求，5 次网络往返（每次最多等 30s）叠加，
+            // 任一个慢就整排一直挂着「正在加载」；现在总耗时约等于最慢的那一个。
+            var pending = 0;
+            var collected = new Dictionary<ServerCoreKind, IReadOnlyList<ServerCoreVersionOption>>();
+            foreach (var kind in CoreKinds)
             {
-                var result = new Dictionary<ServerCoreKind, List<ServerCoreVersionOption>>();
-                foreach (var kind in CoreKinds)
-                {
-                    if (kind == ServerCoreKind.Vanilla) continue;
-                    try
+                if (kind == ServerCoreKind.Vanilla) continue;
+                pending++;
+                var current = kind;
+                Task.Run(() => _catalog.GetBuilds(current, version))
+                    .ContinueWith(task => ModBase.RunInUi(() =>
                     {
-                        result[kind] = _catalog.GetBuilds(kind, version).ToList();
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger.Warn(ex, $"获取 {kind} 服务端版本列表失败");
-                        result[kind] = new List<ServerCoreVersionOption>();
-                    }
-                }
-                return result;
-            });
-            work.ContinueWith(task => ModBase.RunInUi(() =>
+                        if (token != _buildLoadToken) return; // 版本已经换了，丢弃这批结果
+                        if (task.IsFaulted)
+                            Logger.Warn(task.Exception, $"获取 {current} 服务端版本列表失败");
+                        var options = task.IsFaulted || task.IsCanceled
+                            ? new List<ServerCoreVersionOption>()
+                            : task.Result;
+                        collected[current] = options;
+                        ApplyCoreBuilds(current, options);
+                        if (--pending == 0)
+                            SettleCoreSelection(collected);
+                    }));
+            }
+        }
+
+        /// <summary>把某个核心的构建列表填进它的卡片，并单独刷新这张卡片的状态。</summary>
+        private void ApplyCoreBuilds(ServerCoreKind kind, IReadOnlyList<ServerCoreVersionOption> options)
+        {
+            var panel = PanelFor(kind);
+            if (panel is null) return;
+            panel.Children.Clear();
+            if (options.Count == 0)
             {
-                if (token != _buildLoadToken) return;
-
-                // 任何一个核心加载失败都不影响其他核心，失败的那个按「不兼容」灰掉
-                var result = task.IsFaulted
-                    ? new Dictionary<ServerCoreKind, List<ServerCoreVersionOption>>()
-                    : task.Result;
-
-                foreach (var kind in CoreKinds)
-                {
-                    if (kind == ServerCoreKind.Vanilla) continue;
-                    var panel = PanelFor(kind);
-                    if (panel is null) continue;
-                    panel.Children.Clear();
-                    var options = result.GetValueOrDefault(kind) ?? new List<ServerCoreVersionOption>();
-                    if (options.Count == 0)
-                    {
-                        // 官网没有这个 MC 版本的构建 → 与当前版本不兼容，变灰
-                        _coreStates[kind] = CoreCardState.Incompatible;
-                        panel.Children.Add(BuildPlaceholder($"当前版本没有可用的 {kind} 服务端"));
-                        continue;
-                    }
-                    _coreStates[kind] = CoreCardState.Ready;
-                    var defaultOption = options.FirstOrDefault(o => o.IsDefault) ?? options[0];
-                    // 最新 / 推荐置顶，与 NeoForge 卡片一致
-                    panel.Children.Add(BuildVersionItem(kind, defaultOption, "最新 · 推荐"));
-                    panel.Children.Add(new TextBlock
-                    {
-                        Text = "全部版本 (" + options.Count + ")",
-                        HorizontalAlignment = HorizontalAlignment.Left,
-                        Margin = new Thickness(6, 13, 0, 4),
-                        Opacity = 0.7,
-                        FontSize = 12
-                    });
-                    foreach (var option in options)
-                        panel.Children.Add(BuildVersionItem(kind, option, option.IsDefault ? "推荐" : ""));
-                }
-
-                // 已选核心如果变成不兼容，自动回落到原版；否则保留用户的选择
-                if (_coreStates.GetValueOrDefault(_selectedCore, CoreCardState.Ready) != CoreCardState.Ready)
-                {
-                    _selectedCore = ServerCoreKind.Vanilla;
-                    _selectedBuild = null;
-                }
-                else if (_selectedCore != ServerCoreKind.Vanilla &&
-                         string.IsNullOrEmpty(_selectedBuild) &&
-                         result.GetValueOrDefault(_selectedCore) is { Count: > 0 } current)
-                {
-                    _selectedBuild = (current.FirstOrDefault(o => o.IsDefault) ?? current[0]).Id;
-                }
+                // 官网没有这个 MC 版本的构建 → 与当前版本不兼容，变灰
+                _coreStates[kind] = CoreCardState.Incompatible;
+                panel.Children.Add(BuildPlaceholder($"当前版本没有可用的 {kind} 服务端"));
                 RefreshCoreCards();
-            }));
+                return;
+            }
+            _coreStates[kind] = CoreCardState.Ready;
+            var defaultOption = options.FirstOrDefault(o => o.IsDefault) ?? options[0];
+            // 最新 / 推荐置顶，与 NeoForge 卡片一致
+            panel.Children.Add(BuildVersionItem(kind, defaultOption, "最新 · 推荐"));
+            panel.Children.Add(new TextBlock
+            {
+                Text = "全部版本 (" + options.Count + ")",
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(6, 13, 0, 4),
+                Opacity = 0.7,
+                FontSize = 12
+            });
+            foreach (var option in options)
+                panel.Children.Add(BuildVersionItem(kind, option, option.IsDefault ? "推荐" : ""));
+            RefreshCoreCards();
+        }
+
+        /// <summary>全部核心都回来后再校正选择：选中的核心不兼容就回落原版，没选构建就补默认构建。</summary>
+        private void SettleCoreSelection(Dictionary<ServerCoreKind, IReadOnlyList<ServerCoreVersionOption>> result)
+        {
+            if (_coreStates.GetValueOrDefault(_selectedCore, CoreCardState.Ready) != CoreCardState.Ready)
+            {
+                _selectedCore = ServerCoreKind.Vanilla;
+                _selectedBuild = null;
+            }
+            else if (_selectedCore != ServerCoreKind.Vanilla &&
+                     string.IsNullOrEmpty(_selectedBuild) &&
+                     result.GetValueOrDefault(_selectedCore) is { Count: > 0 } current)
+            {
+                _selectedBuild = (current.FirstOrDefault(o => o.IsDefault) ?? current[0]).Id;
+            }
+            RefreshCoreCards();
         }
 
         private MyListItem BuildVersionItem(ServerCoreKind kind, ServerCoreVersionOption option, string info)
@@ -695,6 +743,7 @@ namespace PCL
             _pendingTarget = PathUtils.AddSlashSuffix(target);
             _pendingPlan = null;
             HintStatus.Visibility = Visibility.Collapsed;
+            _installPhaseText = null;
 
             try
             {
@@ -705,6 +754,7 @@ namespace PCL
                 // 必须强制重启：LoaderCombo 不会重启已 Finished 的 LoaderDownload，
                 // 复用同一页面连续下载第二个服务器时会直接跳过文件下载。
                 _installCombo.Start(_pendingTarget, IsForceRestart: true);
+                StartProgressBridge();
                 OpenSetupWizard(_pendingTarget);
             }
             catch (Exception ex)
@@ -712,6 +762,38 @@ namespace PCL
                 Logger.Error(ex, "启动服务端下载失败");
                 ModMain.Hint("启动下载失败：" + ex.Message, ModMain.HintType.Red);
             }
+        }
+
+        /// <summary>
+        /// 后台轮询组合加载器进度，转发到配置向导页的状态条上。
+        /// 下载开始时页面已经切到配置向导，服务端页里的进度条用户看不到，
+        /// 所以这里必须把百分比推到那个正在显示的页面上。
+        /// </summary>
+        private void StartProgressBridge()
+        {
+            _progressBridge?.Cancel();
+            var cts = new System.Threading.CancellationTokenSource();
+            _progressBridge = cts;
+            var thread = new System.Threading.Thread(() =>
+            {
+                while (!cts.Token.WaitHandle.WaitOne(400))
+                {
+                    var setup = ModMain.FrmServerSetup;
+                    if (setup is null) continue;
+                    if (_installCombo.State != ModBase.LoadState.Loading) continue;
+                    var active = _installCombo.Loaders.FirstOrDefault(l => l.State == ModBase.LoadState.Loading);
+                    var text = active?.Name switch
+                    {
+                        "解析服务端信息" or "准备下载列表" => "正在准备下载列表",
+                        "下载服务端文件" => "正在下载服务端文件",
+                        "写入服务器配置" => _installPhaseText ?? "正在写入服务器配置",
+                        _ => _installPhaseText ?? "正在安装服务端"
+                    };
+                    setup.OnDownloadProgress(_installCombo.Progress, text);
+                }
+            })
+            { IsBackground = true };
+            thread.Start();
         }
 
         /// <summary>开始下载后立即进入配置向导（下载在后台继续）。</summary>

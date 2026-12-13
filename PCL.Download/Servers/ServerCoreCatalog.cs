@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json.Nodes;
 
@@ -17,6 +18,12 @@ public sealed class ServerCoreCatalog
     private readonly McVersionManifestClient _manifestClient;
     private readonly LoaderListClient _loaderList;
     private McVersionManifest? _manifest;
+
+    // 构建列表缓存：同一个（核心, MC 版本）只向官网请求一次。
+    // 服务端页每次进入加载器步骤都会对 5 个核心各发一次请求，不缓存的话来回切版本要反复等网络；
+    // 空结果同样缓存（表示该版本确实没有这个核心），避免失败/不兼容的情况每次重试再等一次超时。
+    // 用静态字段：页面实例会随导航重建，实例级缓存活不过一次页面切换。
+    private static readonly ConcurrentDictionary<(ServerCoreKind Kind, string Version), IReadOnlyList<ServerCoreVersionOption>> BuildCache = new();
 
     public ServerCoreCatalog(IResourceApi? api = null, McVersionSourceMode manifestMode = McVersionSourceMode.OfficialFirst)
     {
@@ -39,7 +46,13 @@ public sealed class ServerCoreCatalog
     /// <summary>指定核心在某个 MC 版本下的构建 / 加载器版本。</summary>
     public IReadOnlyList<ServerCoreVersionOption> GetBuilds(ServerCoreKind kind, string minecraftVersion)
     {
-        return kind switch
+        if (string.IsNullOrEmpty(minecraftVersion))
+            return [];
+        var key = (kind, minecraftVersion);
+        if (BuildCache.TryGetValue(key, out var cached))
+            return cached;
+        // 失败会以异常抛出，不进缓存，下次仍可重试
+        var result = kind switch
         {
             ServerCoreKind.Paper => GetPaperLikeBuilds("paper", minecraftVersion),
             ServerCoreKind.Folia => GetPaperLikeBuilds("folia", minecraftVersion),
@@ -50,6 +63,8 @@ public sealed class ServerCoreCatalog
             ServerCoreKind.NeoForge => GetNeoForgeVersions(minecraftVersion),
             _ => throw new ServerCoreException($"{kind} 服务端尚未接入下载")
         };
+        BuildCache[key] = result;
+        return result;
     }
 
     /// <summary>解析下载计划；只做元数据请求，不下载文件。</summary>
@@ -320,7 +335,13 @@ public sealed class ServerCoreCatalog
             TargetDirectory = targetDirectory,
             JarName = ServerLayout.DefaultJarName, // 占位：安装完成后由产物探测替换
             NeedsInstaller = true,
-            Installer = new ServerInstallerSpec { InstallerFileName = installerFileName },
+            Installer = new ServerInstallerSpec
+            {
+                InstallerFileName = installerFileName,
+                // NeoForge 的 maven（maven.neoforged.net）国内基本连不通，默认走 BMCLAPI 镜像；
+                // 镜像缺文件时安装器会回退官方源重试一次（见 ForgelikeServerInstaller）。
+                MirrorUrl = choice.Kind == ServerCoreKind.NeoForge ? "https://bmclapi2.bangbang93.com/maven" : null
+            },
             Files =
             [
                 new ServerCoreFile

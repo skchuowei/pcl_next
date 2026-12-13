@@ -104,6 +104,22 @@ namespace PCL
                 TextWorldPath.Text = folder;
         }
 
+        /// <summary>
+        /// 下载期间由下载页轮询回调：把真实进度写到状态条上。
+        /// 下载是在后台跑的，但用户此刻看到的是本页，所以进度必须显示在这里，
+        /// 只靠服务端页里的加载器进度条，用户根本看不到。
+        /// </summary>
+        public void OnDownloadProgress(double progress, string text)
+        {
+            if (_server is not null) return; // 已完成，别再覆盖完成文案
+            var percent = Math.Round(Math.Clamp(progress, 0d, 1d) * 100d);
+            ModBase.RunInUi(() =>
+            {
+                if (_server is not null) return;
+                LabDownloadStatus.Text = $"{text} · 已完成 {percent:0}%";
+            });
+        }
+
         /// <summary>下载完成后由下载页回调，此时元数据已落盘，可绑定真实服务器。</summary>
         public void OnDownloadFinished(ModServer server)
         {

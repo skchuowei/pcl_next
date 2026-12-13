@@ -106,6 +106,12 @@ public sealed record ServerInstallerSpec
 
     /// <summary>安装器最长执行时间。</summary>
     public int TimeoutSeconds { get; init; } = 900;
+
+    /// <summary>
+    /// 可选的 Maven 镜像（installer 的 <c>--mirror</c>）。NeoForge 官方 maven 在国内常连不上，
+    /// 这里指向 BMCLAPI 镜像；镜像失败时安装器会自动退回官方源再试一次。
+    /// </summary>
+    public string? MirrorUrl { get; init; }
 }
 
 /// <summary>安装器跑完后的产物探测结果。</summary>

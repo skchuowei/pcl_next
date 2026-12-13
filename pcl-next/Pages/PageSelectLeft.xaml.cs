@@ -837,10 +837,17 @@ namespace PCL
             if (sender.Tag is not ModMinecraft.McFolder folder)
                 return;
             // 更换
+            // 从「服务器」分组切回游戏文件夹时，右侧可能还停在服务器卡上。此时 McFolderSelected
+            // 与上次扫描的文件夹相同、文件夹时间戳也没变，RunOnUpdated 会直接 return false 不重跑，
+            // 右侧卡片就不会重建（看起来像「点了文件夹没反应、也没动画」）。因此在离开服务器浏览
+            // 状态时强制重扫一次，让 McInstanceListUI 重新生成卡片（含卡片高度展开动画）。
+            bool leavingServerBrowsing = ModServerRegistry.BrowsingRoot is not null;
             ModServerRegistry.BrowsingRoot = null;
             ModMinecraft.McFolderSelected = folder.Location;
             ModMinecraft.McFolderListLoader.Start(IsForceRestart: true);
-            ModLoader.LoaderFolderRun(ModMinecraft.McInstanceListLoader, ModMinecraft.McFolderSelected, ModLoader.LoaderFolderRunType.RunOnUpdated, MaxDepth: 1, ExtraPath: @"versions\"); // 刷新版本列表
+            ModLoader.LoaderFolderRun(ModMinecraft.McInstanceListLoader, ModMinecraft.McFolderSelected,
+                leavingServerBrowsing ? ModLoader.LoaderFolderRunType.ForceRun : ModLoader.LoaderFolderRunType.RunOnUpdated,
+                MaxDepth: 1, ExtraPath: @"versions\"); // 刷新版本列表
         }
 
     }
