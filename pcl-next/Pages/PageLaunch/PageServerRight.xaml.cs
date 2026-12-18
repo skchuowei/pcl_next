@@ -81,6 +81,7 @@ namespace PCL
             ModServerRuntime.StateChanged += () => ModBase.RunInUi(() =>
             {
                 UpdateStatus();
+                RefreshOverview();
                 if (_selectedTab == 5) RefreshLog();
             });
             ModServerRegistry.SelectionChanged += () => ModBase.RunInUi(RefreshAll);
@@ -228,8 +229,11 @@ namespace PCL
             BtnInitialize.Text = !metadata.Initialized
                 ? "初始化服务器"
                 : metadata.EulaAccepted ? "重新初始化服务器" : "重新初始化（需同意 EULA）";
-            LabServerInfo.Text = $"{_server.CoreDisplay} · 端口 {_server.Port} · 内存 {metadata.MemoryMinMb}-{metadata.MemoryMaxMb} MB";
+            LabServerInfo.Text = (metadata.Initialized ? "已初始化" : "未初始化")
+                + (metadata.EulaAccepted ? " · 已同意 EULA" : " · 未同意 EULA")
+                + $" · 创建于 {metadata.CreatedAt.LocalDateTime:yyyy-MM-dd}";
 
+            RefreshOverview();
             RefreshWorld();
             UpdateRuntimeLabels();
             RefreshPlugins();
@@ -287,6 +291,40 @@ namespace PCL
             LabLastStart.Text = metadata.LastStartedAt?.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss") ?? "从未启动";
             LabLastStop.Text = metadata.LastStoppedAt?.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss") ?? "—";
             if (running) LabRunTime.Text = FormatDuration(session);
+        }
+
+        /// <summary>
+        /// 「启动」页顶部的服务器概览：核心、端口、Java、内存、世界、插件/Mod 数量、
+        /// 最近启动与累计运行、服务器目录。信息全部来自 .pcl-server.json 与目录扫描。
+        /// </summary>
+        private void RefreshOverview()
+        {
+            var server = _server;
+            if (server is null) return;
+            var metadata = server.Metadata;
+
+            LabOvCore.Text = server.CoreDisplay;
+            LabOvPort.Text = server.Port.ToString();
+            if (metadata.JavaMajor > 0)
+                LabOvJava.Text = $"Java {metadata.JavaMajor}" + (string.IsNullOrEmpty(metadata.JavaPath) ? "（系统默认）" : "");
+            else
+                LabOvJava.Text = string.IsNullOrEmpty(metadata.JavaPath) ? "尚未指定（跟随系统）" : "已指定（版本未知）";
+            LabOvJava.ToolTip = string.IsNullOrEmpty(metadata.JavaPath) ? null : metadata.JavaPath;
+
+            LabOvMemory.Text = $"{metadata.MemoryMinMb} - {metadata.MemoryMaxMb} MB";
+            LabOvWorld.Text = server.WorldName;
+
+            var plugins = CountJars(Path.Combine(server.Path, "plugins"));
+            var mods = CountJars(Path.Combine(server.Path, "mods"));
+            LabOvPlugins.Text = $"plugins {plugins} · mods {mods}";
+
+            var lastStart = metadata.LastStartedAt?.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss") ?? "从未启动";
+            if (metadata.LaunchCount > 0)
+                lastStart += $" · 累计 {FormatDuration(TimeSpan.FromSeconds(metadata.TotalRuntimeSeconds))} · 共 {metadata.LaunchCount} 次";
+            LabOvLastStart.Text = lastStart;
+
+            LabOvDir.Text = server.Path;
+            LabOvDir.ToolTip = server.Path;
         }
 
         private void RefreshWorld()

@@ -12,6 +12,48 @@
 
                 <!-- 启动服务器 -->
                 <StackPanel x:Name="PanStart">
+                    <local:MyCard Title="服务器概览" Margin="0,0,0,15">
+                        <Grid Margin="25,30,25,18" IsSharedSizeScope="True">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="OverviewLabel" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="OverviewLabel2" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="26" />
+                                <RowDefinition Height="26" />
+                                <RowDefinition Height="26" />
+                                <RowDefinition Height="26" />
+                                <RowDefinition Height="26" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Text="核心" Margin="0,0,20,0" VerticalAlignment="Center" Opacity="0.6" />
+                            <TextBlock x:Name="LabOvCore" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+
+                            <TextBlock Text="端口" Grid.Column="2" Margin="20,0,20,0" VerticalAlignment="Center" Opacity="0.6" />
+                            <TextBlock x:Name="LabOvPort" Grid.Column="3" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+
+                            <TextBlock Text="Java" Grid.Row="1" Margin="0,0,20,0" VerticalAlignment="Center" Opacity="0.6" />
+                            <TextBlock x:Name="LabOvJava" Grid.Row="1" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+
+                            <TextBlock Text="内存" Grid.Row="1" Grid.Column="2" Margin="20,0,20,0" VerticalAlignment="Center" Opacity="0.6" />
+                            <TextBlock x:Name="LabOvMemory" Grid.Row="1" Grid.Column="3" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+
+                            <TextBlock Text="世界" Grid.Row="2" Margin="0,0,20,0" VerticalAlignment="Center" Opacity="0.6" />
+                            <TextBlock x:Name="LabOvWorld" Grid.Row="2" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+
+                            <TextBlock Text="插件 / Mod" Grid.Row="2" Grid.Column="2" Margin="20,0,20,0" VerticalAlignment="Center" Opacity="0.6" />
+                            <TextBlock x:Name="LabOvPlugins" Grid.Row="2" Grid.Column="3" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+
+                            <TextBlock Text="最近启动" Grid.Row="3" Margin="0,0,20,0" VerticalAlignment="Center" Opacity="0.6" />
+                            <TextBlock x:Name="LabOvLastStart" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="3" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+
+                            <TextBlock Text="目录" Grid.Row="4" Margin="0,0,20,0" VerticalAlignment="Center" Opacity="0.6" />
+                            <TextBlock x:Name="LabOvDir" Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="3" VerticalAlignment="Center" Opacity="0.75" FontSize="12" TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                    </local:MyCard>
+
                     <local:MyCard Title="服务器状态" Margin="0,0,0,15">
                         <StackPanel Margin="25,30,25,18">
                             <Grid>
