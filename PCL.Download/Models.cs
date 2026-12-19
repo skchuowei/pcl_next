@@ -331,6 +331,15 @@ public sealed class DownloadOptions
     public int MaxChunksPerFile { get; init; } = 12;
 
     /// <summary>
+    /// 公益镜像主机关键字：命中的源**每个文件只允许一条连接**，既不参与分块并行、也不作为对冲的第二条连接。
+    /// <para/>BMCLAPI 是免费公益服务，按请求频率/并发限速，单文件切十几个分块压过去极易 429；
+    /// 实测单连接即可跑到 4.5～8 MB/s，分块带不来收益只会增加对方压力，因此代码级关掉它的多线程下载。
+    /// 该源仍可正常下载（作单线程整文件下载与备用源），只是不再并发。
+    /// 为空表示不限制。
+    /// </summary>
+    public IReadOnlyList<string> SingleConnectionHostKeywords { get; init; } = ["bmclapi"];
+
+    /// <summary>
     /// 多源并行：同一文件的不同分块可以分配给不同下载源同时下载。
     /// <para/>关闭后回到旧行为（首包竞速赢家独占追加分块）。默认开启。
     /// </para>

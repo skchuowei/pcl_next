@@ -944,6 +944,37 @@ public class DownloadEngineTests
             $"竞速赢家未独占追加分块：winner={fastSecond.Requests.Count}，loser={slowFirst.Requests.Count}");
     }
 
+    /// <summary>
+    /// 公益镜像（BMCLAPI）：代码级关闭多线程——同一文件只允许一条连接，既不切追加分块、也不做第二条对冲连接。
+    /// 对方是免费公益服务，单连接已有 4.5～8 MB/s，多线程只会换来 429。
+    /// </summary>
+    [Fact]
+    public async Task MirrorSingleConnectionHost_OneRequestPerFile()
+    {
+        var data = RandomBytes(4 * 1024 * 1024);
+        // 路径含 bmclapi 即命中 SingleConnectionHostKeywords（默认 ["bmclapi"]）
+        using var mirror = new FakeFileServer { Data = data, UrlPath = "/bmclapi/file.bin", DelayMsPerChunk = 2 };
+        var target = TempPath("mirror-single-conn.bin");
+        var options = new DownloadOptions
+        {
+            MaxConcurrentChunks = 8,
+            MaxChunksPerHost = 4,
+            MaxChunksPerHostUnrestricted = 8,
+            MaxChunksPerFile = 8,
+            SpeedLimitLow = 1L << 30,
+            HedgeDelayMilliseconds = 0,
+            MultiSourceParallel = true,
+            MultiSourceMaxSources = 4,
+            TickMilliseconds = 20,
+        };
+
+        await new DownloadEngine().DownloadAsync(
+            [new DownloadFileRequest { Sources = [mirror.Url], LocalPath = target, Check = Sha1Rule(data) }], options);
+
+        Assert.Equal(data, await File.ReadAllBytesAsync(target));
+        Assert.Single(mirror.Requests);
+    }
+
     #endregion
 
     #endregion

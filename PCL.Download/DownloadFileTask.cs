@@ -283,6 +283,12 @@ internal sealed class FileTask
                 .ToList();
             if (candidates.Count == 0) return null;
 
+            // 公益镜像（BMCLAPI）不参与追加分块（2026-12-19，代码级关多线程）：
+            // 每文件只允许一条连接，已在跑的那条把整个文件拉完即可；切分块等于给对方加压。
+            // 因此这里直接把它从追加分块池里摘掉——全都摘空就返回 null，不再开新分块。
+            candidates = candidates.Where(s => !IsSingleConnectionHost(s, options)).ToList();
+            if (candidates.Count == 0) return null;
+
             // 小文件（≤32MB）粘住首包竞速赢家（2026-12-19）：
             // 这类文件本身只需几秒，多源并行省不下多少时间，却会把分块摊给竞速落败的源。
             // 真机 Forge 安装器（8.8MB，镜像 4.5MB/s、官方 maven 只有 16KB/s 的滴流）：
@@ -676,6 +682,15 @@ internal sealed class FileTask
                 // 区间自检：起点必须落在自己的区间内，绝不允许「起点在右端之后」的空区间分块
                 if (rangeEnd != Chunk.NoRangeEnd && start > rangeEnd) return null;
 
+                // 公益镜像（BMCLAPI）每文件只允许一条连接（2026-12-19，代码级关多线程）：
+                // 无论是首块、追加分块还是断点续传，都在这里统一把关。对方是免费公益服务，
+                // 单文件十几条连接只会换来 429；实测单连接就有 4.5～8 MB/s，分块没有收益。
+                // 已在跑的那条连接不动（断了会走续传），只是不再为同一文件开第二条。
+                if (IsSingleConnectionHost(source, options) &&
+                    Chunks.Any(c => !c.IsEnded && !c.Superseded && !ReferenceEquals(c, claimedBroken) &&
+                                    ReferenceEquals(c.Source, source)))
+                    return null;
+
                 // 连接发起限频（非阻塞）：未到间隔则本轮放弃，下个调度周期再试
                 if (!HostStartThrottle.TryReserve(source.Url, options)) return null;
 
@@ -928,19 +943,36 @@ internal sealed class FileTask
     /// <summary>
     /// 挑选对冲的第二个源：优先历史上赢过竞速、少输的源，其次优先已经送出过数据的源
     /// （2026-12-19：避免挑到另一个同样没出过数据的死源，白开一条连接）。
+    /// <para/>公益镜像（BMCLAPI）若已为本文件开着连接，则不再选它做对冲：对方每文件只该有一条连接。
     /// </summary>
-    private DownloadSource? PickHedgeCandidate(DownloadSource primary)
+    private DownloadSource? PickHedgeCandidate(DownloadSource primary, DownloadOptions options)
     {
         lock (ChunksLock)
         {
             return Sources
                 .Where(s => !s.IsFailed && !ReferenceEquals(s, primary))
+                .Where(s => !IsSingleConnectionHost(s, options) ||
+                            !Chunks.Any(c => !c.IsEnded && !c.Superseded && ReferenceEquals(c.Source, s)))
                 .OrderByDescending(s => Interlocked.Read(ref s.DeliveredBytes) > 0)
                 .ThenByDescending(s => s.HedgeWins)
                 .ThenBy(s => s.HedgeLosses)
                 .ThenBy(s => s.Id)
                 .FirstOrDefault();
         }
+    }
+
+    /// <summary>
+    /// 是否为「每文件只允许一条连接」的公益镜像主机（默认 BMCLAPI，见
+    /// <see cref="DownloadOptions.SingleConnectionHostKeywords"/>）。
+    /// <para/>这类源仍可正常下载，只是不走分块并行：免费公益服务扛不住单文件十几条连接，
+    /// 实测单连接就有 4.5～8 MB/s，多线程只会换来 429。
+    /// </summary>
+    private static bool IsSingleConnectionHost(DownloadSource source, DownloadOptions options)
+    {
+        var keys = options.SingleConnectionHostKeywords;
+        if (keys is null || keys.Count == 0) return false;
+        return keys.Any(k => !string.IsNullOrEmpty(k) &&
+                             source.Url.Contains(k, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -963,7 +995,7 @@ internal sealed class FileTask
             return attempt;
         }
 
-        var secondary = PickHedgeCandidate(primary);
+        var secondary = PickHedgeCandidate(primary, options);
         if (secondary is null) return await primaryTask.ConfigureAwait(false);
 
         options.Log?.Invoke(
