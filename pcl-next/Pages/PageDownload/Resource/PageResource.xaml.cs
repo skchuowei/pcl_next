@@ -202,6 +202,8 @@ namespace PCL
                 return;
             if (!ResourceSourceGate.CurseForgeAvailable || !IsCurseForgeRequested())
                 return;
+            if (Settings.Get<bool>("HintResourceSource"))
+                return;
             this.HintSource.Text = "CurseForge 不区分插件平台（Bukkit / Spigot / Paper / Velocity 等），结果里可能混有其它平台的插件；下载前请打开详情确认支持的平台。";
             this.HintSource.Visibility = Visibility.Visible;
         }
@@ -396,7 +398,7 @@ namespace PCL
                 else
                 {
                     this.HintSource.Text = ResourceSourceGate.DegradationNotice + Constants.vbCrLf + "第一次选择含 CurseForge 的来源时会引导你申请并保存 API Key（只需一次，之后自动读取）；也可在 设置 → 下载 → 社区资源 中随时配置。";
-                    this.HintSource.Visibility = Visibility.Visible;
+                    this.HintSource.Visibility = Settings.Get<bool>("HintResourceSource") ? Visibility.Collapsed : Visibility.Visible;
                 }
                 foreach (MyComboBoxItem Item in this.ComboSearchSource.Items)
                 {
