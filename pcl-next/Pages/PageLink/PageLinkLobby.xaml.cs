@@ -47,6 +47,10 @@ namespace PCL
         private long _readyAt;
         /// <summary>Ready 之后进度条最多再走多久（毫秒）就强制满格：终态不该继续「缓慢爬升」。</summary>
         private const long ReadySettleMilliseconds = 400;
+        /// <summary>满格后的停留节拍：先亮一下「已完成」，再切到大厅，否则切换动画会被同帧覆盖。</summary>
+        private readonly DispatcherTimer _finishTimer = new() { Interval = TimeSpan.FromMilliseconds(380) };
+        private bool _finishing;
+        private Brush? _barBrushDefault;
         /// <summary>当前可直接连接的游戏地址（成员是本机转发口，房主是直连地址）。</summary>
         private string _address = "";
         /// <summary>成员侧联机包下载 / 导入进行中，防止重复点击导致重复导入。</summary>
@@ -71,6 +75,14 @@ namespace PCL
             PageExit += () => _timer.Stop();
 
             _timer.Tick += (_, __) => Tick();
+            _barBrushDefault = RectLoadBar.Background;
+            _finishTimer.Tick += (_, __) =>
+            {
+                _finishTimer.Stop();
+                if (_loadingDone) return;
+                _loadingDone = true;
+                EnterLobby();
+            };
             PanLoadBar.SizeChanged += (_, __) => RefreshLoadBar();
 
             BtnLoadRetry.Click += (_, __) => BtnLoadRetry_Click();
@@ -198,8 +210,23 @@ namespace PCL
             }
             if (ready && _progress >= 100d)
             {
-                _loadingDone = true;
-                EnterLobby();
+                // 满格后先停一拍（进度条变绿、标题改成「已进入联机大厅」），
+                // 再由 _finishTimer 触发切页：没有这一拍，100% 与切换在同一帧完成，
+                // 用户只看到界面直接换版，等于没有动画。
+                if (!_finishing)
+                {
+                    _finishing = true;
+                    _readyAt = 0;
+                    RectLoadBar.Background = BrushOk;
+                    LabLoadTitle.Text = "已进入联机大厅";
+                    _finishTimer.Start();
+                }
+            }
+            else if (_finishing)
+            {
+                _finishing = false;
+                _finishTimer.Stop();
+                RectLoadBar.Background = _barBrushDefault;
             }
         }
 
@@ -216,39 +243,50 @@ namespace PCL
 
         private void EnterLobby()
         {
-            // 交叉过渡（2026-12-19）：加载卡淡出 + 大厅从下方 12px 滑入淡现。
-            // 旧实现是 PanLoading 瞬间 Collapsed、PanLobby 只有淡入，两帧之间直接换版，
-            // 观感上等于「没有切换动画」。
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            // 交叉过渡（2026-12-19 加强版）：加载卡上滑淡出 + 大厅自下方滑入、淡入并轻微放大。
+            // 之前只有 240ms 的淡入，且两页同色同位置，观感上等于没有动画；
+            // 位移（48px）+ 缩放（0.94→1）才是肉眼能立刻看出来的「换页」信号。
+            var easeOut = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var easeIn = new CubicEase { EasingMode = EasingMode.EaseIn };
+            var outDur = TimeSpan.FromMilliseconds(220);
+            var inDur = TimeSpan.FromMilliseconds(380);
 
-            var fadeOut = new DoubleAnimation(1d, 0d, TimeSpan.FromMilliseconds(150))
+            var outSlide = new TranslateTransform(0d, 0d);
+            PanLoading.RenderTransform = outSlide;
+            var fadeOut = new DoubleAnimation(1d, 0d, outDur)
             {
-                EasingFunction = ease,
+                EasingFunction = easeIn,
                 FillBehavior = FillBehavior.Stop,
             };
             fadeOut.Completed += (_, __) =>
             {
                 PanLoading.Visibility = Visibility.Collapsed;
                 PanLoading.Opacity = 1d;
+                PanLoading.RenderTransform = Transform.Identity;
             };
             PanLoading.BeginAnimation(OpacityProperty, fadeOut);
+            outSlide.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(0d, -28d, outDur) { EasingFunction = easeIn, FillBehavior = FillBehavior.Stop });
 
             PanLobby.Visibility = Visibility.Visible;
             PanLobby.Opacity = 0d;
-            var slide = new TranslateTransform(0d, 12d);
-            PanLobby.RenderTransform = slide;
+            PanLobby.RenderTransformOrigin = new Point(0.5d, 0.5d);
+            var scale = new ScaleTransform(0.94d, 0.94d);
+            var slide = new TranslateTransform(0d, 48d);
+            var group = new TransformGroup();
+            group.Children.Add(scale);
+            group.Children.Add(slide);
+            PanLobby.RenderTransform = group;
+
+            var begin = TimeSpan.FromMilliseconds(80);
             PanLobby.BeginAnimation(OpacityProperty,
-                new DoubleAnimation(0d, 1d, TimeSpan.FromMilliseconds(260))
-                {
-                    EasingFunction = ease,
-                    BeginTime = TimeSpan.FromMilliseconds(70),
-                });
+                new DoubleAnimation(0d, 1d, inDur) { EasingFunction = easeOut, BeginTime = begin });
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty,
+                new DoubleAnimation(0.94d, 1d, inDur) { EasingFunction = easeOut, BeginTime = begin });
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty,
+                new DoubleAnimation(0.94d, 1d, inDur) { EasingFunction = easeOut, BeginTime = begin });
             slide.BeginAnimation(TranslateTransform.YProperty,
-                new DoubleAnimation(12d, 0d, TimeSpan.FromMilliseconds(300))
-                {
-                    EasingFunction = ease,
-                    BeginTime = TimeSpan.FromMilliseconds(70),
-                });
+                new DoubleAnimation(48d, 0d, inDur) { EasingFunction = easeOut, BeginTime = begin });
 
             RefreshLobby();
             Logger.Info("联机：联机大厅已显示");
@@ -282,18 +320,56 @@ namespace PCL
             ModLinkSession.Stage stage = ModLinkSession.CurrentStage;
             if (stage == ModLinkSession.Stage.Ready && !_loadingDone)
             {
-                _loadingDone = true;
-                PanLoading.Visibility = Visibility.Collapsed;
-                PanLobby.Visibility = Visibility.Visible;
+                // 已经就绪时（典型场景：大厅早就建好了才点进这一页），把进度直接拉满，
+                // 交给 RefreshLoading 走「满格 → 停一拍 → 交叉过渡」这条统一通路。
+                // 以前这里直接 Collapsed/Visible 硬切面板，切换动画根本没机会播，
+                // 用户看到的就是「界面一下换版」，也就是「没有切换动画」。
+                _progress = 100d;
             }
             else if (stage != ModLinkSession.Stage.Ready && _loadingDone)
             {
                 _loadingDone = false;
-                PanLoading.Visibility = Visibility.Visible;
-                PanLobby.Visibility = Visibility.Collapsed;
+                BackToLoading();
             }
             RefreshLoading();
             RefreshLobby();
+        }
+
+        /// <summary>反方向过渡：<see cref="EnterLobby"/> 的反向版（联机被结束 / 重新加载时回到过渡页）。</summary>
+        private void BackToLoading()
+        {
+            var easeOut = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var easeIn = new CubicEase { EasingMode = EasingMode.EaseIn };
+
+            var lobbySlide = new TranslateTransform(0d, 0d);
+            PanLobby.RenderTransform = lobbySlide;
+            var fadeOut = new DoubleAnimation(1d, 0d, TimeSpan.FromMilliseconds(180))
+            {
+                EasingFunction = easeIn,
+                FillBehavior = FillBehavior.Stop,
+            };
+            fadeOut.Completed += (_, __) =>
+            {
+                PanLobby.Visibility = Visibility.Collapsed;
+                PanLobby.Opacity = 1d;
+                PanLobby.RenderTransform = Transform.Identity;
+            };
+            PanLobby.BeginAnimation(OpacityProperty, fadeOut);
+            lobbySlide.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(0d, 24d, TimeSpan.FromMilliseconds(180)) { EasingFunction = easeIn, FillBehavior = FillBehavior.Stop });
+
+            PanLoading.Visibility = Visibility.Visible;
+            PanLoading.Opacity = 0d;
+            var loadSlide = new TranslateTransform(0d, -24d);
+            PanLoading.RenderTransform = loadSlide;
+            PanLoading.BeginAnimation(OpacityProperty,
+                new DoubleAnimation(0d, 1d, TimeSpan.FromMilliseconds(260)) { EasingFunction = easeOut, BeginTime = TimeSpan.FromMilliseconds(60) });
+            loadSlide.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(-24d, 0d, TimeSpan.FromMilliseconds(280)) { EasingFunction = easeOut, BeginTime = TimeSpan.FromMilliseconds(60) });
+
+            _finishTimer.Stop();
+            _finishing = false;
+            RectLoadBar.Background = _barBrushDefault;
         }
 
         private void RefreshLobby()
