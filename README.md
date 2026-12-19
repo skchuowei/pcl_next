@@ -9,7 +9,7 @@
 [![Linux](https://img.shields.io/badge/Linux-net10.0-FCC624?style=flat&logo=linux&logoColor=black)](#)
 [![Android](https://img.shields.io/badge/Android-net10.0-3DDC84?style=flat&logo=android&logoColor=white)](#)
 [![Version](https://img.shields.io/badge/version-2.1010--1519-2E7CD7?style=flat)](#)
-[![Status](https://img.shields.io/badge/status-外测中-orange?style=flat)](#)
+[![Status](https://img.shields.io/badge/status-开发中-orange?style=flat)](#)
 [![License](https://img.shields.io/badge/license-PCL%20分发有限许可-red?style=flat)](#许可证)
 
 **标签**：`Minecraft` `启动器` `WPF` `.NET 10` `C#` `PCL2 fork` `联机` `Modrinth` `CurseForge` `EasyTier` `IPv6` `扩展系统` `Harmony` `多源下载` `跨平台`
