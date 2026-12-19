@@ -269,6 +269,10 @@ namespace PCL.Core.Link
                 .ConfigureAwait(false);
             string hostHostname = FindHostHostname(peerList, options.OverlayIp);
             int scaffoldPort = ParseHostScaffoldPort(hostHostname);
+            // 同为 CLI 协议建房（PCL.Cli / NextLink）的房主主机名是 pclcli-host-<端口>，
+            // 直接从主机名取端口，加入者就不用再显式传 --port。
+            if (state.ServicePort <= 0)
+                state.ServicePort = ParseCliHostServicePort(hostHostname);
             state.ScaffoldPort = scaffoldPort;
             if (scaffoldPort > 0)
             {
@@ -442,7 +446,9 @@ namespace PCL.Core.Link
             string fallback = "";
             foreach ((string ip, string hostname, _, _) in PclLinkEasyTier.DescribeRoomPeers(output))
             {
-                if (!hostname.StartsWith("pclnext-mc-server-", StringComparison.OrdinalIgnoreCase))
+                // GUI 房主：pclnext-mc-server-<协议端口>；CLI 房主（PCL.Cli / NextLink）：pclcli-host-<服务端口>
+                if (!hostname.StartsWith("pclnext-mc-server-", StringComparison.OrdinalIgnoreCase) &&
+                    !hostname.StartsWith("pclcli-host-", StringComparison.OrdinalIgnoreCase))
                     continue;
                 if (ip == overlayIp) return hostname;
                 fallback = hostname;
@@ -454,6 +460,16 @@ namespace PCL.Core.Link
         private static int ParseHostScaffoldPort(string hostname)
         {
             const string prefix = "pclnext-mc-server-";
+            if (!hostname.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return 0;
+            int port = int.TryParse(hostname[prefix.Length..], out int value) ? value : 0;
+            return port is > 0 and <= 65535 ? port : 0;
+        }
+
+        /// <summary>从 CLI 房主主机名 <c>pclcli-host-&lt;port&gt;</c> 里取服务器端口；不是这种主机名返回 0。</summary>
+        private static int ParseCliHostServicePort(string hostname)
+        {
+            const string prefix = "pclcli-host-";
             if (!hostname.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                 return 0;
             int port = int.TryParse(hostname[prefix.Length..], out int value) ? value : 0;

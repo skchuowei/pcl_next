@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "id": "official.nextlink",
+  "name": "NextLink 官方联机扩展",
+  "version": "1.0.0",
+  "sdk": "1.0",
+  "level": "L0",
+  "description": "官方独立联机应用 NextLink（基于 EasyTier）：加入 / 创建 Next 大厅，选择联机方式并查看功能完成度。",
+  "homepage": "https://github.com/skchuowei/pcl_next",
+  "license": "MIT",
+  "extensions": ["external.tool"],
+  "tools": [
+    {
+      "id": "nextlink-join",
+      "name": "NextLink · 加入大厅",
+      "path": "tools/nextlink-join.cmd",
+      "args": "",
+      "description": "输入邀请码加入 Next 大厅；就绪后给出 127.0.0.1 连接地址。"
+    },
+    {
+      "id": "nextlink-create",
+      "name": "NextLink · 创建大厅",
+      "path": "tools/nextlink-create.cmd",
+      "args": "",
+      "description": "创建 Next 大厅并生成邀请码（EasyTier 固定 overlay IP + 端口白名单）。"
+    },
+    {
+      "id": "nextlink-mode",
+      "name": "NextLink · 设置联机方式",
+      "path": "tools/nextlink-mode.cmd",
+      "args": "",
+      "description": "查看各联机方式与功能完成度，并设置默认联机方式。"
+    },
+    {
+      "id": "nextlink-status",
+      "name": "NextLink · 查看联机状态",
+      "path": "tools/nextlink-status.cmd",
+      "args": "",
+      "description": "显示当前联机会话、连接地址与远端节点数。"
+    },
+    {
+      "id": "nextlink-stop",
+      "name": "NextLink · 停止联机",
+      "path": "tools/nextlink-stop.cmd",
+      "args": "",
+      "description": "停止当前 NextLink 会话并清理状态。"
+    }
+  ]
+}

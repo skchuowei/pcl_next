@@ -293,6 +293,12 @@ namespace PCL.Core.Link
                 : new ProcessStartInfo("/bin/sh");
             info.UseShellExecute = false;
             info.CreateNoWindow = true;
+            // 不让子进程继承调用方的 stdout/stderr：否则调用方（启动器 / 脚本）用管道读命令输出时，
+            // 常驻的联机核心会一直占着管道写端，命令早已退出管道却等不到 EOF。
+            // 联机核心自己的输出由启动脚本重定向进日志文件，这里把子进程的管道读掉丢弃即可。
+            info.RedirectStandardInput = true;
+            info.RedirectStandardOutput = true;
+            info.RedirectStandardError = true;
             if (OperatingSystem.IsWindows())
             {
                 info.ArgumentList.Add("/c");
@@ -305,6 +311,11 @@ namespace PCL.Core.Link
 
             using Process process = new Process { StartInfo = info };
             process.Start();
+            try { process.StandardInput.Close(); } catch { /* 忽略 */ }
+            process.OutputDataReceived += static (_, _) => { };
+            process.ErrorDataReceived += static (_, _) => { };
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
             return new LinkProcess { Pid = process.Id, LogPath = logPath, LauncherPath = scriptPath };
         }
 
