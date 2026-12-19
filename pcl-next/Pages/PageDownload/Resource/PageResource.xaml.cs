@@ -320,7 +320,7 @@ namespace PCL
         private ResourceSearcher.SearchRequest LoaderInput()
         {
             var Request = new ResourceSearcher.SearchRequest(PageType, Storage, (Page + 1) * PAGE_SIZE);
-            string GameVersion = this.TextSearchVersion.Text == "全部 (也可自行输入)" ? (string)null : this.TextSearchVersion.Text.Contains(".") || this.TextSearchVersion.Text.Contains("w") ? this.TextSearchVersion.Text : (string)null;
+            string GameVersion = ResolveGameVersionFilter();
             string Notice = null;
             Request.SearchText = this.TextSearchName.Text;
             Request.GameVersion = GameVersion;
@@ -335,6 +335,49 @@ namespace PCL
             // 未配置 CurseForge Key 时裁掉该源，避免向 CurseForge 发必然 403 的请求
             Request.Sources = ResourceSourceGate.ResolveSources((ResourcePlatforms)Math.Round(ModBase.Val(((dynamic)this.ComboSearchSource.SelectedItem).Tag)), ref Notice);
             return Request;
+        }
+
+        /// <summary>
+    /// 从版本筛选框取出规范化后的版本号；留空或选了「全部」时返回 Nothing（不筛选）。
+    /// </summary>
+        private string ResolveGameVersionFilter()
+        {
+            string RawVersion = (this.TextSearchVersion.Text ?? "").Trim();
+            if (RawVersion.Length == 0 || RawVersion == "全部 (也可自行输入)")
+                return null;
+            return PCL.Download.GameVersionFilter.Normalize(RawVersion);
+        }
+
+        /// <summary>
+    /// 搜索前清洗手输的筛选条件（并回写到输入框，让用户看见被纠正后的内容）。
+    /// 版本框是手输的，误输入的全角标点、逗号或重复小数点（如 "1,.18.2"）会让
+    /// Modrinth 的 versions facet 精确匹配落空、只显示「没有搜索结果」；
+    /// 规范化后仍不像版本号时返回 False 并给出原因，不发起必然 0 结果的请求。
+    /// </summary>
+        private bool NormalizeFilterInputs(out string ErrorMessage)
+        {
+            ErrorMessage = null;
+            string RawName = this.TextSearchName.Text ?? "";
+            string CleanName = RawName.Trim();
+            if (CleanName != RawName)
+                this.TextSearchName.Text = CleanName;
+            string RawVersion = (this.TextSearchVersion.Text ?? "").Trim();
+            if (RawVersion.Length == 0 || RawVersion == "全部 (也可自行输入)")
+                return true;
+            string Normalized = PCL.Download.GameVersionFilter.Normalize(RawVersion);
+            if (string.IsNullOrEmpty(Normalized))
+                return true;
+            if (Normalized != this.TextSearchVersion.Text)
+            {
+                Logger.Info($"版本筛选已规范化：「{RawVersion}」→「{Normalized}」");
+                this.TextSearchVersion.Text = Normalized;
+            }
+            if (!PCL.Download.GameVersionFilter.IsValid(Normalized))
+            {
+                ErrorMessage = $"游戏版本格式不正确：“{RawVersion}”。请填写 1.20.1、24w14a 这类版本号，或从下拉列表中选择。";
+                return false;
+            }
+            return true;
         }
 
         /// <summary>
@@ -506,6 +549,14 @@ namespace PCL
                 ResourceSourceGate.EnsureCurseForgeKey();
             ApplySourceAvailability();
             ApplyPluginPlatformHint();
+            if (!NormalizeFilterInputs(out string VersionError))
+            {
+                Logger.Warn($"搜索已中止：{VersionError}");
+                this.HintError.Text = VersionError;
+                this.HintError.Visibility = Visibility.Visible;
+                this.ScrollToTop();
+                return;
+            }
             var argInput = LoaderInput();
             if (Loader.ShouldStart(ref argInput))
                 Storage = new ResourceSearcher.SearchResult(); // 避免连续搜索两次导致 ProjectStorage 引用丢失（#1311）

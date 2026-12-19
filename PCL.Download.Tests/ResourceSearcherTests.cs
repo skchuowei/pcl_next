@@ -159,6 +159,21 @@ public class ResourceSearcherTests
         Assert.Contains("versions:'1.20.1'", url);
     }
 
+    [Fact]
+    public void Search_版本格式不合法时给出明确提示且不发请求()
+    {
+        // 回归：手输 "1,.18.2" 曾原样进 Modrinth facet → 0 命中 → 只显示「没有搜索结果」
+        var storage = new ResourceSearcher.SearchResult();
+        var req = new ResourceSearcher.SearchRequest(ResourceTypes.Shader, storage, 40)
+        {
+            SearchText = "m",
+            GameVersion = "abc",
+        };
+        var ex = Assert.Throws<Exception>(() => ResourceSearcher.Search(req, _api));
+        Assert.Contains("游戏版本格式不正确", ex.Message);
+        Assert.Empty(_api.Requests);
+    }
+
     // ---- 搜索编排（无搜索词：按下载量排序）----
 
     [Fact]

@@ -79,7 +79,9 @@ public static class ResourceSearcher
             // CurseForge 的 modLoaderType 不适用于 Bukkit 插件，插件请求不能带
             if (ModLoaders != ModLoaders.None && !ignoreModLoaderFilter && !Type.HasFlagF(ResourceTypes.Plugin))
                 address += "&modLoaderType=" + ToCurseForgeModLoaderType(ModLoaders.FlagsOf().First());
-            if (!string.IsNullOrEmpty(GameVersion)) address += "&gameVersion=" + GameVersion;
+            // 版本号先规范化：未规范的手输内容（"1,.18.2" 等）不去拼进查询串
+            var gameVersion = GameVersionFilter.Normalize(GameVersion);
+            if (!string.IsNullOrEmpty(gameVersion)) address += "&gameVersion=" + gameVersion;
             if (!string.IsNullOrEmpty(searchText)) address += "&searchFilter=" + UrlEscape(searchText);
             if (Storage.CurseForgeOffset > 0) address += "&index=" + Storage.CurseForgeOffset;
             return address;
@@ -116,7 +118,8 @@ public static class ResourceSearcher
             // 插件没有 Forge/Fabric 加载器语义，不能带 categories:forge 之类的 facet
             if (ModLoaders != ModLoaders.None && !ignoreModLoaderFilter && !Type.HasFlagF(ResourceTypes.Plugin))
                 facets.Add("[" + string.Join(",", ModLoaders.FlagsOf().Select(f => $"\"categories:{f.ToString().ToLowerInvariant()}\"")) + "]");
-            if (!string.IsNullOrEmpty(GameVersion)) facets.Add($"[\"versions:'{GameVersion}'\"]");
+            var gameVersion = GameVersionFilter.Normalize(GameVersion);
+            if (!string.IsNullOrEmpty(gameVersion)) facets.Add($"[\"versions:'{gameVersion}'\"]");
             address += "&facets=[" + string.Join(",", facets) + "]";
             return address;
         }
@@ -181,6 +184,12 @@ public static class ResourceSearcher
         var rawSearchText = (request.SearchText ?? "").Trim().ToLowerInvariant();
         DownloadLog.Info($"工程列表搜索原始文本：{rawSearchText}");
         rawSearchText = ToSimplified(rawSearchText); //繁体转简体
+
+        // 版本筛选规范化 + 兜底校验：Modrinth 的 versions facet 是精确匹配，
+        // 脏版本号（如 "1,.18.2"）不会报错而是直接 0 命中，页面只能看到"没有搜索结果"。
+        var gameVersion = GameVersionFilter.Normalize(request.GameVersion);
+        if (gameVersion is not null && !GameVersionFilter.IsValid(gameVersion))
+            throw new Exception($"游戏版本格式不正确：“{request.GameVersion}”，请按 1.20.1、24w14a 这类版本号填写，或从下拉列表中选择。");
 
         var isChineseSearch = rawSearchText.RegexHasCjk() && !string.IsNullOrEmpty(rawSearchText) &&
             (request.Type == ResourceTypes.Mod || request.Type == ResourceTypes.DataPack); //目前仅对 Mod 和数据包进行中文搜索
@@ -299,7 +308,7 @@ public static class ResourceSearcher
         //#Region "从 CurseForge 和 Modrinth 获取结果列表"
         //在 1.14-，部分老 Mod 没有设置支持的加载器，因此添加 Forge 筛选就会出现遗漏
         //所以，在发起请求时不筛选加载器，然后在返回的结果中自行筛除不是 Forge 的 Mod
-        var ignoreModLoaderFilter = request.ModLoaders == ModLoaders.Forge && McVersionUtil.VersionToDrop(request.GameVersion) < 140;
+        var ignoreModLoaderFilter = request.ModLoaders == ModLoaders.Forge && McVersionUtil.VersionToDrop(gameVersion) < 140;
         var searchResults = new List<ResourceProject>();
         var lockObj = new object();
 
@@ -386,17 +395,17 @@ public static class ResourceSearcher
                             !jsonEntry!["categories"].AsArrayOrEmpty().Any(c => c.AsString() == request.Tag.AfterLast("/"))) continue; //Project.Tags 已经转换成中文了，只能从 json 判
                         if (request.ModLoaders != ModLoaders.None && !ignoreModLoaderFilter &&
                             !project.ModLoaders.FlagsOf().Intersect(request.ModLoaders.FlagsOf()).Any()) continue;
-                        if (!string.IsNullOrEmpty(request.GameVersion) &&
-                            !(project.UnsafeGameVersions ?? []).Any(d => d == request.GameVersion)) continue;
+                        if (!string.IsNullOrEmpty(gameVersion) &&
+                            !(project.UnsafeGameVersions ?? []).Any(d => d == gameVersion)) continue;
                         projectList.Add(project);
                     }
                     if (projectList.Count > 0 && request.ModLoaders != ModLoaders.None && !ignoreModLoaderFilter &&
-                        !string.IsNullOrEmpty(request.GameVersion))
+                        !string.IsNullOrEmpty(gameVersion))
                     {
                         var projectIds = string.Join("\",\"project_id:", projectList.Select(p => p.Id));
                         var loaders = string.Join("\",\"categories:", request.ModLoaders.FlagsOf().Select(f => f.ToString().ToLowerInvariant()));
                         var filterUrl = $"https://api.modrinth.com/v2/search?limit={projectList.Count}&facets=" +
-                            $"[[\"project_id:{projectIds}\"],[\"categories:{loaders}\"],[\"versions:{request.GameVersion}\"]]";
+                            $"[[\"project_id:{projectIds}\"],[\"categories:{loaders}\"],[\"versions:{gameVersion}\"]]";
                         var matchedIds = api.Request(filterUrl)["hits"].AsArrayOrEmpty().Select(h => h!["project_id"].AsString() ?? "").ToList();
                         projectList = projectList.Where(p => matchedIds.Contains(p.Id)).ToList();
                     }
