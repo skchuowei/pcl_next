@@ -47,6 +47,8 @@ namespace PCL
         public ExtLaunchArgsDecl LaunchArgs = null;
         /// <summary>声明式：外部工具（只在扩展页内、经用户二次确认后执行）。</summary>
         public List<ExtToolDecl> Tools = new List<ExtToolDecl>();
+        /// <summary>声明式：官方紧急补丁（对游戏支持库做数据层替换，不执行扩展代码）。</summary>
+        public ExtHotfixDecl Hotfix = null;
 
         /// <summary>E1 支持的全部扩展点词表。出现表外项一律拒绝，防止拼写绕过。</summary>
         public static readonly string[] KnownExtensions =
@@ -57,12 +59,13 @@ namespace PCL
             "theme.pack",        // 主题资源包（E1 仅识别，不应用：配色受 AGENTS §十一 锁）
             "icon.pack",         // 图标资源包（E1 仅识别，不应用）
             "modpack.source",    // 整合包来源（预留 E2）
+            "hotfix.patch",      // 官方紧急补丁（声明式支持库替换）
             "mixin.patch"        // L1 代码级补丁（需 entry + 扩展页开关）
         };
 
         /// <summary>当前会生效的扩展点（L1 的 mixin.patch 还要额外满足开关条件）。</summary>
         public static readonly string[] AppliedExtensions =
-            { "download.source", "launch.args", "external.tool", "mixin.patch" };
+            { "download.source", "launch.args", "external.tool", "hotfix.patch", "mixin.patch" };
 
         /// <summary>是否为代码级（L1）扩展：需要宿主加载程序集。</summary>
         public bool IsCodeLevel => Level == "L1";
@@ -86,6 +89,7 @@ namespace PCL
         public bool HasMirror => Mirror is not null;
         public bool HasLaunchArgs => LaunchArgs is not null && !LaunchArgs.IsEmpty;
         public bool HasTools => Tools.Count > 0;
+        public bool HasHotfix => Hotfix is not null && Hotfix.Libraries.Count > 0;
 
         /// <summary>
         /// 解析并校验清单。失败时返回 null 并给出用户可读的原因（该原因会直接显示在扩展页）。
@@ -355,6 +359,92 @@ namespace PCL
                 return null;
             }
 
+            // 官方紧急补丁（hotfix.patch）：声明式支持库替换，只描述数据，不加载代码
+            if (root["hotfix"] is JObject hotfixJson)
+            {
+                var hotfix = new ExtHotfixDecl
+                {
+                    Id = ReadString(hotfixJson, "id").Trim(),
+                    Title = ReadString(hotfixJson, "title").Trim(),
+                    MinNextVersionCode = ReadInt(hotfixJson, "minNextVersionCode", 0),
+                    MaxNextVersionCode = ReadInt(hotfixJson, "maxNextVersionCode", 0)
+                };
+                if (!IsValidId(hotfix.Id))
+                {
+                    error = "hotfix.id 必须是小写 ASCII 标识（a-z0-9 . _ -），例如 mc2shell";
+                    return null;
+                }
+                if (string.IsNullOrEmpty(hotfix.Title))
+                    hotfix.Title = hotfix.Id;
+                if (hotfix.MinNextVersionCode < 0 || hotfix.MaxNextVersionCode < 0)
+                {
+                    error = "hotfix 的 minNextVersionCode / maxNextVersionCode 不能为负数";
+                    return null;
+                }
+                if (hotfix.MinNextVersionCode > 0 && hotfix.MaxNextVersionCode > 0 &&
+                    hotfix.MinNextVersionCode > hotfix.MaxNextVersionCode)
+                {
+                    error = "hotfix 的 Next 版本区间上下限颠倒";
+                    return null;
+                }
+                if (hotfixJson["libraries"] is not JArray librariesJson || librariesJson.Count == 0)
+                {
+                    error = "hotfix.libraries 必须是非空数组";
+                    return null;
+                }
+                foreach (var token in librariesJson)
+                {
+                    if (token is not JObject libJson)
+                    {
+                        error = "hotfix.libraries[] 必须是对象";
+                        return null;
+                    }
+                    var lib = new ExtHotfixLibraryDecl
+                    {
+                        Match = ReadString(libJson, "match").Trim(),
+                        Target = ReadString(libJson, "target").Trim(),
+                        File = ReadString(libJson, "file").Trim(),
+                        Sha1 = ReadString(libJson, "sha1").Trim().ToLowerInvariant(),
+                        Size = ReadLong(libJson, "size", 0)
+                    };
+                    if (!IsLibraryCoordinate(lib.Match))
+                    {
+                        error = "hotfix.libraries[].match 必须是 Maven 库坐标（group:artifact:version[:classifier]）";
+                        return null;
+                    }
+                    if (!IsLibraryCoordinate(lib.Target))
+                    {
+                        error = "hotfix.libraries[].target 必须是 Maven 库坐标（group:artifact:version[:classifier]）";
+                        return null;
+                    }
+                    string libPathError = ValidateRelativePath(lib.File, "hotfix.libraries[].file");
+                    if (libPathError is not null)
+                    {
+                        error = libPathError;
+                        return null;
+                    }
+                    if (!string.IsNullOrEmpty(lib.Sha1) && !IsSha1(lib.Sha1))
+                    {
+                        error = "hotfix.libraries[].sha1 必须是 40 位十六进制";
+                        return null;
+                    }
+                    if (lib.Size < 0)
+                    {
+                        error = "hotfix.libraries[].size 不能为负数";
+                        return null;
+                    }
+                    hotfix.Libraries.Add(lib);
+                }
+                manifest.Hotfix = hotfix;
+                if (!manifest.Extensions.Contains("hotfix.patch"))
+                    manifest.Extensions.Add("hotfix.patch");
+            }
+            if (manifest.Extensions.Contains("hotfix.patch") && !manifest.HasHotfix)
+            {
+                error = "声明了 hotfix.patch 但缺少有效的 hotfix.libraries";
+                return null;
+            }
+
             return manifest;
         }
 
@@ -411,6 +501,50 @@ namespace PCL
             }
         }
 
+        private static long ReadLong(JObject root, string key, long fallback)
+        {
+            var token = root[key];
+            if (token is null || token.Type == JTokenType.Null)
+                return fallback;
+            try
+            {
+                return token.Value<long>();
+            }
+            catch
+            {
+                return -1;
+            }
+        }
+
+        private static bool IsSha1(string value)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length != 40)
+                return false;
+            foreach (char c in value)
+            {
+                if (!Uri.IsHexDigit(c))
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>Maven 库坐标：group:artifact:version[:classifier]，各段非空且不含空白。</summary>
+        private static bool IsLibraryCoordinate(string coordinate)
+        {
+            if (string.IsNullOrWhiteSpace(coordinate) || coordinate.IndexOfAny(new[] { ' ', '\t', '\r', '\n' }) >= 0)
+                return false;
+            string[] parts = coordinate.Split(':');
+            if (parts.Length < 3 || parts.Length > 4)
+                return false;
+            foreach (string part in parts)
+            {
+                if (string.IsNullOrWhiteSpace(part) || part.Contains("/") || part.Contains("\\") ||
+                    part == "." || part.Contains(".."))
+                    return false;
+            }
+            return true;
+        }
+
         private static IEnumerable<string> ReadStringArray(JObject root, string key)
         {
             var token = root[key];
@@ -445,5 +579,42 @@ namespace PCL
         public string Path = "";
         public string Args = "";
         public string Description = "";
+    }
+
+    /// <summary>官方紧急补丁声明。按 Next VersionCode 限定适用范围，并声明要替换的支持库。</summary>
+    internal class ExtHotfixDecl
+    {
+        public string Id = "";
+        public string Title = "";
+        /// <summary>适用 Next 的 VersionCode 下限（含）；0 表示无下限。</summary>
+        public int MinNextVersionCode = 0;
+        /// <summary>适用 Next 的 VersionCode 上限（含）；0 表示无上限。</summary>
+        public int MaxNextVersionCode = 0;
+        public List<ExtHotfixLibraryDecl> Libraries = new List<ExtHotfixLibraryDecl>();
+
+        public bool IsCompatibleWith(int versionCode) =>
+            (MinNextVersionCode == 0 || versionCode >= MinNextVersionCode) &&
+            (MaxNextVersionCode == 0 || versionCode <= MaxNextVersionCode);
+
+        public string RangeText
+        {
+            get
+            {
+                if (MinNextVersionCode == 0 && MaxNextVersionCode == 0) return "全部版本";
+                if (MaxNextVersionCode == 0) return $"VersionCode ≥ {MinNextVersionCode}";
+                if (MinNextVersionCode == 0) return $"VersionCode ≤ {MaxNextVersionCode}";
+                return $"{MinNextVersionCode} ≤ VersionCode ≤ {MaxNextVersionCode}";
+            }
+        }
+    }
+
+    /// <summary>单条支持库替换：把版本 Json 里的 Match 库换成 Target，文件取自扩展包内 File。</summary>
+    internal class ExtHotfixLibraryDecl
+    {
+        public string Match = "";
+        public string Target = "";
+        public string File = "";
+        public string Sha1 = "";
+        public long Size = 0;
     }
 }

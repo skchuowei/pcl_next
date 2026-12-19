@@ -81,6 +81,7 @@ namespace PCL
             this.LabExtMirror.Text = ExtRuntime.MirrorBase.Length > 0
                 ? $"镜像源：{ExtRuntime.MirrorBase}（来自扩展 {ExtRuntime.MirrorSource}）"
                 : "镜像源：使用内置 BMCLAPI（没有已启用的扩展声明镜像）";
+            this.LabExtHotfix.Text = OfficialHotfixManager.StatusText;
         }
 
         /// <summary>刷新「代码级扩展」区块的开关状态与加载统计。</summary>
@@ -212,6 +213,13 @@ namespace PCL
                     parts.Add(record.Manifest.Description);
                 if (record.Manifest.Extensions.Count > 0)
                     parts.Add("扩展点：" + string.Join("、", record.Manifest.Extensions));
+                if (record.Manifest.HasHotfix)
+                {
+                    var hotfix = record.Manifest.Hotfix;
+                    parts.Add(hotfix.IsCompatibleWith(ModBase.VersionCode)
+                        ? $"官方补丁：{hotfix.Title}（已生效 {hotfix.Libraries.Count} 条库替换）"
+                        : $"官方补丁：{hotfix.Title}（不适用于当前 Next，要求 {hotfix.RangeText}）");
+                }
                 if (record.Manifest.IsCodeLevel)
                 {
                     var state = MixinHost.GetState(record.Id);

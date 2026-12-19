@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using MeloongCore;
 using Newtonsoft.Json.Linq;
+using PCL.Core.Hotfix;
 
 namespace PCL
 {
@@ -27,15 +28,24 @@ namespace PCL
         public string Group = "";
         public List<string> Tags = new List<string>();
         public long Downloads;
-        /// <summary>"index" 表示来自静态索引；"topic" 表示来自 GitHub Topic 兜底搜索。</summary>
+        /// <summary>"index" 表示来自静态索引；"topic" 表示来自 GitHub Topic 兜底搜索；"official" 表示官方补丁通道。</summary>
         public string Source = "index";
         /// <summary>校验失败原因；空串为通过。</summary>
         public string Error = "";
         /// <summary>兜底路径拿不到包地址/校验值时为 false，UI 应只展示不允许安装。</summary>
         public bool Installable = true;
         public string Note = "";
+        /// <summary>是否为扩展市场中的单一「官方补丁扩展」聚合条目（由 Next 自动选择实际修复包）。</summary>
+        public bool IsOfficialBundle;
+        /// <summary>官方补丁扩展当前包含的修复标题（来自官方索引全部 patch）。</summary>
+        public List<string> FixTitles = new List<string>();
+        /// <summary>当前 Next 将被自动选择安装的扩展 id → 版本（仅适用通道）。</summary>
+        public Dictionary<string, string> RequiredVersions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>供界面展示的「扩展 id 版本」列表（仅适用通道）。</summary>
+        public List<string> SelectedPackages = new List<string>();
 
         public bool IsValid => Error.Length == 0;
+        public bool IsOfficial => string.Equals(Source, "official", StringComparison.OrdinalIgnoreCase);
         public bool IsCodeLevel => string.Equals(Level, "L1", StringComparison.OrdinalIgnoreCase);
         public string DisplayAuthor => string.IsNullOrEmpty(Author) ? AuthorLogin : Author;
     }
@@ -104,10 +114,14 @@ namespace PCL
 
         // ── 加载 ──────────────────────────────────────────────
 
-        /// <summary>正常入口：优先读索引，索引不可用（未配置 / 404 / 解析失败 / 限流）时按 Topic 兜底。</summary>
+        /// <summary>
+        /// 正常入口：读取社区静态索引 + 官方紧急补丁索引（两者独立，互不阻塞），
+        /// 两个索引都不可用时才按 Topic 兜底。
+        /// </summary>
         public static ExtMarketResult Load()
         {
             var result = new ExtMarketResult();
+            bool communityLoaded = false;
 
             if (!string.IsNullOrEmpty(IndexUrl))
             {
@@ -116,17 +130,18 @@ namespace PCL
                     string json = ModGitHub.GetTextCached(IndexUrl, ModGitHub.AcceptRaw, IndexTtl,
                         out bool stale);
                     // stale=true 表示本次内容来自过期缓存（实时拉取失败），用于界面提示「可能过期」
-                    result.FromCache = stale;
-                    result.Stale = stale;
+                    result.FromCache |= stale;
+                    result.Stale |= stale;
                     if (json is null)
                     {
                         result.Errors.Add("索引文件不存在（404）：" + ModGitHub.CachePath(IndexUrl));
                     }
                     else
                     {
+                        int errorsBefore = result.Errors.Count;
                         LoadFromText(json, "index", result);
-                        result.SourceLabel = "静态索引";
-                        if (result.Entries.Count > 0 || result.Errors.Count == 0) return result;
+                        communityLoaded = result.Entries.Any(entry => entry.Source == "index") ||
+                                          result.Errors.Count == errorsBefore;
                     }
                 }
                 catch (GitHubRateLimitException ex)
@@ -142,11 +157,151 @@ namespace PCL
             }
             else
             {
-                result.Errors.Add("尚未配置官方索引地址（ExtMarket.IndexUrl 为空），本次使用 Topic 兜底");
+                result.Errors.Add("尚未配置扩展市场索引地址（ExtMarket.IndexUrl 为空）");
             }
 
-            DiscoverTopic(result);
+            bool officialLoaded = LoadOfficialHotfix(result);
+            var sourceLabels = new List<string>();
+            if (officialLoaded) sourceLabels.Add("官方");
+            if (communityLoaded) sourceLabels.Add("静态索引");
+            if (sourceLabels.Count > 0)
+                result.SourceLabel = string.Join(" + ", sourceLabels);
+
+            if (!officialLoaded && !communityLoaded)
+                DiscoverTopic(result);
             return result;
+        }
+
+        /// <summary>
+        /// 把官方紧急补丁索引聚合为单一「官方补丁扩展」市场条目：
+        /// 扩展市场只展示这一个官方入口，实际修复包由 Next 在安装时按当前 VersionCode 自动选择；
+        /// 官方索引里的多个修复（patches[]）会一并纳入该扩展，适用版本由索引通道决定。
+        /// 当前 Next 被 EOL 或没有适用通道时仍展示条目，但标记为不可安装并给出提示。
+        /// </summary>
+        private static bool LoadOfficialHotfix(ExtMarketResult result)
+        {
+            if (!OfficialHotfixManager.TryLoadIndexSnapshot(out var snapshot, out string error))
+            {
+                result.Errors.Add(error);
+                return false;
+            }
+            if (snapshot.Stale)
+            {
+                result.Stale = true;
+                result.FromCache = true;
+            }
+
+            var index = snapshot.Index;
+            if (index.Patches.Count == 0)
+                return true;
+
+            var selection = index.Select(ModBase.VersionCode);
+            bool applicable = selection.Kind == HotfixSelectionKind.Supported && selection.Selected.Count > 0;
+            var selectedList = applicable ? selection.Selected : new List<HotfixSelection>();
+
+            string maxVersion = "";
+            string updatedAt = index.UpdatedAt;
+            foreach (var patch in index.Patches)
+            {
+                foreach (var channel in patch.Channels)
+                {
+                    if (maxVersion.Length == 0 ||
+                        PCL.Core.Hotfix.HotfixIndex.CompareVersions(channel.ExtensionVersion, maxVersion) > 0)
+                        maxVersion = channel.ExtensionVersion;
+                    if (!string.IsNullOrWhiteSpace(channel.ReleasedAt) &&
+                        string.CompareOrdinal(channel.ReleasedAt, updatedAt) > 0)
+                        updatedAt = channel.ReleasedAt;
+                }
+            }
+            if (maxVersion.Length == 0) maxVersion = "1.0.0";
+
+            string fixNames = string.Join("、", index.Patches.Select(patch =>
+                string.IsNullOrWhiteSpace(patch.Name) ? patch.Id : patch.Name));
+            var entry = new ExtMarketEntry
+            {
+                Id = "official.hotfix",
+                Name = "官方补丁扩展",
+                Description = "pcl-next 官方紧急 / 小补丁扩展：由 Next 按自身版本自动选择并安装对应版本，一个版本可能包含多个修复。当前包含：" + fixNames,
+                Author = "pcl-next 官方",
+                AuthorLogin = "skchuowei",
+                Repository = "https://github.com/skchuowei/pcl_next",
+                ManifestUrl = "",
+                Level = "L0",
+                Version = maxVersion,
+                PackageUrl = "",
+                Sha256 = "",
+                UpdatedAt = updatedAt,
+                Group = "官方",
+                Source = "official",
+                Downloads = 0,
+                IsOfficialBundle = true,
+                FixTitles = index.Patches.Select(patch =>
+                    string.IsNullOrWhiteSpace(patch.Name) ? patch.Id : patch.Name).ToList()
+            };
+            entry.Tags = BuildOfficialBundleTags(index, selectedList);
+
+            if (!applicable)
+            {
+                entry.Installable = false;
+                entry.Note = selection.Kind == HotfixSelectionKind.Unsupported &&
+                             !string.IsNullOrWhiteSpace(selection.Message)
+                    ? selection.Message
+                    : "当前 Next 版本没有适用的官方补丁通道";
+            }
+            else
+            {
+                string resolveError = null;
+                foreach (var selected in selectedList)
+                {
+                    string packageSource = snapshot.ResolvePackageSource(selected.Channel.Url, out string packageError);
+                    if (packageSource is null)
+                    {
+                        resolveError = "官方补丁包地址无法解析：" + (packageError ?? selected.Channel.Url);
+                        break;
+                    }
+                    entry.RequiredVersions[selected.Patch.ExtensionId] = selected.Channel.ExtensionVersion;
+                    entry.SelectedPackages.Add(selected.Patch.ExtensionId + " " + selected.Channel.ExtensionVersion);
+                }
+                if (resolveError is not null)
+                {
+                    entry.Installable = false;
+                    entry.Note = resolveError;
+                }
+            }
+
+            ValidateEntry(entry);
+            result.Entries.Add(entry);
+            return true;
+        }
+
+        private static List<string> BuildOfficialBundleTags(HotfixIndex index, List<HotfixSelection> selected)
+        {
+            var tags = new List<string> { "官方", $"含 {index.Patches.Count} 个修复" };
+            if (index.Patches.Any(patch => string.Equals(patch.Severity?.Trim(), "critical", StringComparison.OrdinalIgnoreCase)))
+                tags.Add("紧急补丁");
+            else
+                tags.Add("补丁");
+
+            var channels = selected.Count > 0
+                ? selected.Select(item => item.Channel).ToList()
+                : index.Patches.SelectMany(patch => patch.Channels).ToList();
+            var ranges = channels.Select(FormatMinecraftRange)
+                .Where(range => range.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (ranges.Count == 1) tags.Add("MC " + ranges[0]);
+            else if (ranges.Count > 1) tags.Add("MC 多版本");
+            return tags.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        private static string FormatMinecraftRange(HotfixChannel channel)
+        {
+            bool hasMin = !string.IsNullOrWhiteSpace(channel.MinMinecraft);
+            bool hasMax = !string.IsNullOrWhiteSpace(channel.MaxMinecraft);
+            if (hasMin && hasMax) return channel.MinMinecraft + "–" + channel.MaxMinecraft;
+            if (hasMin) return ">= " + channel.MinMinecraft;
+            if (hasMax) return "<= " + channel.MaxMinecraft;
+            return "";
         }
 
         /// <summary>
@@ -292,6 +447,38 @@ namespace PCL
             if (manifestRepo is not null && !manifestRepo.Equals(repository))
             {
                 entry.Error = "manifestUrl 与 repository 不属于同一仓库";
+                return;
+            }
+
+            if (entry.IsOfficial)
+            {
+                if (entry.IsOfficialBundle)
+                {
+                    // 单一官方补丁扩展：实际修复包由 Next 安装时按 VersionCode 从官方索引自动选择，
+                    // 这里不要求单一 packageUrl/sha256；包级校验在 OfficialHotfixManager 内完成。
+                    return;
+                }
+
+                // 官方条目由客户端从受信任的官方补丁索引内部构造，包可来自 raw 分支或本地调试索引；
+                // 不套用社区条目的「GitHub Release 附件」校验，但同样强制 sha256。
+                if (string.IsNullOrWhiteSpace(entry.PackageUrl))
+                {
+                    entry.Error = "缺少 packageUrl";
+                    return;
+                }
+                bool isHttp = Uri.TryCreate(entry.PackageUrl, UriKind.Absolute, out var packageUri) &&
+                              (packageUri.Scheme == Uri.UriSchemeHttp || packageUri.Scheme == Uri.UriSchemeHttps);
+                if (!isHttp && !Path.IsPathRooted(entry.PackageUrl))
+                {
+                    entry.Error = "packageUrl 必须是 http(s) 地址或官方本地索引解析出的文件路径";
+                    return;
+                }
+                if (string.IsNullOrWhiteSpace(entry.Sha256) || !Sha256Regex.IsMatch(entry.Sha256.Trim()))
+                {
+                    entry.Error = "sha256 必须是 64 位十六进制";
+                    return;
+                }
+                entry.Sha256 = entry.Sha256.Trim().ToLowerInvariant();
                 return;
             }
 

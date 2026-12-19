@@ -262,6 +262,20 @@ namespace PCL
                         ExtMarketSelfTest.Run();
                         Environment.Exit(0);
                     }
+                    // --hotfix-test：官方紧急补丁通道自检（--hotfix-test <本地 index.json>）
+                    string[] startupArgs = Environment.GetCommandLineArgs();
+                    int hotfixTestIndex = Array.FindIndex(startupArgs, arg =>
+                        string.Equals(arg, "--hotfix-test", StringComparison.OrdinalIgnoreCase));
+                    if (hotfixTestIndex >= 0)
+                    {
+                        string hotfixIndexPath = hotfixTestIndex + 1 < startupArgs.Length &&
+                                                 !startupArgs[hotfixTestIndex + 1].StartsWith("--", StringComparison.Ordinal)
+                            ? startupArgs[hotfixTestIndex + 1]
+                            : OfficialHotfixManager.IndexLocation;
+                        Logger.Info("开始官方补丁通道自检（--hotfix-test）：" + hotfixIndexPath);
+                        OfficialHotfixManager.RunSelfTest(hotfixIndexPath);
+                        Environment.Exit(0);
+                    }
                     // --link-mod-test：联机模块下载自检（E4 阶段 4 调试入口，会真的下载几十 MB）
                     if (Environment.GetCommandLineArgs().Any(arg =>
                             string.Equals(arg, "--link-mod-test", StringComparison.OrdinalIgnoreCase)))
@@ -370,6 +384,15 @@ namespace PCL
                 catch (Exception ex)
                 {
                     Logger.Warn(ex, "初始化扩展目录失败，本次不加载任何扩展");
+                }
+                // 官方紧急补丁通道：后台检查索引并按当前版本自动选择/更新补丁扩展，失败不得影响启动
+                try
+                {
+                    OfficialHotfixManager.StartBackground();
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn(ex, "启动官方补丁通道检查失败");
                 }
                 // 计时
                 Logger.Info($"第一阶段加载用时：{ModBase.GetTimeMs() - ModBase.ApplicationStartTick} ms");

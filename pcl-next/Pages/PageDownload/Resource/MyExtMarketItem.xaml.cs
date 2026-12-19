@@ -110,11 +110,15 @@ namespace PCL
             Title = entry.Name;
             SubTitle = " · " + entry.DisplayAuthor;
             Description = entry.Description;
-            VersionText = string.IsNullOrEmpty(entry.Version) ? "—" : entry.Version;
+            VersionText = entry.IsOfficialBundle
+                ? "自动选择"
+                : string.IsNullOrEmpty(entry.Version) ? "—" : entry.Version;
             DownloadText = entry.Downloads > 0 ? FormatCount(entry.Downloads) : "—";
             TimeText = FormatTime(entry.UpdatedAt);
             // 索引条目带完整包地址与 sha256，可直接安装；Topic 兜底条目只读
-            SourceText = entry.Source == "topic" ? "主题（只读）" : "索引";
+            SourceText = entry.Source == "topic"
+                ? "主题（只读）"
+                : entry.IsOfficial ? "官方" : "索引";
             Tags = entry.Tags;
         }
 

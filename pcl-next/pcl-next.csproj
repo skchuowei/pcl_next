@@ -144,6 +144,19 @@
   </ItemGroup>
   <ItemGroup>
     <!--
+      官方紧急补丁索引与预打包扩展包：内嵌一份构建时快照，作为远端官方索引/包不可达
+      （离线、raw 404 或网络超时）时的兜底，保证扩展市场仍能显示「官方补丁扩展」并可安装。
+      数据源仍是 extensions/official.hotfix/ 下的文件，不另存副本。
+    -->
+    <EmbeddedResource Include="..\extensions\official.hotfix\index.json">
+      <LogicalName>official.hotfix.index.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\extensions\official.hotfix\packages\*.pclnx">
+      <LogicalName>official.hotfix.packages.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+  <ItemGroup>
+    <!--
       第三方依赖统一走 NuGet。
       原先是从 Resources.resx 内嵌 + AppDomain.AssemblyResolve 动态加载 net45 程序集，
       在 .NET 10 上已无必要，且会与依赖解析、单文件发布冲突。

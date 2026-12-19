@@ -12,6 +12,13 @@ namespace PCL
         public ExtToolDecl Tool;
     }
 
+    /// <summary>一条当前生效的官方补丁绑定（扩展记录 + 补丁声明）。</summary>
+    internal class ExtHotfixBinding
+    {
+        public ExtRecord Record;
+        public ExtHotfixDecl Decl;
+    }
+
     /// <summary>
     /// 声明式扩展的运行时投影：只把「已启用且清单合法」的扩展合成成运行时参数，
     /// 由下载链路（ModDownload）、启动链路（ModLaunch）与扩展页读取。
@@ -33,6 +40,9 @@ namespace PCL
         /// <summary>已启用扩展提供的全部外部工具。</summary>
         public static List<ExtToolBinding> Tools { get; } = new List<ExtToolBinding>();
 
+        /// <summary>当前 Next 版本适用的全部官方补丁（已启用、清单合法、版本区间匹配）。</summary>
+        public static List<ExtHotfixBinding> Hotfixes { get; } = new List<ExtHotfixBinding>();
+
         /// <summary>由 ExtStore 在扫描 / 启用禁用 / 安装卸载后调用，重算全部投影值。</summary>
         public static void Rebuild(IEnumerable<ExtRecord> records)
         {
@@ -41,6 +51,7 @@ namespace PCL
             JvmArgs = "";
             GameArgs = "";
             Tools.Clear();
+            Hotfixes.Clear();
 
             try
             {
@@ -75,6 +86,12 @@ namespace PCL
                 {
                     foreach (var tool in record.Manifest.Tools)
                         Tools.Add(new ExtToolBinding { Record = record, Tool = tool });
+
+                    if (record.Manifest.HasHotfix &&
+                        record.Manifest.Hotfix.IsCompatibleWith(ModBase.VersionCode))
+                    {
+                        Hotfixes.Add(new ExtHotfixBinding { Record = record, Decl = record.Manifest.Hotfix });
+                    }
                 }
             }
             catch (Exception ex)
@@ -85,6 +102,7 @@ namespace PCL
                 JvmArgs = "";
                 GameArgs = "";
                 Tools.Clear();
+                Hotfixes.Clear();
                 Logger.Warn(ex, "计算声明式扩展运行参数失败，本次不应用任何扩展");
             }
         }
@@ -114,6 +132,6 @@ namespace PCL
         }
 
         /// <summary>当前是否有任何声明式扩展在生效（供页面展示）。</summary>
-        public static bool HasAnyApplied => MirrorBase.Length > 0 || JvmArgs.Length > 0 || GameArgs.Length > 0 || Tools.Count > 0;
+        public static bool HasAnyApplied => MirrorBase.Length > 0 || JvmArgs.Length > 0 || GameArgs.Length > 0 || Tools.Count > 0 || Hotfixes.Count > 0;
     }
 }

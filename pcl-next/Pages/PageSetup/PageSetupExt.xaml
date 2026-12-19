@@ -12,6 +12,7 @@
                         Text="扩展（Extension）用来给启动器补充能力：L0 是声明式（镜像源、启动参数模板、外部工具），不执行任何代码；L1 是代码级（Harmony 补丁），默认关闭，需要在本页下方显式开启。&#xa;扩展包后缀为 .pclnx（本质是 zip 容器，也兼容 .zip）。&#xa;扩展能改变下载镜像、启动参数乃至启动器自身的行为，请只安装来源可信的扩展包。" />
                     <TextBlock x:Name="LabExtSummary" TextWrapping="Wrap" LineHeight="20" Margin="0,10,0,0" FontSize="12" Opacity="0.6" Text="正在读取扩展目录…" />
                     <TextBlock x:Name="LabExtMirror" TextWrapping="Wrap" LineHeight="20" Margin="0,2,0,0" FontSize="12" Opacity="0.6" Text="镜像源：使用内置 BMCLAPI" />
+                    <TextBlock x:Name="LabExtHotfix" TextWrapping="Wrap" LineHeight="20" Margin="0,2,0,0" FontSize="12" Opacity="0.6" Text="官方补丁：尚未检查" />
                     <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
                         <local:MyButton x:Name="BtnExtInstall" Text="安装扩展包…" ColorType="Highlight" MinWidth="120" Padding="13,5" Margin="0,0,12,0" HorizontalAlignment="Left"
                             ToolTip="选择 .pclnx 扩展包进行安装（兼容 .zip）。" Click="BtnExtInstall_Click" />

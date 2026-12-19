@@ -358,6 +358,185 @@ namespace PCL
             }
         }
 
+        /// <summary>
+        /// 从 zip 或已解压目录安装或覆盖更新一个扩展包，返回其 id。
+        /// 与 Install 的区别：允许同 id 已存在，保留原启用状态与安装时间；用于官方补丁自动更新。
+        /// </summary>
+        public static string InstallOrUpdate(string sourcePath, string expectedId = null, string sourceLabel = "official-hotfix", string expectedVersion = null)
+        {
+            if (string.IsNullOrWhiteSpace(sourcePath))
+                throw new Exception("未选择扩展包");
+            bool isFolder = DirectoryUtils.Exists(sourcePath);
+            bool isFile = FileUtils.Exists(sourcePath);
+            if (!isFolder && !isFile)
+                throw new Exception("扩展包不存在：" + sourcePath);
+
+            DirectoryUtils.Create(RootDir);
+            DirectoryUtils.Create(StagingDir);
+            string staging = StagingDir + "update-" + Guid.NewGuid().ToString("N").Substring(0, 8) + @"\";
+
+            try
+            {
+                string packageRoot;
+                if (isFolder)
+                {
+                    if (!FileUtils.Exists(PathUtils.AddSlashSuffix(sourcePath) + ManifestFileName))
+                        throw new Exception($"该文件夹里没有 {ManifestFileName}，不是扩展包");
+                    DirectoryUtils.Copy(PathUtils.AddSlashSuffix(sourcePath), staging);
+                    packageRoot = staging;
+                }
+                else
+                {
+                    string extension = PathUtils.GetExtension(sourcePath);
+                    if (extension != PackageExtension && extension != "zip")
+                        throw new Exception($"扩展包必须是 .{PackageExtension} 文件（兼容 .zip），或已解压的扩展文件夹");
+                    FileUtils.ExtractToDirectory(sourcePath, staging);
+                    packageRoot = ResolvePackageRoot(staging);
+                }
+
+                ValidatePackageContent(packageRoot);
+
+                string manifestPath = PathUtils.AddSlashSuffix(packageRoot) + ManifestFileName;
+                var manifest = ExtManifest.Parse(FileUtils.ReadAsString(manifestPath), out string error);
+                if (manifest is null)
+                    throw new Exception("清单校验未通过：" + error);
+                if (!string.IsNullOrEmpty(expectedId) &&
+                    !string.Equals(manifest.Id, expectedId, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new Exception($"扩展包 id（{manifest.Id}）与预期（{expectedId}）不一致，已拒绝更新");
+                }
+                if (!string.IsNullOrEmpty(expectedVersion) &&
+                    !string.Equals(manifest.Version, expectedVersion, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new Exception($"扩展包版本（{manifest.Version}）与索引声明（{expectedVersion}）不一致，已拒绝更新");
+                }
+
+                if (manifest.IsCodeLevel)
+                {
+                    string packageFull = Path.GetFullPath(packageRoot);
+                    string entryFull = Path.GetFullPath(Path.Combine(packageFull, manifest.Entry.Replace('/', '\\')));
+                    if (!PathUtils.IsParentOf(packageFull, entryFull))
+                        throw new Exception("entry 指向扩展包之外，已拒绝安装");
+                    if (!FileUtils.Exists(entryFull))
+                        throw new Exception("缺少 entry 指向的程序集：" + manifest.Entry);
+                }
+
+                string target = RootDir + manifest.Id + @"\";
+                var existingRecord = Records.FirstOrDefault(r => string.Equals(r.Id, manifest.Id, StringComparison.OrdinalIgnoreCase));
+                bool existed = DirectoryUtils.Exists(target);
+                bool enabled = existingRecord?.Enabled ?? true;
+                string installAt = existingRecord is not null && !string.IsNullOrEmpty(existingRecord.InstallAt)
+                    ? existingRecord.InstallAt
+                    : DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+
+                if (existed)
+                {
+                    // 先卸载 L1 并移走旧目录，再放入新包；失败时把旧目录挪回来
+                    MixinHost.Unload(manifest.Id, "更新扩展");
+                    string trash = StagingDir + TrashPrefix + manifest.Id + "-" + DateTime.Now.ToString("yyyyMMddHHmmssfff");
+                    try
+                    {
+                        DirectoryUtils.Move(PathUtils.RemoveSlashSuffix(target), PathUtils.RemoveSlashSuffix(trash));
+                    }
+                    catch (Exception ex)
+                    {
+                        throw new Exception("无法替换已安装的扩展目录（可能被占用）：" + ex.Message, ex);
+                    }
+                    try
+                    {
+                        DirectoryUtils.Move(PathUtils.RemoveSlashSuffix(packageRoot), PathUtils.RemoveSlashSuffix(target));
+                    }
+                    catch
+                    {
+                        try
+                        {
+                            if (!DirectoryUtils.Exists(target))
+                                DirectoryUtils.Move(PathUtils.RemoveSlashSuffix(trash), PathUtils.RemoveSlashSuffix(target));
+                        }
+                        catch (Exception restoreEx)
+                        {
+                            Logger.Warn(restoreEx, $"恢复旧扩展目录失败：{target}");
+                        }
+                        throw;
+                    }
+                    try
+                    {
+                        if (DirectoryUtils.Exists(trash))
+                            DirectoryUtils.Delete(trash);
+                    }
+                    catch (Exception ex)
+                    {
+                        // 留待下次启动 CleanupTrash 清理
+                        Logger.Warn(ex, $"清理扩展更新旧目录失败：{trash}");
+                    }
+                }
+                else
+                {
+                    DirectoryUtils.Move(PathUtils.RemoveSlashSuffix(packageRoot), PathUtils.RemoveSlashSuffix(target));
+                }
+
+                // 重新扫描后再写索引：Reload 会从磁盘读取旧索引，因此随后用记录字段覆盖为新状态并落盘
+                Reload();
+                var updated = Records.FirstOrDefault(r => string.Equals(r.Id, manifest.Id, StringComparison.OrdinalIgnoreCase));
+                if (updated is not null)
+                {
+                    updated.Enabled = enabled;
+                    updated.Source = sourceLabel;
+                    updated.InstallAt = installAt;
+                    Index[manifest.Id] = new ExtIndexItem { Enabled = enabled, InstallAt = installAt, Source = sourceLabel };
+                    ExtRuntime.Rebuild(Records);
+                    SaveIndex();
+                }
+                Logger.Info($"已{(existed ? "更新" : "安装")}扩展 {manifest.Id}（{manifest.Name} {manifest.Version}）");
+                return manifest.Id;
+            }
+            finally
+            {
+                try
+                {
+                    if (DirectoryUtils.Exists(staging))
+                        DirectoryUtils.Delete(staging);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn(ex, $"清理扩展更新临时目录失败：{staging}");
+                }
+            }
+        }
+
+        /// <summary>解析扩展包内的相对文件路径（如 hotfix 的补丁文件），并确认没有逃出包目录。</summary>
+        public static string ResolvePackageFile(ExtRecord record, string relativePath, out string error)
+        {
+            error = null;
+            if (record is null || record.Manifest is null)
+            {
+                error = "扩展清单不可用";
+                return null;
+            }
+            string rootFull = Path.GetFullPath(record.Dir);
+            string fileFull;
+            try
+            {
+                fileFull = Path.GetFullPath(Path.Combine(rootFull, relativePath.Replace('/', '\\')));
+            }
+            catch (Exception ex)
+            {
+                error = "扩展包文件路径无效：" + ex.Message;
+                return null;
+            }
+            if (!PathUtils.IsParentOf(rootFull, fileFull))
+            {
+                error = "扩展包文件路径位于扩展目录之外，已拒绝使用";
+                return null;
+            }
+            if (!FileUtils.Exists(fileFull))
+            {
+                error = "扩展包内文件不存在：" + relativePath;
+                return null;
+            }
+            return fileFull;
+        }
+
         /// <summary>zip 里若套了一层同名目录，把内层当作包根。</summary>
         private static string ResolvePackageRoot(string staging)
         {

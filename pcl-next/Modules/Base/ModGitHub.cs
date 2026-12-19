@@ -167,7 +167,7 @@ namespace PCL
 
         /// <summary>
         /// 发起一次 GET，按候选列表轮询：成功即返回，非成功且非最后一候选则换下一个。
-        /// 404 不做特判（上层据此判断「文件不存在」，与官方语义一致）。
+        /// 404 立即返回（内容不存在，换镜像也是同一个结果，继续轮询只会拖到超时被上层误判成网络失败）。
         /// </summary>
         public static Response Get(string url, string accept,
             int timeoutMs = DefaultTimeoutMs, bool apiHeaders = false, int maxBytes = DefaultMaxBytes)
@@ -188,7 +188,7 @@ namespace PCL
                 try
                 {
                     var result = SendOnce(candidates[index], accept, timeoutMs, apiHeaders, maxBytes);
-                    if (result.IsSuccess || isLast) return result;
+                    if (result.IsSuccess || result.Status == HttpStatusCode.NotFound || isLast) return result;
                 }
                 catch (GitHubRateLimitException)
                 {

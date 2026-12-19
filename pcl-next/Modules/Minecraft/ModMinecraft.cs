@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Windows.Documents;
@@ -2505,19 +2506,125 @@ namespace PCL
 
             // 替换受影响的 FreeType 文件（Minecraft2Shell）
             // Natives 的键与普通文件同名，旧式 Natives 条目没有分包后缀，替换后会被指向主 Jar，故跳过
+            var HotfixPatches = McLibPatchesGet(CustomMcFolder);
             foreach (McLibEntry Entry in ResultArray.Values)
             {
                 McLibEntry Patch;
-                if (Entry.IsNatives || Entry.OriginalName is null || !McFreeTypePatches.TryGetValue(Entry.OriginalName, out Patch))
+                if (Entry.IsNatives || Entry.OriginalName is null || !HotfixPatches.TryGetValue(Entry.OriginalName, out Patch))
                     continue;
                 Logger.Info($"检测到受 Minecraft2Shell 影响的支持库，替换为补丁版本：{Entry.OriginalName} -> {Patch.OriginalName}");
                 Entry.OriginalName = Patch.OriginalName;
-                Entry.LocalPath = McLibGet(Patch.OriginalName, CustomMcFolder: CustomMcFolder);
-                Entry.Url = "https://libraries.minecraft.net/" + McLibGet(Patch.OriginalName, false, CustomMcFolder: CustomMcFolder).Replace(@"\", "/");
+                Entry.LocalPath = Patch.LocalPath;
+                Entry.Url = Patch.Url;
                 Entry.Size = Patch.Size;
                 Entry.SHA1 = Patch.SHA1;
             }
             return ResultArray.Values.ToList();
+        }
+
+        /// <summary>
+        /// 汇总当前可用的支持库补丁：内置的 Mojang 重发布版本 + 已生效的 hotfix.patch 扩展声明。
+        /// 扩展补丁会把包内文件经校验后复制到目标库坐标（独立目录，不覆盖官方原版 jar）。
+        /// </summary>
+        private static Dictionary<string, McLibEntry> McLibPatchesGet(string customMcFolder)
+        {
+            var Patches = new Dictionary<string, McLibEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var Kv in McFreeTypePatches)
+            {
+                string patchLocal = McLibGet(Kv.Value.OriginalName, CustomMcFolder: customMcFolder);
+                Patches[Kv.Key] = new McLibEntry
+                {
+                    OriginalName = Kv.Value.OriginalName,
+                    LocalPath = patchLocal,
+                    Url = "https://libraries.minecraft.net/" + McLibGet(Kv.Value.OriginalName, false, CustomMcFolder: customMcFolder).Replace(@"\", "/"),
+                    Size = Kv.Value.Size,
+                    SHA1 = Kv.Value.SHA1
+                };
+            }
+
+            foreach (var binding in ExtRuntime.Hotfixes)
+            {
+                foreach (var lib in binding.Decl.Libraries)
+                {
+                    string sourceFile = ExtStore.ResolvePackageFile(binding.Record, lib.File, out string resolveError);
+                    if (sourceFile is null)
+                    {
+                        Logger.Warn($"[Hotfix] 扩展 {binding.Record.Id} 的补丁文件不可用：{resolveError}");
+                        continue;
+                    }
+                    try
+                    {
+                        var sourceInfo = new FileInfo(sourceFile);
+                        if (lib.Size > 0 && sourceInfo.Length != lib.Size)
+                        {
+                            Logger.Warn($"[Hotfix] 扩展 {binding.Record.Id} 的补丁文件大小不符（声明 {lib.Size}，实际 {sourceInfo.Length}），已跳过：{lib.File}");
+                            continue;
+                        }
+                        string actualSha1 = ComputeFileSha1(sourceFile);
+                        if (!string.IsNullOrEmpty(lib.Sha1) &&
+                            !string.Equals(actualSha1, lib.Sha1, StringComparison.OrdinalIgnoreCase))
+                        {
+                            Logger.Warn($"[Hotfix] 扩展 {binding.Record.Id} 的补丁文件 SHA1 不符（声明 {lib.Sha1}，实际 {actualSha1}），已跳过：{lib.File}");
+                            continue;
+                        }
+                        string targetLocal = McLibGet(lib.Target, CustomMcFolder: customMcFolder);
+                        if (!MaterializeHotfixFile(sourceFile, targetLocal, actualSha1, out string copyError))
+                        {
+                            Logger.Warn($"[Hotfix] 扩展 {binding.Record.Id} 的补丁文件落地失败（{copyError}），已跳过：{targetLocal}");
+                            continue;
+                        }
+                        Patches[lib.Match] = new McLibEntry
+                        {
+                            OriginalName = lib.Target,
+                            LocalPath = targetLocal,
+                            Url = null,
+                            Size = sourceInfo.Length,
+                            SHA1 = actualSha1
+                        };
+                        Logger.Info($"[Hotfix] 扩展 {binding.Record.Id} 声明支持库补丁：{lib.Match} -> {lib.Target}");
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Warn(ex, $"[Hotfix] 应用扩展 {binding.Record.Id} 的补丁声明失败：{lib.Match}");
+                    }
+                }
+            }
+            return Patches;
+        }
+
+        private static string ComputeFileSha1(string path)
+        {
+            using var stream = File.OpenRead(path);
+            return Convert.ToHexString(SHA1.HashData(stream)).ToLowerInvariant();
+        }
+
+        /// <summary>把补丁文件写到目标库路径（目标缺失或内容不符时才复制，经临时文件原子替换）。</summary>
+        private static bool MaterializeHotfixFile(string sourceFile, string targetFile, string sourceSha1, out string error)
+        {
+            error = null;
+            try
+            {
+                var sourceInfo = new FileInfo(sourceFile);
+                if (File.Exists(targetFile))
+                {
+                    var targetInfo = new FileInfo(targetFile);
+                    if (targetInfo.Length == sourceInfo.Length &&
+                        string.Equals(ComputeFileSha1(targetFile), sourceSha1, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+                string dir = Path.GetDirectoryName(targetFile);
+                if (!string.IsNullOrEmpty(dir))
+                    DirectoryUtils.Create(dir);
+                string temp = targetFile + ".pcltmp";
+                File.Copy(sourceFile, temp, true);
+                File.Move(temp, targetFile, true);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
         }
 
         /// <summary>
@@ -2605,7 +2712,9 @@ namespace PCL
             {
                 Logger.Warn("设置要求尽量忽略文件检查，这可能会保留有误的文件");
                 // 无论是否忽略文件检查，都必须把 FreeType 补丁文件装到位，否则 Minecraft2Shell 修复会被跳过
-                var FreeTypePatchPaths = new HashSet<string>(McFreeTypePatches.Values.Select(Patch => McLibGet(Patch.OriginalName)), StringComparer.OrdinalIgnoreCase);
+                var FreeTypePatchPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var Patch in McLibPatchesGet(ModMinecraft.McFolderSelected).Values)
+                    FreeTypePatchPaths.Add(Patch.LocalPath);
                 Result = Result.Where(f => { if (FreeTypePatchPaths.Contains(f.LocalPath)) { return true; } if (FileUtils.Exists(f.LocalPath)) { Logger.Warn($"跳过下载的支持库文件：{f.LocalPath}"); return false; } else { return true; } }).ToList();
             }
 

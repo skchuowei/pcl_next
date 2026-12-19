@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -26,6 +27,8 @@ namespace PCL
         {
             if (entry is null)
                 throw new Exception("扩展条目为空");
+            if (entry.IsOfficialBundle)
+                throw new Exception("官方补丁扩展由 Next 自动选择版本，请使用 InstallOfficialBundle");
             if (!entry.IsValid)
                 throw new Exception("该条目未通过校验：" + entry.Error);
             if (!entry.Installable)
@@ -39,7 +42,7 @@ namespace PCL
 
             onStage?.Invoke("正在下载扩展包…");
             Logger.Info($"[ExtMarket] 开始下载 {entry.Id} {entry.Version}：{entry.PackageUrl}");
-            byte[] package = ModGitHub.GetBytes(entry.PackageUrl);
+            byte[] package = DownloadPackage(entry);
 
             string actual = Sha256Of(package);
             if (!actual.Equals(entry.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -70,6 +73,42 @@ namespace PCL
                     Logger.Info($"[ExtMarket] 清理下载暂存失败（不影响安装）：{tempPath}｜{ex.Message}");
                 }
             }
+        }
+
+        /// <summary>
+        /// 安装扩展市场里的单一「官方补丁扩展」条目：不下发固定包，而是交给 OfficialHotfixManager
+        /// 按当前 Next 的 VersionCode 重新读取官方索引，自动选择并安装 / 更新所有适用修复包。
+        /// </summary>
+        public static List<string> InstallOfficialBundle(ExtMarketEntry entry, Action<string> onStage = null)
+        {
+            if (entry is null || !entry.IsOfficialBundle)
+                throw new Exception("该条目不是官方补丁扩展");
+            if (!entry.IsValid)
+                throw new Exception("官方补丁扩展条目未通过校验：" + entry.Error);
+            if (!entry.Installable)
+                throw new Exception(string.IsNullOrEmpty(entry.Note)
+                    ? "当前版本暂时无法安装官方补丁扩展"
+                    : entry.Note);
+
+            var installedIds = OfficialHotfixManager.InstallForCurrentNext(stage => onStage?.Invoke(stage));
+            Logger.Info($"[ExtMarket] 官方补丁扩展安装完成（Next 自动选择）：{string.Join("、", installedIds)}");
+            return installedIds;
+        }
+
+        /// <summary>官方本地调试索引解析出的包路径允许直接读取，其它条目一律走 GitHub 请求层。</summary>
+        private static byte[] DownloadPackage(ExtMarketEntry entry)
+        {
+            bool isHttp = Uri.TryCreate(entry.PackageUrl, UriKind.Absolute, out var uri) &&
+                          (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+            if (isHttp)
+                return ModGitHub.GetBytes(entry.PackageUrl);
+            if (entry.IsOfficial && Path.IsPathRooted(entry.PackageUrl))
+            {
+                if (!File.Exists(entry.PackageUrl))
+                    throw new Exception("官方补丁包文件不存在：" + entry.PackageUrl);
+                return File.ReadAllBytes(entry.PackageUrl);
+            }
+            throw new Exception("扩展包地址无效：" + entry.PackageUrl);
         }
 
         public static string Sha256Of(byte[] data)
