@@ -116,12 +116,13 @@ namespace PCL
             return item;
         }
 
-        /// <summary>进入指定存档的详情页（目前只有文字翻译子页）。</summary>
+        /// <summary>进入指定存档的详情页（文字翻译 / 备份还原 / 物品与实体清理）。</summary>
         public static void OpenWorld(WorldSummary world)
         {
             if (world is null)
                 return;
             PageWorldLeft.World = world;
+            ModMain.FrmWorldLeft?.ResetForWorld();
             ModMain.FrmMain.PageChange(
                 new FormMain.PageStackData { Page = FormMain.PageType.InstanceWorld },
                 FormMain.PageSubType.WorldTranslate);

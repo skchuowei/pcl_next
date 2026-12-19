@@ -1848,8 +1848,10 @@ namespace PCL
             InstanceModLang = 8,
             /// <summary>存档管理（版本设置 → 存档列表）。</summary>
             InstanceWorld = 9,
-            /// <summary>存档详情子页：文字翻译。以后新增存档功能时在此追加编号。</summary>
-            WorldTranslate = 0
+            /// <summary>存档详情子页：文字翻译、备份还原、物品与实体清理。</summary>
+            WorldTranslate = 0,
+            WorldBackup = 1,
+            WorldCleanup = 2
         }
         /// <summary>
     /// 获取次级页面的名称。若并非次级页面则返回空字符串，故可以以此判断是否为次级页面。

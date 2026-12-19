@@ -13,8 +13,23 @@ namespace PCL
         /// <summary>当前正在查看的存档；由存档列表页在跳转前赋值。</summary>
         public static WorldSummary World = null;
 
-        /// <summary>「文字翻译」右页实例（由本页统一缓存）。</summary>
+        /// <summary>「文字翻译」「备份还原」「物品与实体清理」右页实例（由本页统一缓存）。</summary>
         public static PageWorldTranslate FrmWorldTranslate = null;
+        public static PageWorldBackup FrmWorldBackup = null;
+        public static PageWorldCleanup FrmWorldCleanup = null;
+
+        /// <summary>当前存档的专属备份目录（位于实例 backups\worlds\&lt;存档文件夹名&gt;）。</summary>
+        public static string BackupDirectory
+        {
+            get
+            {
+                var world = World;
+                var instance = PageInstanceLeft.Instance;
+                if (world is null || instance is null || string.IsNullOrWhiteSpace(instance.PathVersion))
+                    return "";
+                return WorldBackupService.GetBackupDirectory(instance.PathVersion, world.FolderName);
+            }
+        }
 
         public FormMain.PageSubType PageID = FormMain.PageSubType.WorldTranslate;
 
@@ -22,6 +37,8 @@ namespace PCL
         {
             InitializeComponent();
             this.ItemTranslate.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
+            this.ItemBackup.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
+            this.ItemCleanup.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
         }
 
         private void PageCheck(FrameworkElement sender, ModBase.RouteEventArgs e)
@@ -41,6 +58,18 @@ namespace PCL
                         if (FrmWorldTranslate is null)
                             FrmWorldTranslate = new PageWorldTranslate();
                         return FrmWorldTranslate;
+                    }
+                case FormMain.PageSubType.WorldBackup:
+                    {
+                        if (FrmWorldBackup is null)
+                            FrmWorldBackup = new PageWorldBackup();
+                        return FrmWorldBackup;
+                    }
+                case FormMain.PageSubType.WorldCleanup:
+                    {
+                        if (FrmWorldCleanup is null)
+                            FrmWorldCleanup = new PageWorldCleanup();
+                        return FrmWorldCleanup;
                     }
                 default:
                     {
@@ -73,7 +102,19 @@ namespace PCL
         public void Refresh_Click(object sender, EventArgs e)
         {
             FrmWorldTranslate?.RefreshWorld();
+            FrmWorldBackup?.RefreshWorld();
+            FrmWorldCleanup?.RefreshWorld();
             this.ItemTranslate.Checked = true;
+        }
+
+        /// <summary>从存档列表进入某个存档时，复位左导航选中项并刷新已缓存的子页。</summary>
+        public void ResetForWorld()
+        {
+            PageID = FormMain.PageSubType.WorldTranslate;
+            this.ItemTranslate.Checked = true;
+            FrmWorldTranslate?.RefreshWorld();
+            FrmWorldBackup?.RefreshWorld();
+            FrmWorldCleanup?.RefreshWorld();
         }
     }
 }
