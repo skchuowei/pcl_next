@@ -960,12 +960,19 @@ namespace PCL
                 PCL.Core.Link.PclLinkScaffoldClient.GateInfo gate = _scaffoldClient.GetGate();
                 if (gate is not null && gate.Port > 0 && !string.IsNullOrEmpty(gate.Ticket))
                 {
-                    // 房主启用了准入网关：overlay 上 MC 端口不开放，只能经网关隧道进
+                    // 房主启用了准入网关：overlay 上 MC 端口不开放，只能经网关隧道进。
+                    // EasyTier 以 --no-tun 运行，本机没有 overlay 路由，隧道客户端不能直连 10.x，
+                    // 必须像协议端口、联机包直传口一样，先建一条本地 port-forward 再连 127.0.0.1。
                     SetStatus("房主启用了准入网关，正在进行认证…");
-                    _gateClient = new PCL.Core.Link.PclLinkGate.Client(LocalJoinPort, host.Value.Ip, gate.Port,
+                    int gateForwardPort = ModLinkEasyTier.FindFreePort();
+                    if (gateForwardPort == LocalJoinPort)
+                        gateForwardPort = ModLinkEasyTier.FindFreePort(LocalJoinPort + 1);
+                    await ModLinkEasyTier.AddPortForwardAsync(_rpcPort, "tcp", gateForwardPort,
+                        host.Value.Ip, gate.Port, ct).ConfigureAwait(false);
+                    _gateClient = new PCL.Core.Link.PclLinkGate.Client(LocalJoinPort, "127.0.0.1", gateForwardPort,
                         _networkSecret, gate.Ticket, msg => Logger.Info("联机网关：" + msg));
                     _gateClient.Start();
-                    Logger.Info($"联机：已通过网关认证（本地 {LocalJoinPort} → {host.Value.Ip}:{gate.Port}）");
+                    Logger.Info($"联机：已通过网关认证（本地 {LocalJoinPort} → 127.0.0.1:{gateForwardPort} → {host.Value.Ip}:{gate.Port}）");
                 }
                 else
                 {

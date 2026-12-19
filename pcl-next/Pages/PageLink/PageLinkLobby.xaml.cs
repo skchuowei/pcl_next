@@ -45,6 +45,8 @@ namespace PCL
         private bool _loadingDone;
         /// <summary>当前可直接连接的游戏地址（成员是本机转发口，房主是直连地址）。</summary>
         private string _address = "";
+        /// <summary>成员侧联机包下载 / 导入进行中，防止重复点击导致重复导入。</summary>
+        private bool _downloadingPack;
 
         #endregion
 
@@ -370,10 +372,21 @@ namespace PCL
                 this.BtnManualPort.Visibility = Visibility.Collapsed;
                 this.PanMakePack.Visibility = Visibility.Collapsed;
                 this.PanNoPack.Visibility = Visibility.Visible;
-                this.LabPack.Text = "联机包：" + ModLinkPack.MemberPackState +
-                    (ModLinkPack.MemberPackPercent >= 0 ? $"（{ModLinkPack.MemberPackPercent}%）" : "") +
-                    (ModLinkPack.MemberPackSize > 0 ? $" · {ModLinkPack.MemberPackSize / 1024d / 1024d:0.0} MB" : "");
-                this.BtnDownloadPack.IsEnabled = true;
+                bool waiting = ModLinkPack.TryGetWaitMessage(out string waitMessage);
+                if (waiting)
+                {
+                    LinkPackInfo pack = ModLinkSession.GetHostPackInfo();
+                    this.LabPack.Text = "联机包：" + (pack is not null && !string.IsNullOrEmpty(pack.State)
+                        ? pack.State
+                        : "等待房主放出联机包…");
+                }
+                else
+                {
+                    this.LabPack.Text = "联机包：" + ModLinkPack.MemberPackState +
+                        (ModLinkPack.MemberPackPercent >= 0 ? $"（{ModLinkPack.MemberPackPercent}%）" : "") +
+                        (ModLinkPack.MemberPackSize > 0 ? $" · {ModLinkPack.MemberPackSize / 1024d / 1024d:0.0} MB" : "");
+                }
+                this.BtnDownloadPack.IsEnabled = !waiting && !_downloadingPack && !ModLinkPack.HasSyncedPackage;
             }
         }
 
@@ -717,8 +730,27 @@ namespace PCL
 
         private void DownloadPack()
         {
-            if (ModLinkSession.IsHost)
+            if (ModLinkSession.IsHost || _downloadingPack)
                 return;
+            if (ModLinkPack.IsSyncing)
+            {
+                ModMain.Hint("联机包正在下载或导入，请稍候", ModMain.HintType.Blue);
+                return;
+            }
+            if (ModLinkPack.HasSyncedPackage)
+            {
+                ModMain.Hint("联机包已经下载并导入，无需重复下载；可在「使用以前的联机游戏实例」里选择它", ModMain.HintType.Blue);
+                RefreshAll();
+                return;
+            }
+            if (ModLinkPack.TryGetWaitMessage(out string wait))
+            {
+                ModMain.Hint(wait, ModMain.HintType.Blue);
+                RefreshAll();
+                return;
+            }
+            _downloadingPack = true;
+            this.BtnDownloadPack.IsEnabled = false;
             Progress<double> progress = new Progress<double>(value =>
             {
                 this.LabPack.Text = $"联机包：正在下载 {value * 100:0.0}%";
@@ -739,15 +771,27 @@ namespace PCL
                     ModBase.RunInUi(() =>
                     {
                         ModMain.Hint("联机包已交给导入流程，装完会在「版本选择 → 联机实例」里出现", ModMain.HintType.Green);
-                        RefreshAll();
                     });
+                }
+                catch (ModLinkPack.HostPackNotReadyException ex)
+                {
+                    Logger.Info("联机：等待房主放出联机包：" + ex.Message);
+                    ModBase.RunInUi(() => ModMain.Hint(ex.Message, ModMain.HintType.Blue));
+                }
+                catch (ModLinkPack.PackSyncBusyException ex)
+                {
+                    ModBase.RunInUi(() => ModMain.Hint(ex.Message, ModMain.HintType.Blue));
                 }
                 catch (Exception ex)
                 {
                     Logger.Warn(ex, "联机：下载联机包失败");
+                    ModBase.RunInUi(() => ModMain.Hint("下载联机包失败：" + ex.Message, ModMain.HintType.Red));
+                }
+                finally
+                {
                     ModBase.RunInUi(() =>
                     {
-                        ModMain.Hint("下载联机包失败：" + ex.Message, ModMain.HintType.Red);
+                        _downloadingPack = false;
                         RefreshAll();
                     });
                 }

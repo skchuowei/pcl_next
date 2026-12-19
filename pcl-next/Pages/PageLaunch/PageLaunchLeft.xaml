@@ -31,6 +31,7 @@
         <StackPanel x:Name="PanLobbyActions" Grid.Row="3" Grid.ColumnSpan="5" Margin="20,0" Visibility="Collapsed">
             <TextBlock x:Name="LabLobbyState" Margin="4,0,4,10" FontSize="12" TextWrapping="Wrap"
                        Foreground="{DynamicResource ColorBrushGray2}" Text="联机大厅" />
+            <local:MyButton x:Name="BtnLobbyLaunch" Height="34" Margin="0,0,0,8" Text="启动游戏" ColorType="Highlight" />
             <local:MyButton x:Name="BtnLobbyDownload" Height="32" Margin="0,0,0,6" Text="下载游戏实例" />
             <local:MyButton x:Name="BtnLobbyUseLink" Height="32" Margin="0,0,0,6" Text="使用以前的联机游戏实例" />
             <local:MyButton x:Name="BtnLobbyUseOther" Height="32" Margin="0,0,0,0" Text="使用其他已下载的游戏实例" />

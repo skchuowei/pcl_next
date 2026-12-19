@@ -38,6 +38,47 @@ namespace PCL
         /// <summary>成员侧联机包大小（字节）；0 表示还没拿到。</summary>
         public static long MemberPackSize { get; private set; }
 
+        /// <summary>房主还没放出联机包：属于正常等待状态，不是同步失败。</summary>
+        public sealed class HostPackNotReadyException : Exception
+        {
+            public HostPackNotReadyException(string message) : base(message) { }
+        }
+
+        /// <summary>已经有一条联机包同步流程在跑（下载或导入），避免重复点击导致两次导入。</summary>
+        public sealed class PackSyncBusyException : Exception
+        {
+            public PackSyncBusyException(string message) : base(message) { }
+        }
+
+        private static int _syncBusy;
+
+        /// <summary>是否有联机包下载 / 导入流程正在进行。</summary>
+        public static bool IsSyncing => Volatile.Read(ref _syncBusy) != 0;
+
+        /// <summary>本次大厅里是否已经成功下载并交给过导入流程。</summary>
+        public static bool HasSyncedPackage =>
+            MemberPackState == "已交给导入安装" || MemberPackState == "已导入";
+
+        /// <summary>房主侧联机包是否可用；不可用时给出普通提示文案。</summary>
+        public static bool TryGetWaitMessage(out string message)
+        {
+            LinkPackInfo info = ModLinkSession.GetHostPackInfo();
+            if (info is not null && info.Available)
+            {
+                message = "";
+                return false;
+            }
+            message = BuildWaitMessage(info);
+            return true;
+        }
+
+        private static string BuildWaitMessage(LinkPackInfo info)
+        {
+            return info is null || string.IsNullOrEmpty(info.State)
+                ? "房主还没有放出联机包（房主要先启动游戏、开局域网，并等包生成完）"
+                : "房主侧联机包未就绪：" + info.State;
+        }
+
         /// <summary>协议里给出的相对路径前缀。</summary>
         private const string PackagePrefix = "package/";
 
@@ -122,12 +163,7 @@ namespace PCL
         {
             LinkPackInfo info = ModLinkSession.GetHostPackInfo();
             if (info is null || !info.Available)
-            {
-                string hint = info is null || string.IsNullOrEmpty(info.State)
-                    ? "房主还没有放出联机包（房主要先启动游戏、开局域网，并等包生成完）"
-                    : "房主侧联机包未就绪：" + info.State;
-                throw new Exception(hint);
-            }
+                throw new HostPackNotReadyException(BuildWaitMessage(info));
             if (string.IsNullOrEmpty(info.Sha256) || info.Port <= 0 || string.IsNullOrEmpty(info.Name))
                 throw new Exception("房主给的联机包信息不完整，请让房主重发一次");
             string hostIp = ModLinkSession.HostOverlayIp;
@@ -225,6 +261,18 @@ namespace PCL
             if (string.IsNullOrWhiteSpace(name))
                 name = Path.GetFileNameWithoutExtension(packagePath);
             EnterLobby();
+            // 同一实例的导入任务还在任务栏里（进行中或已完成）时，ModpackInstall 会因重名直接抛
+            // OperationCanceledException；对成员来说这不是失败，直接沿用已有导入任务即可，
+            // 否则重复点一次「下载并导入」就会把状态误标成「同步失败」。
+            string loaderName = "导入包重新安装：" + name + " ";
+            foreach (ModLoader.LoaderBase existing in ModLoader.LoaderTaskbar)
+            {
+                if ((existing?.Name ?? "") == loaderName && existing is ModLoader.LoaderCombo<string> combo)
+                {
+                    Logger.Info($"联机：联机包实例「{name}」已在安装或已导入，跳过重复导入");
+                    return combo;
+                }
+            }
             ModLoader.LoaderCombo<string> loader = ModModpack.ModpackInstall(packagePath, name);
             Logger.Info($"联机：已按正常导入逻辑安装联机包 {Path.GetFileName(packagePath)} → " +
                         $"{ModLinkRuntime.InstancesRoot}versions\\{name}");
@@ -240,28 +288,49 @@ namespace PCL
                 MemberPackState = text;
                 MemberPackPercent = percent;
             }
-            SetState("正在确认联机包", 0);
-            stage?.Invoke("正在向房主确认联机包…");
-            IProgress<double> relay = new Progress<double>(value =>
-            {
-                MemberPackPercent = (int)Math.Round(value * 100);
-                progress?.Report(value);
-            });
+            if (Interlocked.CompareExchange(ref _syncBusy, 1, 0) != 0)
+                throw new PackSyncBusyException("联机包正在下载或导入，请稍候");
             try
             {
-                string path = await DownloadAsync(relay, ct).ConfigureAwait(false);
-                try { MemberPackSize = new FileInfo(path).Length; } catch { /* 忽略 */ }
-                SetState("下载完成，正在按导入包流程安装", 100);
-                stage?.Invoke("下载完成，正在按正常导入包流程安装…");
-                ImportPackage(path);
-                MemberPackState = "已交给导入安装";
-                return path;
+                if (MemberPackState == "已交给导入安装" || MemberPackState == "已导入")
+                {
+                    stage?.Invoke("联机包已下载并导入，无需重复下载");
+                    return null;
+                }
+                SetState("正在确认联机包", 0);
+                stage?.Invoke("正在向房主确认联机包…");
+                IProgress<double> relay = new Progress<double>(value =>
+                {
+                    MemberPackPercent = (int)Math.Round(value * 100);
+                    progress?.Report(value);
+                });
+                try
+                {
+                    string path = await DownloadAsync(relay, ct).ConfigureAwait(false);
+                    try { MemberPackSize = new FileInfo(path).Length; } catch { /* 忽略 */ }
+                    SetState("下载完成，正在按导入包流程安装", 100);
+                    stage?.Invoke("下载完成，正在按正常导入包流程安装…");
+                    ImportPackage(path);
+                    MemberPackState = "已交给导入安装";
+                    return path;
+                }
+                catch (HostPackNotReadyException)
+                {
+                    // 等房主放出包是正常状态：不标「同步失败」，也不保留旧进度
+                    MemberPackState = "等待房主放出联机包";
+                    MemberPackPercent = -1;
+                    throw;
+                }
+                catch
+                {
+                    MemberPackState = "同步失败";
+                    MemberPackPercent = -1;
+                    throw;
+                }
             }
-            catch
+            finally
             {
-                MemberPackState = "同步失败";
-                MemberPackPercent = -1;
-                throw;
+                Interlocked.Exchange(ref _syncBusy, 0);
             }
         }
 

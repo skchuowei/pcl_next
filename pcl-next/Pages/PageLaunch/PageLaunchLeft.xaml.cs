@@ -36,7 +36,8 @@ namespace PCL
             ModLangService.BusyChanged += () => ModBase.RunInUi(RefreshButtonsUI);
             this.BtnCancel.Click += (p1, p2) => BtnCancel_Click();
             this.BtnMore.Click += (p1, p2) => BtnMore_Click();
-            // 联机大厅三入口（房间里才显示）
+            // 联机大厅四入口（房间里才显示）
+            this.BtnLobbyLaunch.Click += (p1, p2) => LaunchButtonClick();
             this.BtnLobbyDownload.Click += (p1, p2) => BtnLobbyDownload_Click();
             this.BtnLobbyUseLink.Click += (p1, p2) => BtnLobbyUseLink_Click();
             this.BtnLobbyUseOther.Click += (p1, p2) => BtnLobbyUseOther_Click();
@@ -1612,6 +1613,8 @@ namespace PCL
             this.BtnLobbyDownload.Visibility = showLobbyActions ? Visibility.Visible : Visibility.Collapsed;
             this.BtnLobbyUseLink.Visibility = showLobbyActions ? Visibility.Visible : Visibility.Collapsed;
             this.BtnLobbyUseOther.Visibility = Visibility.Visible;
+            this.BtnLobbyLaunch.Visibility = showLobbyActions ? Visibility.Visible : Visibility.Collapsed;
+            RefreshLobbyLaunchButton();
             if (!inRoom)
                 return;
             string game = ModLinkRuntime.HasGame
@@ -1623,11 +1626,43 @@ namespace PCL
                 : $"{role} · 房间 {ModLinkSession.RoomNumber}\n{game}");
         }
 
+        /// <summary>
+        /// 联机成员面板里的「启动游戏」按钮跟随真正启动栏的状态（加载中 / 未选实例时禁用，
+        /// Mod 汉化中同步显示），避免成员面板隐藏了启动栏后失去启动入口。
+        /// </summary>
+        private void RefreshLobbyLaunchButton()
+        {
+            if (this.BtnLobbyLaunch is null)
+                return;
+            bool busy = ModLangService.IsBusy;
+            bool ready = !busy && this.BtnLaunch.Text == "启动游戏" && this.BtnLaunch.IsEnabled;
+            this.BtnLobbyLaunch.Text = busy ? "Mod 汉化中" : "启动游戏";
+            this.BtnLobbyLaunch.IsEnabled = ready;
+        }
+
         /// <summary>成员：从房主整包下载，装进联机实例文件夹（走正常导入包流程）。</summary>
         private void BtnLobbyDownload_Click()
         {
             if (ModLinkSession.IsHost)
                 return;
+            if (ModLinkPack.IsSyncing)
+            {
+                ModMain.Hint("联机包正在下载或导入，请稍候", ModMain.HintType.Blue);
+                return;
+            }
+            if (ModLinkPack.HasSyncedPackage)
+            {
+                string done = "联机包已经下载并导入，无需重复下载；可在「使用以前的联机游戏实例」里选择它";
+                this.LabLobbyState.Text = done;
+                ModMain.Hint(done, ModMain.HintType.Blue);
+                return;
+            }
+            if (ModLinkPack.TryGetWaitMessage(out string wait))
+            {
+                this.LabLobbyState.Text = wait;
+                ModMain.Hint(wait, ModMain.HintType.Blue);
+                return;
+            }
             this.BtnLobbyDownload.IsEnabled = false;
             this.LabLobbyState.Text = "正在向房主确认联机包…";
             // 进度回调必须在界面线程创建，否则跨线程写 TextBlock 会抛异常
@@ -1648,6 +1683,25 @@ namespace PCL
                         this.LabLobbyState.Text = "已交给导入包安装流程，装完就能在「使用以前的联机游戏实例」里选它启动。";
                         this.BtnLobbyDownload.IsEnabled = true;
                         ModMain.Hint("联机实例正在安装，装完会自动出现在实例列表里", ModMain.HintType.Green);
+                    });
+                }
+                catch (ModLinkPack.HostPackNotReadyException ex)
+                {
+                    Logger.Info("联机：启动页等待房主放出联机包：" + ex.Message);
+                    ModBase.RunInUi(() =>
+                    {
+                        this.BtnLobbyDownload.IsEnabled = true;
+                        this.LabLobbyState.Text = ex.Message;
+                        ModMain.Hint(ex.Message, ModMain.HintType.Blue);
+                    });
+                }
+                catch (ModLinkPack.PackSyncBusyException ex)
+                {
+                    ModBase.RunInUi(() =>
+                    {
+                        this.BtnLobbyDownload.IsEnabled = true;
+                        this.LabLobbyState.Text = ex.Message;
+                        ModMain.Hint(ex.Message, ModMain.HintType.Blue);
                     });
                 }
                 catch (Exception ex)
@@ -1869,6 +1923,7 @@ namespace PCL
             {
                 ModMain.FrmLaunchLeft.BtnMore.Visibility = ModMain.FrmLaunchLeft.BtnVersion.Visibility;
             }
+            RefreshLobbyLaunchButton();
         }
         // 取消按钮
         public void BtnCancel_Click()

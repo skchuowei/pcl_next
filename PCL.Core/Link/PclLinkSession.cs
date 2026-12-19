@@ -289,8 +289,15 @@ namespace PCL.Core.Link
                     PclLinkScaffoldClient.GateInfo? gate = scaffold.GetGate();
                     if (gate is not null && gate.Port > 0 && !string.IsNullOrEmpty(gate.Ticket))
                     {
+                        // CLI 同样以 --no-tun 启动 EasyTier，隧道子进程不能直连 overlay 的网关端口，
+                        // 先加一条本地转发，再让子进程连 127.0.0.1。
+                        int localGate = PclLinkEasyTier.FindFreePort(30000, reserved);
+                        if (localGate == localPort)
+                            localGate = PclLinkEasyTier.FindFreePort(30000, reserved);
+                        await AddForwardAsync(workDir, rpcPort, "tcp", localGate, options.OverlayIp, gate.Port, ct)
+                            .ConfigureAwait(false);
                         // CLI 进程退出后隧道就没了：必须交给独立子进程常驻
-                        state.TunnelPid = StartGateTunnel(workDir, localPort, options.OverlayIp, gate.Port,
+                        state.TunnelPid = StartGateTunnel(workDir, localPort, "127.0.0.1", localGate,
                             info.FullSecret, gate.Ticket);
                         state.GatePort = gate.Port;
                         status?.Invoke($"准入网关已握手，隧道子进程 PID {state.TunnelPid}");
