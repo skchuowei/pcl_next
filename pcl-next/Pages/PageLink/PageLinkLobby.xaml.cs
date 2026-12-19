@@ -43,6 +43,10 @@ namespace PCL
         private string _detailId = "";
         /// <summary>过渡页是否已经结束（进入大厅后不再回加载页）。</summary>
         private bool _loadingDone;
+        /// <summary>进入 Ready 阶段的时刻（TickCount64），0 表示还没进入；用于给进度条收尾兜底。</summary>
+        private long _readyAt;
+        /// <summary>Ready 之后进度条最多再走多久（毫秒）就强制满格：终态不该继续「缓慢爬升」。</summary>
+        private const long ReadySettleMilliseconds = 400;
         /// <summary>当前可直接连接的游戏地址（成员是本机转发口，房主是直连地址）。</summary>
         private string _address = "";
         /// <summary>成员侧联机包下载 / 导入进行中，防止重复点击导致重复导入。</summary>
@@ -139,6 +143,7 @@ namespace PCL
             if (_loadingDone)
                 return;
             ModLinkSession.Stage stage = ModLinkSession.CurrentStage;
+            bool ready = stage == ModLinkSession.Stage.Ready;
             double target = stage switch
             {
                 ModLinkSession.Stage.Preparing => 45d,
@@ -147,9 +152,21 @@ namespace PCL
                 ModLinkSession.Stage.Failed => ModLinkRuntime2Progress(),
                 _ => 0d
             };
-            _progress += (target - _progress) * 0.12d;
-            if (target >= 100d && _progress > 99.2d)
-                _progress = 100d;
+            if (ready)
+            {
+                // Ready 是终态，最后一段不能再按 0.12 做渐近逼近：
+                // 500ms 一帧、每帧只吃掉 12% 的差值，从 80% 爬到 99% 要十几秒，
+                // 界面上就是「标题已经写着进入大厅了，进度条却卡在 91%」。
+                // 这里改成每帧至少 5%、并按时间兜底，最多两帧就收尾。
+                if (_readyAt == 0) _readyAt = Environment.TickCount64;
+                _progress = Math.Min(100d, _progress + Math.Max(5d, (100d - _progress) * 0.5d));
+                if (Environment.TickCount64 - _readyAt >= ReadySettleMilliseconds) _progress = 100d;
+            }
+            else
+            {
+                _readyAt = 0;
+                _progress += (target - _progress) * 0.12d;
+            }
             RefreshLoadBar();
 
             bool host = ModLinkSession.IsHost;
@@ -162,7 +179,8 @@ namespace PCL
                     LabLoadTitle.Text = "正在建立联机网络";
                     break;
                 case ModLinkSession.Stage.Ready:
-                    LabLoadTitle.Text = "已进入联机大厅";
+                    // 进度没走完之前先说「正在进入」，避免「已进入大厅 + 还在加载」的自相矛盾
+                    LabLoadTitle.Text = _progress >= 100d ? "已进入联机大厅" : "正在进入联机大厅";
                     break;
                 case ModLinkSession.Stage.Failed:
                     LabLoadTitle.Text = "联机没有建立起来";
@@ -178,7 +196,7 @@ namespace PCL
                 _timer.Stop();
                 return;
             }
-            if (stage == ModLinkSession.Stage.Ready && _progress >= 99d)
+            if (ready && _progress >= 100d)
             {
                 _loadingDone = true;
                 EnterLobby();
@@ -198,11 +216,40 @@ namespace PCL
 
         private void EnterLobby()
         {
-            PanLoading.Visibility = Visibility.Collapsed;
+            // 交叉过渡（2026-12-19）：加载卡淡出 + 大厅从下方 12px 滑入淡现。
+            // 旧实现是 PanLoading 瞬间 Collapsed、PanLobby 只有淡入，两帧之间直接换版，
+            // 观感上等于「没有切换动画」。
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+
+            var fadeOut = new DoubleAnimation(1d, 0d, TimeSpan.FromMilliseconds(150))
+            {
+                EasingFunction = ease,
+                FillBehavior = FillBehavior.Stop,
+            };
+            fadeOut.Completed += (_, __) =>
+            {
+                PanLoading.Visibility = Visibility.Collapsed;
+                PanLoading.Opacity = 1d;
+            };
+            PanLoading.BeginAnimation(OpacityProperty, fadeOut);
+
             PanLobby.Visibility = Visibility.Visible;
             PanLobby.Opacity = 0d;
+            var slide = new TranslateTransform(0d, 12d);
+            PanLobby.RenderTransform = slide;
             PanLobby.BeginAnimation(OpacityProperty,
-                new DoubleAnimation(0d, 1d, TimeSpan.FromMilliseconds(240)) { EasingFunction = new CubicEase() });
+                new DoubleAnimation(0d, 1d, TimeSpan.FromMilliseconds(260))
+                {
+                    EasingFunction = ease,
+                    BeginTime = TimeSpan.FromMilliseconds(70),
+                });
+            slide.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(12d, 0d, TimeSpan.FromMilliseconds(300))
+                {
+                    EasingFunction = ease,
+                    BeginTime = TimeSpan.FromMilliseconds(70),
+                });
+
             RefreshLobby();
             Logger.Info("联机：联机大厅已显示");
         }
