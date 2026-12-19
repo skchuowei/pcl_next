@@ -107,6 +107,35 @@ namespace PCL
             "https://etnode.zkitefly.eu.org/-node2"
         };
 
+        /// <summary>
+        /// 过滤掉当前平台注定连不上的节点条目（2026-12-19 新增）。
+        /// <para>
+        /// <c>faketcp://</c> 要把原始套接字绑到指定网卡：Windows 上 EasyTier 按网卡名解析，
+        /// 本机实测每约 0.5 秒报一次 <c>Network interface 'WLAN' not found</c> 并无限重试，
+        /// 一次联机 8 分钟刷出 612 行日志、连接永远建不起来。
+        /// 同一个节点另有 <c>udp://</c> 与 <c>quic://</c> 两条通道，去掉 faketcp 不影响连通性；
+        /// 用户手填的自定义节点也走这里，避免同样的刷屏。
+        /// </para>
+        /// </summary>
+        public static IEnumerable<string> FilterSupportedPeers(IEnumerable<string> peers)
+        {
+            if (peers is null)
+                yield break;
+            foreach (string peer in peers)
+            {
+                if (string.IsNullOrWhiteSpace(peer))
+                    continue;
+                string trimmed = peer.Trim();
+                if (OperatingSystem.IsWindows() &&
+                    trimmed.StartsWith("faketcp://", StringComparison.OrdinalIgnoreCase))
+                {
+                    Logger.Info($"[联机] 跳过不受支持的节点协议（Windows 无法绑定原始套接字）：{trimmed}");
+                    continue;
+                }
+                yield return trimmed;
+            }
+        }
+
         private static string RootDir => Paths.AppDataThenName + @"Link\EasyTier\";
         private static string CorePath => RootDir + "easytier-core.exe";
         private static string CliPath => RootDir + "easytier-cli.exe";

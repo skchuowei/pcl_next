@@ -1370,7 +1370,7 @@ namespace PCL
                 args.Add("-p");
                 args.Add(direct);
             }
-            foreach (string peer in GetPeers())
+            foreach (string peer in ModLinkEasyTier.FilterSupportedPeers(GetPeers()))
             {
                 args.Add("-p");
                 args.Add(peer);

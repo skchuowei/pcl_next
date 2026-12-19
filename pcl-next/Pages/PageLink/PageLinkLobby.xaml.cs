@@ -66,13 +66,13 @@ namespace PCL
                 StartTimer();
                 RefreshAll();
             };
-            Unloaded += (_, __) => _timer.Stop();
+            Unloaded += (_, __) => StopTimers();
             PageEnter += () =>
             {
                 StartTimer();
                 RefreshAll();
             };
-            PageExit += () => _timer.Stop();
+            PageExit += () => StopTimers();
 
             _timer.Tick += (_, __) => Tick();
             _barBrushDefault = RectLoadBar.Background;
@@ -121,6 +121,27 @@ namespace PCL
         {
             if (!_timer.IsEnabled)
                 _timer.Start();
+        }
+
+        /// <summary>
+        /// 页面离开时停掉两个定时器（2026-12-19 修复）。
+        /// <para>
+        /// 只停 <see cref="_timer"/> 是不够的：进度满格后还有 380ms 的收尾窗口由
+        /// <see cref="_finishTimer"/> 负责切页。用户在这个窗口里点「返回」离开，
+        /// 收尾定时器仍会 tick，把 <c>_loadingDone</c> 置 true 并在已卸载的页面上跑 <see cref="EnterLobby"/>；
+        /// 下次进来 <see cref="RefreshLoading"/> 看到 <c>_loadingDone</c> 直接 return，
+        /// 界面就停在「加载 100%」再也不进大厅。这里连同收尾状态一起复位，让下一次进入重新走完整动画。
+        /// </para>
+        /// </summary>
+        private void StopTimers()
+        {
+            _timer.Stop();
+            _finishTimer.Stop();
+            if (_finishing)
+            {
+                _finishing = false;
+                RectLoadBar.Background = _barBrushDefault;
+            }
         }
 
         private void Tick()
