@@ -283,6 +283,17 @@ internal sealed class FileTask
                 .ToList();
             if (candidates.Count == 0) return null;
 
+            // 小文件（≤32MB）粘住首包竞速赢家（2026-12-19）：
+            // 这类文件本身只需几秒，多源并行省不下多少时间，却会把分块摊给竞速落败的源。
+            // 真机 Forge 安装器（8.8MB，镜像 4.5MB/s、官方 maven 只有 16KB/s 的滴流）：
+            // 12 条分块里 8 条压在官方源上，整段 0～36KB/s 抖动 2 分钟；只让赢家独占 2 秒即可下完。
+            // 大文件（>32MB）才值得多源分担，那里单源吞吐确实是瓶颈。
+            if (FileSize is > 0 and <= 32L * 1024 * 1024 && Sources.Any(s => s.HedgeWins > 0))
+            {
+                candidates = candidates.Where(s => s.HedgeWins > 0).ToList();
+                if (candidates.Count == 0) return null;
+            }
+
             if (!options.MultiSourceParallel)
             {
                 // 旧行为：只允许首包竞速赢家参与追加分块。
@@ -301,6 +312,15 @@ internal sealed class FileTask
                     .ThenBy(s => s.Id)
                     .First();
             }
+
+            // 只把「已经证明能出数据」的源拉进并行池（2026-12-19）：
+            // 从未送达任何字节、也没赢过首包竞速的源，多半是被墙 / 建连后不发数据的死连接。
+            // 把追加分块压上去只能白等一个连接超时，真机表现为整个下载阶段 0 B/s 卡几分钟
+            // （Forge 安装器：官方 maven 在国内不可达，分块被摊过去后一次就要等 15 秒）。
+            // 仍保留它们做兜底：当没有任何源证明过自己时，下面的流程照旧会把分块派给它们。
+            if (candidates.Any(s => s.HedgeWins > 0 || s.SpeedSampleBytes > 0))
+                candidates = candidates.Where(s => s.HedgeWins > 0 || s.SpeedSampleBytes > 0).ToList();
+            if (candidates.Count == 0) return null;
 
             // 多源并行：参与源数有限，名额已满时只在已参与的源里继续挑。
             // 否则每轮追加大概率挑到新源，分块被摊给 5、6 个源各一两条连接，反而整体变慢。
@@ -601,7 +621,12 @@ internal sealed class FileTask
                             }
                             start = broken.Start + covered;
                             rangeEnd = brokenEnd;
-                            source = GetSource(broken.Source.Id + 1);
+                            // 续传选源（2026-12-19）：小文件已定胜负时必须回到赢家。
+                            // 原来固定取「旧源的下一个源」，一遇限流/超时就跳到竞速落败的慢源，
+                            // 真机 Forge 安装器每跳一次就要白等一个连接超时。
+                            source = FileSize is > 0 and <= 32L * 1024 * 1024
+                                ? GetHedgeWinner() ?? GetSource(broken.Source.Id + 1)
+                                : GetSource(broken.Source.Id + 1);
                             if (source is null) return null;
                             // 认领动作必须等分块真正创建后才生效：中间还有限频/主机并发等可能提前返回 null，
                             // 若先标记「已被认领」再返回，这一区间就永远没有分块负责（实测卡在 66% 不动）
@@ -864,22 +889,54 @@ internal sealed class FileTask
         }
     }
 
-    /// <summary>是否对本次分块启用首包对冲：仅文件首个分块、至少两个可用源、且未关闭对冲。</summary>
-    private bool ShouldHedge(DownloadOptions options, bool firstThread)
+    /// <summary>
+    /// 取当前文件的首包竞速赢家（2026-12-19）：小文件用它独占连接。
+    /// <para/>没有赢家（首个分块还没跑完竞速）时返回 null，调用方按老规则选源。
+    /// </summary>
+    private DownloadSource? GetHedgeWinner()
     {
-        if (options.HedgeDelayMilliseconds <= 0) return false;
-        if (!firstThread) return false;
-        lock (ChunksLock) return Sources.Count(s => !s.IsFailed) >= 2;
+        lock (ChunksLock)
+        {
+            return Sources
+                .Where(s => !s.IsFailed && s.HedgeWins > 0)
+                .OrderByDescending(s => Interlocked.Read(ref s.DeliveredBytes) > 0)
+                .ThenBy(s => s.Id)
+                .FirstOrDefault();
+        }
     }
 
-    /// <summary>挑选对冲的第二个源：优先历史上赢过竞速、少输的源。</summary>
+    /// <summary>
+    /// 是否对本次分块启用首包对冲（2026-12-19 扩展）。
+    /// <para/>首块：至少两个可用源即对冲，用来快速选出真正的赢家。
+    /// <para/>非首块：只有当「本块的主源从未送出过任何字节、而另一个源已经证明能出数据」时才对冲。
+    /// 这类主源基本是被墙 / 建连后不发数据的死连接，不对冲就要白等一个连接超时；
+    /// 真机 Forge 安装器（镜像 4.5 MB/s、官方 maven 不可达）整段卡 2 分钟 0 B/s 即此。
+    /// </summary>
+    private bool ShouldHedge(DownloadOptions options, bool firstThread, DownloadSource primary)
+    {
+        if (options.HedgeDelayMilliseconds <= 0) return false;
+        lock (ChunksLock)
+        {
+            if (Sources.Count(s => !s.IsFailed) < 2) return false;
+        }
+        if (firstThread) return true;
+        if (Interlocked.Read(ref primary.DeliveredBytes) > 0) return false;
+        return Sources.Any(s => !s.IsFailed && !ReferenceEquals(s, primary) &&
+                                Interlocked.Read(ref s.DeliveredBytes) > 0);
+    }
+
+    /// <summary>
+    /// 挑选对冲的第二个源：优先历史上赢过竞速、少输的源，其次优先已经送出过数据的源
+    /// （2026-12-19：避免挑到另一个同样没出过数据的死源，白开一条连接）。
+    /// </summary>
     private DownloadSource? PickHedgeCandidate(DownloadSource primary)
     {
         lock (ChunksLock)
         {
             return Sources
                 .Where(s => !s.IsFailed && !ReferenceEquals(s, primary))
-                .OrderByDescending(s => s.HedgeWins)
+                .OrderByDescending(s => Interlocked.Read(ref s.DeliveredBytes) > 0)
+                .ThenByDescending(s => s.HedgeWins)
                 .ThenBy(s => s.HedgeLosses)
                 .ThenBy(s => s.Id)
                 .FirstOrDefault();
@@ -990,7 +1047,7 @@ internal sealed class FileTask
             // ---------- 建连 + 响应校验 + 首包 ----------
             // 首块可对冲：主源迟迟不给数据时立即并行请求另一个源，谁先吐首包谁继续，
             // 另一个连接当场断开（官方源能建连却不发数据时，从 30 秒超时缩短到约 1 秒换源）
-            var attempt = ShouldHedge(options, firstThread)
+            var attempt = ShouldHedge(options, firstThread, source)
                 ? await OpenWithHedgeAsync(chunk, source, options, ctx, timeout, firstThread, cancellationToken).ConfigureAwait(false)
                 : await OpenAttemptAsync(chunk, source, options, ctx, timeout, firstThread, cancellationToken).ConfigureAwait(false);
 
