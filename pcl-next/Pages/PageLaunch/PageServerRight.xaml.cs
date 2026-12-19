@@ -88,6 +88,7 @@ namespace PCL
             BtnSaveRaw.Click += (_, _) => SaveRawProperties();
             BtnReloadRaw.Click += (_, _) => RefreshRawProperties(force: true);
             BtnOpenRawFile.Click += (_, _) => OpenMoreSettings();
+            BtnDeleteServer.Click += (_, _) => DeleteServer();
 
             BtnJavaBrowse.Click += (_, _) => BrowseJava();
             BtnSaveSettings.Click += (_, _) => SaveSettings();
@@ -1547,6 +1548,88 @@ namespace PCL
             {
                 Logger.Error(ex, "保存 server.properties 原文失败");
                 ModMain.Hint("保存失败：" + ex.Message, ModMain.HintType.Red);
+            }
+        }
+
+        /// <summary>
+        /// 删除服务器：先从启动器列表移除，可选连服务器目录一起删。
+        /// 目录删除必须先成功再退出管理页，否则会出现「文件还在、列表里却看不见」的半删除状态。
+        /// </summary>
+        private void DeleteServer()
+        {
+            var server = _server;
+            if (server is null) return;
+            if (ModServerRuntime.IsRunning(server))
+            {
+                ModMain.Hint("请先停止服务器再删除。", ModMain.HintType.Red);
+                return;
+            }
+
+            if (ModMain.MyMsgBox(
+                    $"将从启动器移除服务器「{server.Name}」。\n\n服务器目录：{server.Path}\n\n" +
+                    "移除后仍可以重新添加这个目录。是否继续？",
+                    "删除服务器", "继续", "取消", IsWarn: true) != 1)
+                return;
+
+            var choice = ModMain.MyMsgBox(
+                $"是否同时删除服务器目录？\n\n{server.Path}\n\n" +
+                "「删除目录」会连世界、插件与配置一起删除，不可恢复；「仅移除」只从启动器列表移除，文件保留。",
+                "删除服务器文件", "删除目录", "仅移除", "取消", IsWarn: true);
+            if (choice == 3) return;
+            var removeFiles = choice == 1;
+
+            if (removeFiles)
+            {
+                if (!IsSafeServerDirectory(server.Path))
+                {
+                    ModMain.Hint("服务器目录路径看起来不安全（可能是磁盘根目录），已取消删除。", ModMain.HintType.Red);
+                    return;
+                }
+                try
+                {
+                    DeleteDirectoryRobust(server.Path);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error(ex, "删除服务器目录失败：" + server.Path);
+                    ModMain.Hint("删除目录失败（可能仍有文件被占用）：" + ex.Message + "\n\n服务器仍保留在启动器列表中。",
+                        ModMain.HintType.Red);
+                    return;
+                }
+            }
+
+            ModServerRegistry.ExitManagement();
+            ModMain.FrmMain?.PageChange(FormMain.PageType.InstanceSelect);
+            if (ModServerRegistry.BrowsingRoot is { } root)
+                ModMain.FrmSelectRight?.ShowServerRoot(root);
+            ModMain.Hint(removeFiles ? "服务器与目录已删除。" : "已从启动器移除服务器，文件保留。", ModMain.HintType.Green);
+        }
+
+        /// <summary>拒绝删除磁盘根目录、空路径之类明显误操作的目标。</summary>
+        private static bool IsSafeServerDirectory(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            string full;
+            try { full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar); }
+            catch (Exception) { return false; }
+            if (full.Length <= 3) return false;                     // C:\ / C:
+            return Directory.Exists(full) && Directory.GetParent(full) is not null;
+        }
+
+        /// <summary>删目录时先清只读属性再重试：存档里被标记只读的文件会让 Directory.Delete 直接失败。</summary>
+        private static void DeleteDirectoryRobust(string path)
+        {
+            try
+            {
+                Directory.Delete(path, recursive: true);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+                {
+                    try { File.SetAttributes(file, FileAttributes.Normal); } catch { }
+                }
+                Directory.Delete(path, recursive: true);
             }
         }
 

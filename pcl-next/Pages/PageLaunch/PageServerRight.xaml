@@ -305,6 +305,15 @@
                             </WrapPanel>
                         </StackPanel>
                     </local:MyCard>
+                    <local:MyCard Title="删除服务器" Margin="0,0,0,15">
+                        <StackPanel Margin="25,30,25,18">
+                            <TextBlock TextWrapping="Wrap" Opacity="0.75"
+                                       Text="把服务器从启动器列表里移除；也可以选择连服务器目录一起删除（世界、插件、配置都会消失，不可恢复）。运行中的服务器需要先停止。" />
+                            <WrapPanel Margin="0,16,0,0">
+                                <local:MyButton x:Name="BtnDeleteServer" Text="删除服务器" MinWidth="120" Height="34" Padding="16,0" ColorType="Red" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </local:MyCard>
                     <local:MyHint x:Name="HintSettings" Theme="Blue" Visibility="Collapsed" />
                 </StackPanel>
 
