@@ -889,10 +889,15 @@ namespace PCL
                     return;
                 }
 
+                var eulaFile = System.IO.Path.Combine(server.Path, ServerLayout.EulaFileName);
                 ServerLayout.WriteEula(server.Path, true);
+                if (!ServerLayout.IsEulaAccepted(server.Path))
+                    throw new ServerCoreException($"eula.txt 写入后仍读不到 eula=true，请检查文件是否被占用或只读：{eulaFile}");
+                Logger.Info($"已写入 EULA 同意标记：{eulaFile}");
                 MarkInitialized(server);
                 ShowStartHint("已同意 Minecraft EULA，正在启动服务器……", MyHint.Themes.Blue);
-                await StartServerAsync();
+                // 显式传入本次操作的服务器，避免中途 RefreshAll 改写 _server 导致启动被静默跳过
+                await StartServerAsync(server);
                 return;
             }
             catch (Exception ex)
@@ -947,19 +952,39 @@ namespace PCL
             }
         }
 
-        private async Task StartServerAsync()
+        private async Task StartServerAsync(ModServer? target = null)
         {
-            var server = _server;
-            if (server is null) return;
+            // 显式传入的服务器优先：InitializeAsync 内部调用时 _server 可能已被 RefreshAll 改写
+            var server = target ?? _server;
+            if (server is null)
+            {
+                ShowStartHint("没有选中服务器，请回到服务器列表重新选择。", MyHint.Themes.Red);
+                return;
+            }
             if (!server.Metadata.Initialized || !server.Metadata.EulaAccepted)
             {
                 await InitializeAsync();
                 return;
             }
-            if (ModServerRuntime.IsRunning(server)) return;
-            if (!ModServerRuntime.IsPortAvailable(server.Port))
+            if (ModServerRuntime.IsRunning(server))
             {
-                ShowStartHint($"端口 {server.Port} 已被占用，请先在「服务器设置」里换一个端口。", MyHint.Themes.Red);
+                ShowStartHint("服务器已经在运行了。", MyHint.Themes.Yellow);
+                return;
+            }
+
+            // 服务器刚退出时端口可能还在释放过程中，短暂重试后再判定占用，
+            // 避免「刚同意 EULA 就被端口检查拦下」这种静默失败。
+            var port = server.Port;
+            var portFree = ModServerRuntime.IsPortAvailable(port);
+            for (var i = 0; i < 15 && !portFree; i++)
+            {
+                await Task.Delay(400);
+                portFree = ModServerRuntime.IsPortAvailable(port);
+            }
+            if (!portFree)
+            {
+                ShowStartHint($"端口 {port} 已被占用，请先在「服务器设置」里换一个端口。", MyHint.Themes.Red);
+                Logger.Warn($"启动服务器被拦截：端口 {port} 被占用（{server.Path}）", LogBehavior.None);
                 return;
             }
 
@@ -969,6 +994,7 @@ namespace PCL
             BtnStart.IsEnabled = false;
             try
             {
+                Logger.Info($"启动服务器：{server.Name}（{server.Path}），端口 {port}");
                 await ModServerRuntime.StartAsync(server, initializeOnly: false);
                 ShowStartHint("服务器已启动。", MyHint.Themes.Blue);
                 UpdateStatus();

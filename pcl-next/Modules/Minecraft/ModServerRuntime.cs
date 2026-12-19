@@ -148,7 +148,8 @@ namespace PCL
             lock (Sync)
             {
                 LogBuilder.Clear();
-                LogBuilder.AppendLine($"[PCL] 启动 {server.CoreDisplay}");
+                LogBuilder.AppendLine($"[PCL] 启动 {server.CoreDisplay}（{server.Name}）");
+                LogBuilder.AppendLine($"[PCL] 目录 {server.Path.TrimEnd('\\')}，端口 {settings.Port}，模式 {(initializeOnly ? "初始化" : "正式")}");
                 LogBuilder.AppendLine($"[PCL] {startInfo.FileName} {string.Join(' ', args)}");
             }
 
@@ -158,7 +159,7 @@ namespace PCL
                 process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
                 process.OutputDataReceived += (_, e) => AppendLine(e.Data);
                 process.ErrorDataReceived += (_, e) => AppendLine(e.Data);
-                process.Exited += (_, _) => OnProcessExited(process);
+                process.Exited += (_, _) => OnProcessExited(process, initializeOnly);
                 if (!process.Start()) throw new ServerCoreException("服务器进程启动失败");
                 process.BeginOutputReadLine();
                 process.BeginErrorReadLine();
@@ -207,10 +208,15 @@ namespace PCL
             {
                 lock (Sync)
                 {
-                    if (ReferenceEquals(_process, process)) _process = null;
-                    _server = null;
-                    _initializationRun = false;
-                    StartedAt = null;
+                    // 只清理自己这次启动留下的状态：进程秒退时 Exited 事件可能晚于新一次启动，
+                    // 无条件清空会把新一轮运行状态一起抹掉。
+                    if (ReferenceEquals(_process, process))
+                    {
+                        _process = null;
+                        _server = null;
+                        _initializationRun = false;
+                        StartedAt = null;
+                    }
                 }
                 StateChanged?.Invoke();
             }
@@ -249,14 +255,12 @@ namespace PCL
             }
         }
 
-        private static void OnProcessExited(Process process)
+        private static void OnProcessExited(Process process, bool initialization)
         {
             ModServer? server;
-            bool initialization;
             lock (Sync)
             {
                 server = _server;
-                initialization = _initializationRun;
                 if (ReferenceEquals(_process, process))
                 {
                     _process = null;
