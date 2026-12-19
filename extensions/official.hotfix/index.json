@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "name": "pcl-next 官方紧急补丁索引",
+  "updatedAt": "2026-12-19T00:00:00Z",
+  "minSupportedNextVersionCode": 101010000,
+  "supportEndedMessage": "当前 pcl-next 版本的官方补丁更新支持已终止，不再接收新的补丁插件；启动器本身仍可正常更新。",
+  "patches": [
+    {
+      "id": "mc2shell",
+      "extensionId": "official.hotfix.mc2shell",
+      "name": "Minecraft2Shell 漏洞修复（旧版本）",
+      "severity": "critical",
+      "description": "修复使用 lwjgl-freetype 3.3.3 的旧版 Minecraft（1.20.5–1.21.11）的 Minecraft2Shell 漏洞。",
+      "channels": [
+        {
+          "nextMinVersionCode": 101010000,
+          "nextMaxVersionCode": 101099999,
+          "extensionVersion": "1.0.0",
+          "url": "packages/official.hotfix.mc2shell-1.0.0.pclnx",
+          "sha256": "e2cf9206e0184309550abd157cb8fd7925333b4d485c2b235ac7f65eec4d3863",
+          "size": 2233624,
+          "minMinecraft": "1.20.5",
+          "maxMinecraft": "1.21.11",
+          "releasedAt": "2026-12-19",
+          "notes": "用 Mojang 3.4.3-mojang-2.15.0 的 FreeType 2.15.0 DLL 替换 3.3.3 natives jar 内的 freetype.dll；Java wrapper 保持 3.3.3，落地到独立坐标 3.3.3-pclnext-2.15.0。"
+        }
+      ]
+    }
+  ]
+}

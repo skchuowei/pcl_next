@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "id": "official.hotfix.mc2shell",
+  "name": "Minecraft2Shell 旧版本漏洞修复",
+  "version": "1.0.0",
+  "sdk": "1.0",
+  "level": "L0",
+  "description": "修复旧版 Minecraft（使用 lwjgl-freetype 3.3.3 的 1.20.5–1.21.11）的 Minecraft2Shell 漏洞：把 natives jar 内的 freetype.dll 替换为 Mojang 发布的 FreeType 2.15.0。",
+  "homepage": "https://github.com/skchuowei/pcl_next",
+  "license": "FreeType License / GPLv2 (FreeType binary from Mojang)",
+  "extensions": [
+    "hotfix.patch"
+  ],
+  "hotfix": {
+    "id": "mc2shell",
+    "title": "Minecraft2Shell 漏洞修复（旧版本）",
+    "minNextVersionCode": 101010000,
+    "maxNextVersionCode": 101099999,
+    "libraries": [
+      {
+        "match": "org.lwjgl:lwjgl-freetype:3.3.3:natives-windows",
+        "target": "org.lwjgl:lwjgl-freetype:3.3.3-pclnext-2.15.0:natives-windows",
+        "file": "lib/lwjgl-freetype-3.3.3-pclnext-2.15.0-natives-windows.jar",
+        "sha1": "d417f2ebda221e82e9cc4d1b47f34ac41b025b02",
+        "size": 1190839
+      },
+      {
+        "match": "org.lwjgl:lwjgl-freetype:3.3.3:natives-windows-arm64",
+        "target": "org.lwjgl:lwjgl-freetype:3.3.3-pclnext-2.15.0:natives-windows-arm64",
+        "file": "lib/lwjgl-freetype-3.3.3-pclnext-2.15.0-natives-windows-arm64.jar",
+        "sha1": "727367bd1ef592a6dae6682da6eac847872bc5a8",
+        "size": 1043898
+      }
+    ]
+  }
+}
