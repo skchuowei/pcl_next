@@ -170,11 +170,14 @@ namespace PCL
                 {
                     Lines.Add("");
                     Lines.Add("提示：");
-                    foreach (string Warning in Result.Warnings.Take(10))
+                    foreach (string Warning in Result.Warnings.Take(5))
                         Lines.Add("　" + Warning);
+                    if (Result.Warnings.Count > 5)
+                        Lines.Add($"　……另有 {Result.Warnings.Count - 5} 条提示，详见日志。");
                 }
                 this.TextWorldReport.Text = string.Join(Environment.NewLine, Lines);
                 this.TextWorldReport.Visibility = Visibility.Visible;
+                this.TextWorldReport.ScrollToHome();
                 this.LabWorldStatus.Text = Result.Total > 0
                     ? $"扫描完成，共 {Result.Total} 条。确认无误后可点击「开始翻译」。"
                     : "扫描完成，没有需要翻译的内容。";
@@ -242,6 +245,7 @@ namespace PCL
 
                 this.TextWorldReport.Text = BuildReportText(Report);
                 this.TextWorldReport.Visibility = Visibility.Visible;
+                this.TextWorldReport.ScrollToHome();
                 if (Report.Failed > 0)
                 {
                     this.LabWorldStatus.Text = $"翻译完成：成功 {Report.Translated} 条，失败 {Report.Failed} 条。";
@@ -327,8 +331,10 @@ namespace PCL
             {
                 Lines.Add("");
                 Lines.Add("提示：");
-                foreach (string Warning in Report.Warnings.Take(10))
+                foreach (string Warning in Report.Warnings.Take(5))
                     Lines.Add("　" + Warning);
+                if (Report.Warnings.Count > 5)
+                    Lines.Add($"　……另有 {Report.Warnings.Count - 5} 条提示，详见日志。");
             }
             return string.Join(Environment.NewLine, Lines);
         }

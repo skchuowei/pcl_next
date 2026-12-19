@@ -339,6 +339,48 @@ public class WorldTextScannerTests : IDisposable
     }
 }
 
+public class RegionFileEmptyTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "pcl-emptyregion-" + Guid.NewGuid().ToString("n"));
+
+    public RegionFileEmptyTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose()
+    {
+        try { if (Directory.Exists(_root)) Directory.Delete(_root, true); } catch (Exception) { /* 忽略清理失败 */ }
+    }
+
+    [Fact]
+    public void Open_零字节区域文件_视为没有区块而不抛异常()
+    {
+        var path = Path.Combine(_root, "r.0.0.mca");
+        File.WriteAllBytes(path, Array.Empty<byte>());
+
+        using var region = RegionFile.Open(path);
+
+        Assert.Empty(region.EnumerateChunks());
+    }
+
+    [Fact]
+    public void Scan_只有空区域文件时_不产生区域文件过短警告()
+    {
+        var world = Path.Combine(_root, "空区域世界");
+        var entities = Path.Combine(world, "entities");
+        Directory.CreateDirectory(entities);
+        var data = new NbtCompound();
+        data.Set("LevelName", new NbtString("空区域世界"));
+        var root = new NbtCompound();
+        root.Set("Data", data);
+        NbtIO.WriteFile(Path.Combine(world, "level.dat"), root, gzip: true);
+        File.WriteAllBytes(Path.Combine(entities, "r.0.0.mca"), Array.Empty<byte>());
+
+        var result = WorldTextScanner.Scan(world, new WorldTextOptions { Categories = WorldTextCategories.All });
+
+        Assert.Equal(0, result.Total);
+        Assert.DoesNotContain(result.Warnings, warning => warning.Contains("区域文件过短"));
+    }
+}
+
 public class WorldCatalogTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "pcl-worldinfo-" + Guid.NewGuid().ToString("n"));

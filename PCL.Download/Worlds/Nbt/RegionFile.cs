@@ -44,6 +44,9 @@ public sealed class RegionFile : IDisposable
     private void Load()
     {
         using var stream = File.Open(_path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        // 空文件是合法的：MC 会为尚未写入任何区块的区域（常见于 entities / poi）留下 0 字节文件。
+        // 把它当成「没有任何区块」处理，而不是当成损坏，否则每个存档都会刷出一堆假警告。
+        if (stream.Length == 0) return;
         if (stream.Length < HeaderSize) throw new InvalidDataException($"区域文件过短：{_path}");
 
         var header = new byte[HeaderSize];
