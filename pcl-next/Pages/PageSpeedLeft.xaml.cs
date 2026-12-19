@@ -112,6 +112,19 @@ namespace PCL
             {
                 Logger.Error(ex, "任务管理右栏监视出错");
             }
+            // 每 10 轮（约 3 秒）清理一次测速采样，防止字典随任务增长（2026-12-19 新增）
+            if (++FileFlowPruneTick >= 10)
+            {
+                FileFlowPruneTick = 0;
+                try
+                {
+                    PruneFileFlowSamples();
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn(ex, "清理下载测速采样失败");
+                }
+            }
         }
         /// <summary>
     /// 刷新左栏的「当前文件」（2026-11-22 新增，2026-12-12 调整）。
@@ -178,51 +191,148 @@ namespace PCL
         }
 
         /// <summary>
-    /// 取某个加载器阶段自己的下载状态（2026-12-12 新增，2026-12-13 修正）。
-    /// 只有 <see cref="ModNet.LoaderDownload"/> 阶段才有文件级数据，其它阶段返回 false。
-    /// 「最慢文件」只在真正传输数据的文件里挑：连接中 / 读取响应头的文件还没收到任何字节，
-    /// 速度必然是 0，若把它们算进来，最慢文件会永远是一个 0 KB/s 的连接中文件（2026-12-13 修正）。
+    /// 某个下载阶段的一次统计结果（2026-12-19 新增）。
     /// </summary>
-        private static bool TryGetStageDownloadInfo(ModLoader.LoaderBase Loader, out int ActiveFiles, out int ActiveThreads, out int PreparingFiles, out ModNet.NetFile Slowest)
+        private struct StageDownloadInfo
         {
-            ActiveFiles = 0;
-            ActiveThreads = 0;
-            PreparingFiles = 0;
-            Slowest = null;
+            public bool IsDownloadStage;
+            public int ActiveFiles;
+            public int ActiveThreads;
+            public int PreparingFiles;
+            public int DownloadingFiles;
+            public ModNet.NetFile Slowest;
+            public long SlowestSpeed;
+            public double SlowestIdleSeconds;
+        }
+
+        /// <summary>
+    /// 单个文件的 UI 侧测速采样（2026-12-19 新增）。
+    /// NetFile.Speed 是 200 ms 的瞬时差值，文件多时每帧都有一批文件恰好没有数据流入、瞬时值为 0，
+    /// 直接拿它挑「最慢」会永远命中这些 0。这里自己留一段采样点，按几秒的窗口算平均速度。
+    /// </summary>
+        private sealed class FileFlowSample
+        {
+            public readonly List<(long Time, long Done)> Points = new List<(long, long)>(12);
+            public long LastProgressTime;
+        }
+
+        private readonly Dictionary<ModNet.NetFile, FileFlowSample> FileFlowSamples = new Dictionary<ModNet.NetFile, FileFlowSample>();
+        private const long FileFlowWindowMs = 3000L;
+        private int FileFlowPruneTick = 0;
+
+        /// <summary>
+    /// 取一个文件最近几秒的平均下载速度，并给出它已经多久没有新增数据（2026-12-19 新增）。
+    /// </summary>
+        private long GetFileWindowSpeed(ModNet.NetFile File, long Now, out double IdleSeconds)
+        {
+            if (!FileFlowSamples.TryGetValue(File, out FileFlowSample Sample))
+            {
+                Sample = new FileFlowSample() { LastProgressTime = Now };
+                FileFlowSamples[File] = Sample;
+            }
+            long Done = File.DownloadDone;
+            var Points = Sample.Points;
+            if (Points.Count > 0 && Points[Points.Count - 1].Done != Done)
+                Sample.LastProgressTime = Now;
+            Points.Add((Now, Done));
+            while (Points.Count > 2 && Now - Points[0].Time > FileFlowWindowMs)
+                Points.RemoveAt(0);
+            IdleSeconds = Math.Max(0d, (Now - Sample.LastProgressTime) / 1000d);
+            // 窗口还没铺开时先退回引擎自己的瞬时值，避免刚开始那几帧显示 0
+            if (Points.Count < 2 || Points[Points.Count - 1].Time - Points[0].Time < 500L)
+                return Math.Max(0L, File.Speed);
+            long DeltaTime = Points[Points.Count - 1].Time - Points[0].Time;
+            long DeltaDone = Points[Points.Count - 1].Done - Points[0].Done;
+            return (long)Math.Round(Math.Max(0L, DeltaDone) / (DeltaTime / 1000d));
+        }
+
+        /// <summary>
+    /// 清理已经不在任何下载任务里的测速采样，避免字典随任务不断增长（2026-12-19 新增）。
+    /// </summary>
+        private void PruneFileFlowSamples()
+        {
+            if (FileFlowSamples.Count == 0)
+                return;
+            var Alive = new HashSet<ModNet.NetFile>();
+            foreach (var Task in ModLoader.LoaderTaskbar.ToList())
+            {
+                var Loaders = new List<ModLoader.LoaderBase>();
+                if (GeneralUtils.IsGenericInstanceOf(Task, typeof(ModLoader.LoaderCombo<>)))
+                    ModLoader.LoaderCombo<object>.GetLoaderList(Task, ref Loaders, false);
+                else
+                    Loaders.Add(Task);
+                foreach (var Loader in Loaders)
+                {
+                    if (Loader is not ModNet.LoaderDownload Download || Download.Files is null)
+                        continue;
+                    foreach (var File in Download.Files)
+                    {
+                        if (File is not null)
+                            Alive.Add(File);
+                    }
+                }
+            }
+            foreach (var Key in FileFlowSamples.Keys.ToList())
+            {
+                if (!Alive.Contains(Key))
+                    FileFlowSamples.Remove(Key);
+            }
+        }
+
+        /// <summary>
+    /// 取某个加载器阶段自己的下载状态（2026-12-12 新增，2026-12-19 改为窗口测速）。
+    /// 只有 <see cref="ModNet.LoaderDownload"/> 阶段才有文件级数据，其它阶段 IsDownloadStage 为 false。
+    /// 「最慢文件」只在真正传输数据的文件里挑：连接中 / 读取响应头的文件还没收到任何字节，
+    /// 速度必然是 0；同时用几秒窗口的平均速度代替瞬时速度，避免文件多时命中偶然为 0 的一帧。
+    /// </summary>
+        private StageDownloadInfo GetStageDownloadInfo(ModLoader.LoaderBase Loader)
+        {
+            var Info = new StageDownloadInfo();
             if (Loader is not ModNet.LoaderDownload Download || Download.Files is null)
-                return false;
+                return Info;
+            Info.IsDownloadStage = true;
+            long Now = ModBase.GetTimeMs();
             long SlowestSpeed = long.MaxValue;
+            double SlowestIdle = -1d;
             foreach (var File in Download.Files)
             {
                 if (File is null)
                     continue;
                 if (File.State != ModNet.NetState.Connecting && File.State != ModNet.NetState.Reading && File.State != ModNet.NetState.Downloading)
                     continue;
-                ActiveFiles += 1;
+                Info.ActiveFiles += 1;
                 if (File.Threads is not null)
                 {
                     foreach (var Thread in File.Threads)
                     {
                         if (!Thread.IsEnded)
-                            ActiveThreads += 1;
+                            Info.ActiveThreads += 1;
                     }
                 }
-                // 每个活动文件都读一次，保持各文件自己的 200 ms 采样节奏连续，避免长期不读导致下次取速偏差
-                long Speed = Math.Max(0L, File.Speed);
+                long Speed = Math.Max(0L, GetFileWindowSpeed(File, Now, out double IdleSeconds));
                 if (File.State != ModNet.NetState.Downloading)
                 {
                     // 还在建立连接或读响应头，没有收数据，不参与最慢比较
-                    PreparingFiles += 1;
+                    Info.PreparingFiles += 1;
                     continue;
                 }
-                // 真正在收数据的文件里取最慢的；速度为 0 的卡死文件也算「最慢」，用户能看到卡在谁身上
-                if (Speed < SlowestSpeed)
+                Info.DownloadingFiles += 1;
+                // 优先在「窗口内确实有数据流入」的文件里取最慢；全都没数据时改取卡得最久的那个
+                bool Better;
+                if (Speed > 0L)
+                    Better = Info.Slowest is null || SlowestSpeed <= 0L || Speed < SlowestSpeed;
+                else
+                    Better = Info.Slowest is null || (SlowestSpeed <= 0L && IdleSeconds > SlowestIdle);
+                if (Better)
                 {
+                    Info.Slowest = File;
                     SlowestSpeed = Speed;
-                    Slowest = File;
+                    SlowestIdle = IdleSeconds;
                 }
             }
-            return true;
+            Info.SlowestSpeed = Info.Slowest is null ? 0L : Math.Max(0L, SlowestSpeed);
+            Info.SlowestIdleSeconds = Math.Max(0d, SlowestIdle);
+            return Info;
         }
 
         /// <summary>
@@ -230,28 +340,31 @@ namespace PCL
     /// 下载阶段给出并发下载数与最慢文件，非下载阶段说明没有文件级数据，末尾统一附上状态，
     /// 这样鼠标停在任意阶段都能看到信息，不会出现「没内容所以不显示」。
     /// </summary>
-        private static string BuildStageToolTip(ModLoader.LoaderBase Loader, bool IsDownloadStage, int ActiveFiles, int ActiveThreads, int PreparingFiles, ModNet.NetFile Slowest)
+        private static string BuildStageToolTip(ModLoader.LoaderBase Loader, StageDownloadInfo Info)
         {
             var Lines = new List<string>();
-            if (IsDownloadStage)
+            if (Info.IsDownloadStage)
             {
-                Lines.Add("并发下载：" + ActiveFiles + " 个文件" + (ActiveThreads > 0 ? $"（{ActiveThreads} 个线程）" : ""));
-                if (Slowest is not null)
+                Lines.Add("并发下载：" + Info.ActiveFiles + " 个文件" + (Info.ActiveThreads > 0 ? $"（{Info.ActiveThreads} 个线程）" : ""));
+                if (Info.PreparingFiles > 0)
+                    Lines.Add("其中下载中 " + Info.DownloadingFiles + " 个，连接 / 准备分片 " + Info.PreparingFiles + " 个");
+                if (Info.Slowest is not null)
                 {
-                    Lines.Add("最慢文件：" + (Slowest.LocalName ?? "未知文件"));
-                    Lines.Add("速度：" + StringUtils.FormatSpeed(Math.Max(0L, Slowest.Speed)));
+                    Lines.Add("最慢文件：" + (Info.Slowest.LocalName ?? "未知文件"));
+                    string SpeedText = "近 3 秒平均：" + StringUtils.FormatSpeed(Info.SlowestSpeed);
+                    if (Info.SlowestSpeed <= 0L)
+                        SpeedText += $"（已 {Info.SlowestIdleSeconds:0.0} 秒没有数据流入）";
+                    Lines.Add(SpeedText);
                 }
-                else if (ActiveFiles > 0)
+                else if (Info.ActiveFiles > 0)
                 {
-                    // 有活动文件但都还在连接 / 读响应头，还没有字节流入，速度即 0，直接说明原因而不是报 0 KB/s
-                    Lines.Add("最慢文件：暂无（文件都在建立连接或读取响应头，还没有数据流入）");
+                    // 有活动文件但都还在连接 / 读响应头，还没有字节流入，速度即 0，直接说明原因
+                    Lines.Add("最慢文件：暂无（文件都在建立连接或准备分片，还没有数据流入）");
                 }
                 else
                 {
                     Lines.Add("该阶段当前没有正在下载的文件");
                 }
-                if (Slowest is not null && PreparingFiles > 0)
-                    Lines.Add("另有 " + PreparingFiles + " 个文件正在连接 / 准备分片");
             }
             else
             {
@@ -390,16 +503,16 @@ namespace PCL
                     ModLoader.LoaderBase SubTask = LoaderList[Row];
                     int Index = Row * 2 + 1;
                     string Text = (SubTask.Name ?? "") + FormatElapsedLabel(SubTask);
-                    bool IsDownloadStage = TryGetStageDownloadInfo(SubTask, out int StageFiles, out int StageThreads, out int StagePreparing, out ModNet.NetFile Slowest);
-                    if (IsDownloadStage)
+                    StageDownloadInfo Info = GetStageDownloadInfo(SubTask);
+                    if (Info.IsDownloadStage)
                     {
-                        TotalFiles += StageFiles;
-                        TotalThreads += StageThreads;
-                        if (StageFiles > 0)
-                            Text += "  ·  并发 " + StageFiles;
+                        TotalFiles += Info.ActiveFiles;
+                        TotalThreads += Info.ActiveThreads;
+                        if (Info.ActiveFiles > 0)
+                            Text += "  ·  并发 " + Info.ActiveFiles;
                     }
                     // 每个阶段都有一份提示，下载阶段给最慢文件，其它阶段说明没有文件级数据
-                    string ToolTip = BuildStageToolTip(SubTask, IsDownloadStage, StageFiles, StageThreads, StagePreparing, Slowest);
+                    string ToolTip = BuildStageToolTip(SubTask, Info);
                     if (RowGrid.Children.Count > Index && RowGrid.Children[Index] is TextBlock Label)
                     {
                         if (Label.Text != Text)
