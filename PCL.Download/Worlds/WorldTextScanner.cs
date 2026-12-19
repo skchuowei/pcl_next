@@ -308,6 +308,21 @@ public static class WorldTextScanner
 
         if (string.Equals(translated, original, StringComparison.Ordinal))
         {
+            // 繁简互转是字形级替换：原文本来就全是目标字形时，结果当然和原文一样，
+            // 这属于「无需翻译」，不是失败。只有原文里确实含可转换字形、却一个字都没变，
+            // 才算真正的失败（字表没覆盖到）。
+            if (IsOfflineChinese(translator.Id))
+            {
+                if (!ChineseText.HasConvertibleHan(original, translator.Id == "zh-Hant"))
+                {
+                    report.Unchanged++;
+                    return false;
+                }
+                report.Failed++;
+                report.Failures.Add($"{sourceFile}：未能转换「{Truncate(original)}」");
+                return false;
+            }
+
             if (ChineseText.ContainsHan(original))
             {
                 report.Failed++;
@@ -338,6 +353,9 @@ public static class WorldTextScanner
     }
 
     private static string Truncate(string text) => text.Length <= 60 ? text : text[..60] + "…";
+
+    /// <summary>是否为简繁离线字形转换（不是在线机翻）。</summary>
+    private static bool IsOfflineChinese(string id) => id is "zh-Hans" or "zh-Hant";
 
     private static List<(NbtString Node, WorldTextCategory Category, bool Plain)> CollectNodes(
         NbtCompound root,

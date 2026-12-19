@@ -25,6 +25,29 @@ public static partial class ChineseText
 
     public static int CountHanRuns(string? text) => string.IsNullOrEmpty(text) ? 0 : HanRun().Matches(text).Count;
 
+    /// <summary>
+    /// 这段文本里是否存在「朝目标字形可转换」的字。返回 false 表示它本来就是目标字形
+    /// （例如存档里大半告示牌本来就是简体，却要转成简体），繁简互转时不该记成失败。
+    /// </summary>
+    public static bool HasConvertibleHan(string? text, bool toTraditional)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        // 词汇级差异（伺服器 → 服务器）在单字表里看不出来，先按短语表查一遍
+        foreach (var (traditional, simplified) in ChineseConversionTable.Phrases)
+        {
+            var key = toTraditional ? simplified : traditional;
+            if (text.Contains(key, StringComparison.Ordinal)) return true;
+        }
+        foreach (var ch in text)
+        {
+            var convertible = toTraditional
+                ? ChineseConversionTable.TryGetSimplifiedToTraditional(ch, out _)
+                : ChineseConversionTable.TryGetTraditionalToSimplified(ch, out _);
+            if (convertible) return true;
+        }
+        return false;
+    }
+
     public delegate Task<string?> TranslateSegment(string text, CancellationToken cancellationToken);
 
     /// <summary>逐段替换纯文本里的汉字片段。</summary>

@@ -193,6 +193,19 @@ public class ChineseConversionTests
     }
 
     [Fact]
+    public void 可转换字形判定_区分本来就已是目标字形()
+    {
+        // 简体原文要转简体：一个字都不用动
+        Assert.False(ChineseText.HasConvertibleHan("欢迎来到服务器", toTraditional: false));
+        // 同一句话转繁体：含可转换字形
+        Assert.True(ChineseText.HasConvertibleHan("欢迎来到服务器", toTraditional: true));
+        // 繁体原文要转简体
+        Assert.True(ChineseText.HasConvertibleHan("歡迎來到伺服器", toTraditional: false));
+        // 词级差异（伺服器→服务器）没有对应单字也要能识别
+        Assert.True(ChineseText.HasConvertibleHan("伺服器", toTraditional: false));
+    }
+
+    [Fact]
     public void 英文与符号_完全不变()
     {
         var translator = new OfflineChineseTranslator("zh-Hant");
@@ -275,7 +288,7 @@ public class WorldTextScannerTests : IDisposable
         Assert.Contains("神奇的书", ((NbtString)((NbtCompound)tag.Get("display")!).Get("Name")!).Value);
     }
 
-    private void CreateWorld()
+    private void CreateWorld(string signJson = "{\"text\":\"歡迎來到伺服器\"}", string command = "say 歡迎")
     {
         var regionDirectory = Path.Combine(WorldPath, "region");
         Directory.CreateDirectory(regionDirectory);
@@ -289,11 +302,11 @@ public class WorldTextScannerTests : IDisposable
         var regionPath = Path.Combine(regionDirectory, "r.0.0.mca");
         File.WriteAllBytes(regionPath, new byte[8192]);
         using var region = RegionFile.Open(regionPath);
-        region.SetChunk(0, 0, BuildChunk());
+        region.SetChunk(0, 0, BuildChunk(signJson, command));
         region.Save();
     }
 
-    private static NbtCompound BuildChunk()
+    private static NbtCompound BuildChunk(string signJson = "{\"text\":\"歡迎來到伺服器\"}", string command = "say 歡迎")
     {
         var root = new NbtCompound();
         root.Set("DataVersion", new NbtInt(3953));
@@ -304,7 +317,7 @@ public class WorldTextScannerTests : IDisposable
         sign.Set("id", new NbtString("minecraft:oak_sign"));
         var front = new NbtCompound();
         var messages = new NbtList(NbtIO.TagString);
-        messages.Items.Add(new NbtString("{\"text\":\"歡迎來到伺服器\"}"));
+        messages.Items.Add(new NbtString(signJson));
         messages.Items.Add(new NbtString("{\"text\":\"Hello\"}"));
         front.Set("messages", messages);
         sign.Set("front_text", front);
@@ -312,7 +325,7 @@ public class WorldTextScannerTests : IDisposable
 
         var commandBlock = new NbtCompound();
         commandBlock.Set("id", new NbtString("minecraft:command_block"));
-        commandBlock.Set("Command", new NbtString("say 歡迎"));
+        commandBlock.Set("Command", new NbtString(command));
         blockEntities.Items.Add(commandBlock);
 
         root.Set("block_entities", blockEntities);
@@ -336,6 +349,30 @@ public class WorldTextScannerTests : IDisposable
         root.Set("entities", entities);
 
         return root;
+    }
+
+    [Fact]
+    public async Task Translate_原文已是简体时_计入无需翻译而不是失败()
+    {
+        CreateWorld("{\"text\":\"欢迎来到服务器\"}", "say 欢迎");
+
+        var options = new WorldTextOptions { TargetLanguage = "zh-Hans", CopyWorld = false };
+        var report = await WorldTextScanner.TranslateAsync(WorldPath, options, TranslatorFactory.Create("zh-Hans"));
+
+        Assert.Equal(0, report.Failed);
+        Assert.True(report.Unchanged >= 2, $"无需翻译只有 {report.Unchanged} 条");
+    }
+
+    [Fact]
+    public async Task Translate_原文含繁体时_正常转换()
+    {
+        CreateWorld("{\"text\":\"歡迎來到伺服器\"}", "say 歡迎");
+
+        var options = new WorldTextOptions { TargetLanguage = "zh-Hans", CopyWorld = false };
+        var report = await WorldTextScanner.TranslateAsync(WorldPath, options, TranslatorFactory.Create("zh-Hans"));
+
+        Assert.Equal(0, report.Failed);
+        Assert.True(report.Translated >= 2, $"实际翻译 {report.Translated} 条");
     }
 }
 

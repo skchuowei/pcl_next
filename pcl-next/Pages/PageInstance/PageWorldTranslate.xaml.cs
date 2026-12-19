@@ -306,7 +306,8 @@ namespace PCL
         {
             var Lines = new List<string>
             {
-                $"总计 {Report.Total} 条，已翻译 {Report.Translated} 条，无需翻译 {Report.Unchanged} 条，失败 {Report.Failed} 条。"
+                $"总计 {Report.Total} 条，已翻译 {Report.Translated} 条，无需翻译 {Report.Unchanged} 条，失败 {Report.Failed} 条。",
+                "「无需翻译」包含本来就是目标语言（例如繁转简时原文已是简体）的文本。"
             };
             if (!string.IsNullOrWhiteSpace(Report.OutputWorld))
                 Lines.Add("输出存档：" + Report.OutputWorld);
