@@ -170,6 +170,42 @@ public class ChineseTextTests
             (text, _) => Task.FromResult<string?>($"<{text}>"));
         Assert.Equal("<不是> JSON <的中文>", result);
     }
+
+    [Fact]
+    public async Task 命令文本_只翻引号内与注释_保留标识符与点击命令()
+    {
+        const string input =
+            "execute if score 玩家 目標 matches 1 run function 中文:函數\n" +
+            "  #指令擴充\n" +
+            "tellraw @a [{\"text\":\"你好世界\",\"clickEvent\":{\"action\":\"run_command\",\"value\":\"/function 中文:函數\"}}]\n" +
+            "give @p spruce_sign{BlockEntityTag:{Text1:'{\"text\":\"鈴蘭\"}'}}\n" +
+            "say 你說什麼";
+        var result = await ChineseText.TranslateCommandTextAsync(input, (text, _) => Task.FromResult<string?>($"<{text}>"));
+
+        Assert.Contains("execute if score 玩家 目標 matches 1 run function 中文:函數", result);
+        Assert.Contains("  #<指令擴充>", result);
+        Assert.Contains("\"text\":\"<你好世界>\"", result);
+        Assert.Contains("\"value\":\"/function 中文:函數\"", result);
+        Assert.Contains("Text1:'{\"text\":\"<鈴蘭>\"}'", result);
+        Assert.Contains("say <你說什麼>", result);
+    }
+
+    [Fact]
+    public async Task JSON_点击事件_普通命令不改_内嵌tellraw文本翻译()
+    {
+        const string json = "{\"text\":\"按這裡\",\"clickEvent\":{\"action\":\"run_command\",\"value\":\"/function 中文:函數\"}}";
+        var result = await ChineseText.TranslateJsonAsync(
+            json,
+            (text, _) => Task.FromResult<string?>($"<{text}>"));
+        Assert.Contains("<按這裡>", result);
+        Assert.Contains("/function 中文:函數", result);
+
+        const string tellraw = "{\"bold\":true,\"clickEvent\":{\"action\":\"run_command\",\"value\":\"/tellraw @s [{\\\"text\\\":\\\"一款講述友情的故事\\\"}]\"}}";
+        var result2 = await ChineseText.TranslateJsonAsync(
+            tellraw,
+            (text, _) => Task.FromResult<string?>($"<{text}>"));
+        Assert.Contains("<一款講述友情的故事>", result2);
+    }
 }
 
 public class ChineseConversionTests
@@ -376,6 +412,238 @@ public class WorldTextScannerTests : IDisposable
     }
 }
 
+public class WorldTextCoverageTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "pcl-worldcover-" + Guid.NewGuid().ToString("n"));
+
+    public WorldTextCoverageTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose()
+    {
+        try { if (Directory.Exists(_root)) Directory.Delete(_root, true); } catch (Exception) { /* 忽略清理失败 */ }
+    }
+
+    private string WorldPath => Path.Combine(_root, "世界");
+
+    private const string FunctionText =
+        "execute if score 玩家 目標 matches 1 run function 中文:函數\n" +
+        "#指令擴充\n" +
+        "tellraw @a [\"\",{\"text\":\" Youtuber須知 \",\"color\":\"red\"},{\"text\":\"<這裡>\",\"clickEvent\":{\"action\":\"run_command\",\"value\":\"/function tl:lobby/reset\"}}]\n" +
+        "say 你說什麼\n";
+
+    private sealed class BracketTranslator : ITextTranslator
+    {
+        public string Id => "en";
+
+        public Task<string?> TranslateAsync(string text, CancellationToken cancellationToken = default)
+            => Task.FromResult<string?>($"[{text}]");
+    }
+
+    [Fact]
+    public void Scan_覆盖数据包_命令存储_成书标题_界面文字与结构()
+    {
+        CreateRichWorld();
+        var result = WorldTextScanner.Scan(WorldPath, new WorldTextOptions());
+
+        Assert.Equal(1, result.Counts.GetValueOrDefault(WorldTextCategory.Sign));           // 结构里的告示牌
+        Assert.Equal(2, result.Counts.GetValueOrDefault(WorldTextCategory.Book));           // pages + title
+        Assert.Equal(2, result.Counts.GetValueOrDefault(WorldTextCategory.CommandBlock));   // Command + LastOutput
+        Assert.Equal(2, result.Counts.GetValueOrDefault(WorldTextCategory.Item));           // Name + Lore
+        Assert.Equal(2, result.Counts.GetValueOrDefault(WorldTextCategory.LevelText));      // 存档名 + Boss 栏
+        Assert.Equal(2, result.Counts.GetValueOrDefault(WorldTextCategory.DataPack));       // mcfunction + pack.mcmeta
+        Assert.Empty(result.Warnings);
+    }
+
+    [Fact]
+    public async Task Translate_覆盖新增来源_不误改命令标识符()
+    {
+        CreateRichWorld();
+        var options = new WorldTextOptions { TargetLanguage = "zh-Hans", CopyWorld = true, OutputSuffix = "简体" };
+        var report = await WorldTextScanner.TranslateAsync(WorldPath, options, TranslatorFactory.Create("zh-Hans"));
+
+        Assert.Equal(0, report.Failed);
+        Assert.NotNull(report.OutputWorld);
+        var output = report.OutputWorld!;
+
+        var function = File.ReadAllText(Path.Combine(output, "datapacks", "FO", "data", "tl", "functions", "youtuber.mcfunction"));
+        Assert.Contains("\"text\":\" Youtuber须知 \"", function);
+        Assert.Contains("\"<这里>\"", function);
+        Assert.Contains("/function tl:lobby/reset", function);
+        Assert.Contains("execute if score 玩家 目標 matches 1 run function 中文:函數", function);
+        // 「指令」是词组表里的繁简用语差异（指令 → 命令），后面再接单字转换
+        Assert.Contains("#命令扩充", function);
+        Assert.Contains("say 你说什么", function);
+
+        var meta = File.ReadAllText(Path.Combine(output, "datapacks", "FO", "pack.mcmeta"));
+        Assert.Contains("这是命钟其梦的命令包。", meta);
+
+        var script = File.ReadAllText(Path.Combine(output, "datapacks", "FO", "data", "tl", "functions", "export.py"));
+        Assert.Equal("# 匯出腳本 不應被改\n", script);
+
+        var storage = NbtIO.ReadFile(Path.Combine(output, "data", "command_storage_minecraft.dat"), gzip: true);
+        var contents = (NbtCompound)((NbtCompound)storage.Get("data")!).Get("contents")!;
+        var lighter = (NbtList)((NbtCompound)contents.Get("pz")!).Get("lighter")!;
+        var display = (NbtCompound)((NbtCompound)((NbtCompound)lighter.Items[0]).Get("tag")!).Get("display")!;
+        Assert.Contains("点火器", display.GetString("Name"));
+        Assert.Contains("点燃所有蜡烛", ((NbtString)((NbtList)display.Get("Lore")!).Items[0]).Value);
+
+        var level = NbtIO.ReadFile(Path.Combine(output, "level.dat"), gzip: true);
+        var data = (NbtCompound)level.Get("Data")!;
+        Assert.Equal("【命钟其梦】", data.GetString("LevelName"));
+        var boss = (NbtCompound)((NbtCompound)data.Get("CustomBossEvents")!).Get("minecraft:fragments")!;
+        Assert.Contains("记忆碎片", boss.GetString("Name"));
+        var enabled = (NbtList)((NbtCompound)data.Get("DataPacks")!).Get("Enabled")!;
+        Assert.Equal("file/對話", ((NbtString)enabled.Items[0]).Value);
+
+        var player = (NbtCompound)data.Get("Player")!;
+        var bookTag = (NbtCompound)((NbtCompound)((NbtList)player.Get("Inventory")!).Items[0]).Get("tag")!;
+        Assert.Equal("回忆录器—使用说明书", bookTag.GetString("title"));
+        Assert.Contains("第一页内容", ((NbtString)((NbtList)bookTag.Get("pages")!).Items[0]).Value);
+
+        using (var region = RegionFile.Open(Path.Combine(output, "region", "r.0.0.mca")))
+        {
+            var chunk = region.ReadChunk(0, 0)!;
+            var commandBlock = (NbtCompound)((NbtList)chunk.Get("block_entities")!).Items[0];
+            Assert.Contains("铃兰 与 凋零玫瑰", commandBlock.GetString("Command"));
+            Assert.Contains("\"text\":\"木桶的钥匙\"", commandBlock.GetString("LastOutput"));
+        }
+
+        var structure = NbtIO.ReadFile(Path.Combine(output, "generated", "minecraft", "structures", "test.nbt"), gzip: true);
+        var signText = "";
+        foreach (var compound in structure.Descendants())
+            if (compound.GetString("id") == "minecraft:sign")
+                signText = compound.GetString("Text1") ?? "";
+        Assert.Equal("{\"text\":\"楼梯\"}", signText);
+    }
+
+    [Fact]
+    public async Task Translate_在线语言_跳过命令类文本_其余照常翻译()
+    {
+        CreateRichWorld();
+        var options = new WorldTextOptions { TargetLanguage = "en", CopyWorld = false };
+        var report = await WorldTextScanner.TranslateAsync(WorldPath, options, new BracketTranslator());
+
+        Assert.True(report.Skipped >= 2, $"跳过 {report.Skipped} 条");
+        Assert.Equal(0, report.Failed);
+
+        var function = File.ReadAllText(Path.Combine(WorldPath, "datapacks", "FO", "data", "tl", "functions", "youtuber.mcfunction"));
+        Assert.Equal(FunctionText, function);
+
+        var meta = File.ReadAllText(Path.Combine(WorldPath, "datapacks", "FO", "pack.mcmeta"));
+        Assert.Contains("[這是命鐘其夢的指令包]。", meta);
+
+        using (var region = RegionFile.Open(Path.Combine(WorldPath, "region", "r.0.0.mca")))
+        {
+            var chunk = region.ReadChunk(0, 0)!;
+            var commandBlock = (NbtCompound)((NbtList)chunk.Get("block_entities")!).Items[0];
+            Assert.Equal("give @p spruce_sign{BlockEntityTag:{Text1:'{\"text\":\"鈴蘭 與 凋零玫瑰\"}'}}", commandBlock.GetString("Command"));
+            Assert.Contains("[木桶的鑰匙]", commandBlock.GetString("LastOutput"));
+        }
+    }
+
+    private void CreateRichWorld()
+    {
+        // level.dat：存档名、Boss 栏、数据包引用、单人玩家背包里的成书
+        var data = new NbtCompound();
+        data.Set("LevelName", new NbtString("【命鐘其夢】"));
+        var boss = new NbtCompound();
+        boss.Set("Name", new NbtString("{\"extra\":[{\"text\":\"蒐集了 100 個記憶碎片\"}],\"text\":\"\"}"));
+        var events = new NbtCompound();
+        events.Set("minecraft:fragments", boss);
+        data.Set("CustomBossEvents", events);
+        var packs = new NbtCompound();
+        var enabled = new NbtList(NbtIO.TagString);
+        enabled.Items.Add(new NbtString("file/對話"));
+        packs.Set("Enabled", enabled);
+        data.Set("DataPacks", packs);
+        var player = new NbtCompound();
+        var inventory = new NbtList(NbtIO.TagCompound);
+        var book = new NbtCompound();
+        book.Set("id", new NbtString("minecraft:written_book"));
+        var bookTag = new NbtCompound();
+        bookTag.Set("title", new NbtString("回憶錄器—使用說明書"));
+        var pages = new NbtList(NbtIO.TagString);
+        pages.Items.Add(new NbtString("{\"text\":\"第一頁內容\"}"));
+        bookTag.Set("pages", pages);
+        book.Set("tag", bookTag);
+        inventory.Items.Add(book);
+        player.Set("Inventory", inventory);
+        data.Set("Player", player);
+        var level = new NbtCompound();
+        level.Set("Data", data);
+        Directory.CreateDirectory(WorldPath);
+        NbtIO.WriteFile(Path.Combine(WorldPath, "level.dat"), level, gzip: true);
+
+        // 区块里的命令方块：Command（命令类文本）与 LastOutput（展示文本）
+        var regionDirectory = Path.Combine(WorldPath, "region");
+        Directory.CreateDirectory(regionDirectory);
+        var regionPath = Path.Combine(regionDirectory, "r.0.0.mca");
+        File.WriteAllBytes(regionPath, new byte[8192]);
+        using (var region = RegionFile.Open(regionPath))
+        {
+            var chunk = new NbtCompound();
+            chunk.Set("DataVersion", new NbtInt(2975));
+            var blockEntities = new NbtList(NbtIO.TagCompound);
+            var commandBlock = new NbtCompound();
+            commandBlock.Set("id", new NbtString("minecraft:command_block"));
+            commandBlock.Set("Command", new NbtString("give @p spruce_sign{BlockEntityTag:{Text1:'{\"text\":\"鈴蘭 與 凋零玫瑰\"}'}}"));
+            commandBlock.Set("LastOutput", new NbtString("{\"extra\":[{\"text\":\"木桶的鑰匙\"}],\"text\":\"\"}"));
+            blockEntities.Items.Add(commandBlock);
+            chunk.Set("block_entities", blockEntities);
+            region.SetChunk(0, 0, chunk);
+            region.Save();
+        }
+
+        // 命令存储
+        var dataDirectory = Path.Combine(WorldPath, "data");
+        Directory.CreateDirectory(dataDirectory);
+        var storage = new NbtCompound();
+        var storageData = new NbtCompound();
+        var contents = new NbtCompound();
+        var pz = new NbtCompound();
+        var lighter = new NbtList(NbtIO.TagCompound);
+        var item = new NbtCompound();
+        item.Set("id", new NbtString("minecraft:paper"));
+        var itemTag = new NbtCompound();
+        var display = new NbtCompound();
+        display.Set("Name", new NbtString("{\"text\":\"點火器\"}"));
+        var lore = new NbtList(NbtIO.TagString);
+        lore.Items.Add(new NbtString("{\"text\":\"點燃所有蠟燭\"}"));
+        display.Set("Lore", lore);
+        itemTag.Set("display", display);
+        item.Set("tag", itemTag);
+        lighter.Items.Add(item);
+        pz.Set("lighter", lighter);
+        contents.Set("pz", pz);
+        storageData.Set("contents", contents);
+        storage.Set("data", storageData);
+        storage.Set("DataVersion", new NbtInt(2975));
+        NbtIO.WriteFile(Path.Combine(dataDirectory, "command_storage_minecraft.dat"), storage, gzip: true);
+
+        // 结构文件里的告示牌
+        var structureDirectory = Path.Combine(WorldPath, "generated", "minecraft", "structures");
+        Directory.CreateDirectory(structureDirectory);
+        var structure = new NbtCompound();
+        var blocks = new NbtList(NbtIO.TagCompound);
+        var block = new NbtCompound();
+        var blockNbt = new NbtCompound();
+        blockNbt.Set("id", new NbtString("minecraft:sign"));
+        blockNbt.Set("Text1", new NbtString("{\"text\":\"樓梯\"}"));
+        block.Set("nbt", blockNbt);
+        blocks.Items.Add(block);
+        structure.Set("blocks", blocks);
+        NbtIO.WriteFile(Path.Combine(structureDirectory, "test.nbt"), structure, gzip: true);
+
+        // 数据包：函数、python 脚本（不应处理）、pack.mcmeta
+        var functionsDirectory = Path.Combine(WorldPath, "datapacks", "FO", "data", "tl", "functions");
+        Directory.CreateDirectory(functionsDirectory);
+        File.WriteAllText(Path.Combine(functionsDirectory, "youtuber.mcfunction"), FunctionText);
+        File.WriteAllText(Path.Combine(functionsDirectory, "export.py"), "# 匯出腳本 不應被改\n");
+        File.WriteAllText(Path.Combine(WorldPath, "datapacks", "FO", "pack.mcmeta"),
+            "{\"pack\":{\"pack_format\":8,\"description\":\"這是命鐘其夢的指令包。\"}}");
+    }
+}
+
 public class RegionFileEmptyTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "pcl-emptyregion-" + Guid.NewGuid().ToString("n"));
@@ -411,7 +679,7 @@ public class RegionFileEmptyTests : IDisposable
         NbtIO.WriteFile(Path.Combine(world, "level.dat"), root, gzip: true);
         File.WriteAllBytes(Path.Combine(entities, "r.0.0.mca"), Array.Empty<byte>());
 
-        var result = WorldTextScanner.Scan(world, new WorldTextOptions { Categories = WorldTextCategories.All });
+        var result = WorldTextScanner.Scan(world, new WorldTextOptions { Categories = WorldTextCategories.All & ~WorldTextCategories.LevelTexts });
 
         Assert.Equal(0, result.Total);
         Assert.DoesNotContain(result.Warnings, warning => warning.Contains("区域文件过短"));

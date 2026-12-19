@@ -10,7 +10,11 @@ public enum WorldTextCategory
     Book,
     Item,
     Entity,
-    Scoreboard
+    Scoreboard,
+    /// <summary>数据包里的函数（.mcfunction）与文本文件（.json / .mcmeta / .txt）。</summary>
+    DataPack,
+    /// <summary>存档界面文字：存档名（LevelName）与 Boss 栏名称。</summary>
+    LevelText
 }
 
 [Flags]
@@ -23,7 +27,9 @@ public enum WorldTextCategories
     Items = 1 << 3,
     Entities = 1 << 4,
     Scoreboards = 1 << 5,
-    All = Signs | CommandBlocks | Books | Items | Entities | Scoreboards
+    DataPacks = 1 << 6,
+    LevelTexts = 1 << 7,
+    All = Signs | CommandBlocks | Books | Items | Entities | Scoreboards | DataPacks | LevelTexts
 }
 
 public sealed class WorldTextOptions
@@ -73,6 +79,8 @@ public sealed class WorldTranslationReport
     public int Translated { get; set; }
     public int Unchanged { get; set; }
     public int Failed { get; set; }
+    /// <summary>因目标语言不支持而跳过的条目（命令类文本只支持简繁离线互转）。</summary>
+    public int Skipped { get; set; }
     public string? OutputWorld { get; set; }
     public List<string> Failures { get; } = [];
     public List<WorldTextItem> Samples { get; } = [];

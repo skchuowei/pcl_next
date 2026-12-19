@@ -15,7 +15,7 @@
             <local:MyCard Margin="0,0,0,15" Title="文字翻译">
                 <StackPanel Margin="25,30,25,15">
                     <TextBlock TextWrapping="Wrap" LineHeight="18" Foreground="{DynamicResource ColorBrushGray1}"
-                               Text="翻译 Java 版 1.13 及以上存档中的文字：告示牌、命令方块与命令方块矿车里的命令、成书与书与笔、物品名称与说明、实体名称、计分板名称。命令关键字、目标选择器、颜色代码与 JSON 结构会原样保留，只替换其中的中文片段。&#xa;&#xa;简体与繁体互转完全离线；翻译成英文、日文等语言时会调用在线翻译服务，请确保网络可以访问。默认生成翻译后的新存档副本（出现在存档列表里），原存档不会被修改。" />
+                               Text="翻译 Java 版 1.13 及以上存档中的文字：告示牌、命令方块与命令方块矿车里的命令、成书与书与笔、物品名称与说明、实体名称、计分板名称、Boss 栏与存档名，以及数据包函数（聊天公告、标题、告示牌生成等）和命令存储。命令关键字、目标选择器、颜色代码与 JSON 结构会原样保留，只替换其中的中文片段。&#xa;&#xa;命令方块命令与数据包函数只支持简繁离线互转（防止误改命令），选择其它语言时会跳过这两类内容；翻译成英文、日文等语言时会调用在线翻译服务，请确保网络可以访问。默认生成翻译后的新存档副本（出现在存档列表里），原存档不会被修改。" />
                     <TextBlock Text="翻译内容" Margin="0,18,0,8" Foreground="{DynamicResource ColorBrushGray1}" />
                     <WrapPanel>
                         <local:MyCheckBox x:Name="ChkWorldSigns" Text="告示牌" Checked="True" Margin="0,0,20,8" />
@@ -24,6 +24,8 @@
                         <local:MyCheckBox x:Name="ChkWorldItems" Text="物品名与说明" Checked="True" Margin="0,0,20,8" />
                         <local:MyCheckBox x:Name="ChkWorldEntities" Text="实体名" Checked="True" Margin="0,0,20,8" />
                         <local:MyCheckBox x:Name="ChkWorldScoreboard" Text="计分板名称" Checked="True" Margin="0,0,20,8" />
+                        <local:MyCheckBox x:Name="ChkWorldDataPacks" Text="数据包函数与文本" Checked="True" Margin="0,0,20,8" />
+                        <local:MyCheckBox x:Name="ChkWorldLevelText" Text="Boss 栏与存档名" Checked="True" Margin="0,0,20,8" />
                     </WrapPanel>
                     <Grid Margin="0,10,0,0">
                         <Grid.ColumnDefinitions>

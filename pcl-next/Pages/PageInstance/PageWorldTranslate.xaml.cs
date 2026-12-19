@@ -75,6 +75,8 @@ namespace PCL
             if (this.ChkWorldItems.Checked) Categories |= WorldTextCategories.Items;
             if (this.ChkWorldEntities.Checked) Categories |= WorldTextCategories.Entities;
             if (this.ChkWorldScoreboard.Checked) Categories |= WorldTextCategories.Scoreboards;
+            if (this.ChkWorldDataPacks.Checked) Categories |= WorldTextCategories.DataPacks;
+            if (this.ChkWorldLevelText.Checked) Categories |= WorldTextCategories.LevelTexts;
 
             string Language = (this.ComboWorldLanguage.SelectedItem as MyComboBoxItem)?.Tag?.ToString() ?? "zh-Hans";
             return new WorldTextOptions
@@ -96,6 +98,9 @@ namespace PCL
             _ => "翻译"
         };
 
+        private static bool IsOfflineChinese(string Language)
+            => Language is "zh-Hans" or "zh-Hant";
+
         private static string GetCategoryName(WorldTextCategory Category) => Category switch
         {
             WorldTextCategory.Sign => "告示牌",
@@ -104,6 +109,8 @@ namespace PCL
             WorldTextCategory.Item => "物品",
             WorldTextCategory.Entity => "实体名",
             WorldTextCategory.Scoreboard => "计分板",
+            WorldTextCategory.DataPack => "数据包",
+            WorldTextCategory.LevelText => "界面文字",
             _ => Category.ToString()
         };
 
@@ -204,12 +211,15 @@ namespace PCL
                 return;
 
             string LanguageName = GetLanguageSuffix(Options.TargetLanguage);
+            string CommandNote = IsOfflineChinese(Options.TargetLanguage)
+                ? ""
+                : Environment.NewLine + Environment.NewLine + "注意：命令方块命令与数据包函数只支持简繁离线互转，选择其它语言时会跳过这两类内容。";
             if (!Options.CopyWorld)
             {
-                if (ModMain.MyMsgBox($"将直接修改这个存档：{Environment.NewLine}{world!.Directory}{Environment.NewLine}{Environment.NewLine}建议先备份存档。是否继续？", "存档文字翻译", "继续", "取消") != 1)
+                if (ModMain.MyMsgBox($"将直接修改这个存档：{Environment.NewLine}{world!.Directory}{Environment.NewLine}{Environment.NewLine}建议先备份存档。是否继续？{CommandNote}", "存档文字翻译", "继续", "取消") != 1)
                     return;
             }
-            else if (ModMain.MyMsgBox($"将复制出一份存档并翻译其中的文字，原存档不会被修改。{Environment.NewLine}{Environment.NewLine}目标语言：{LanguageName}{Environment.NewLine}是否继续？", "存档文字翻译", "开始", "取消") != 1)
+            else if (ModMain.MyMsgBox($"将复制出一份存档并翻译其中的文字，原存档不会被修改。{Environment.NewLine}{Environment.NewLine}目标语言：{LanguageName}{CommandNote}", "存档文字翻译", "开始", "取消") != 1)
                 return;
 
             ITextTranslator Translator;
@@ -309,6 +319,8 @@ namespace PCL
                 $"总计 {Report.Total} 条，已翻译 {Report.Translated} 条，无需翻译 {Report.Unchanged} 条，失败 {Report.Failed} 条。",
                 "「无需翻译」包含本来就是目标语言（例如繁转简时原文已是简体）的文本。"
             };
+            if (Report.Skipped > 0)
+                Lines.Add($"已跳过 {Report.Skipped} 条命令类文本（命令方块命令与数据包函数只支持简繁离线互转）。");
             if (!string.IsNullOrWhiteSpace(Report.OutputWorld))
                 Lines.Add("输出存档：" + Report.OutputWorld);
             if (Report.Samples.Count > 0)

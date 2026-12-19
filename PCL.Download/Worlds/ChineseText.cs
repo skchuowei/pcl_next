@@ -71,6 +71,95 @@ public static partial class ChineseText
     }
 
     /// <summary>
+    /// 处理命令类文本（.mcfunction 整文件、命令方块里的命令）：只翻译双引号 / 单引号字符串里的汉字片段、
+    /// 以 <c>#</c> 开头的注释行以及 <c>say</c> / <c>me</c> 的原文参数；引号外的标识符
+    /// （函数名、计分项、标签、目标选择器参数等）一律原样保留，避免把命令改坏。
+    /// </summary>
+    public static async Task<string> TranslateCommandTextAsync(string text, TranslateSegment translate, CancellationToken cancellationToken = default)
+    {
+        if (!ContainsHan(text)) return text;
+        var builder = new StringBuilder(text.Length);
+        var start = 0;
+        while (start < text.Length)
+        {
+            var end = text.IndexOf('\n', start);
+            if (end < 0) end = text.Length;
+            var line = text.Substring(start, end - start);
+            builder.Append(await TranslateCommandLineAsync(line, translate, cancellationToken).ConfigureAwait(false));
+            if (end < text.Length) builder.Append('\n');
+            start = end + 1;
+        }
+        return builder.ToString();
+    }
+
+    private static async Task<string> TranslateCommandLineAsync(string line, TranslateSegment translate, CancellationToken cancellationToken)
+    {
+        if (!ContainsHan(line)) return line;
+        var first = 0;
+        while (first < line.Length && char.IsWhiteSpace(line[first])) first++;
+        if (first < line.Length && line[first] == '#')
+            return await TranslatePlainAsync(line, translate, cancellationToken).ConfigureAwait(false);
+        if (IsBareTextCommand(line, first))
+            return await TranslatePlainAsync(line, translate, cancellationToken).ConfigureAwait(false);
+
+        var builder = new StringBuilder(line.Length);
+        var index = 0;
+        while (index < line.Length)
+        {
+            var ch = line[index];
+            if (ch != '"' && ch != '\'')
+            {
+                builder.Append(ch);
+                index++;
+                continue;
+            }
+            var quote = ch;
+            var begin = index++;
+            while (index < line.Length)
+            {
+                if (line[index] == '\\' && index + 1 < line.Length)
+                {
+                    index += 2;
+                    continue;
+                }
+                if (line[index] == quote)
+                {
+                    index++;
+                    break;
+                }
+                index++;
+            }
+            var segment = line.Substring(begin, index - begin);
+            if (LooksLikeCommandValue(segment))
+            {
+                builder.Append(segment);
+                continue;
+            }
+            builder.Append(await TranslatePlainAsync(segment, translate, cancellationToken).ConfigureAwait(false));
+        }
+        return builder.ToString();
+    }
+
+    /// <summary>引号里的内容若以 <c>/</c> 开头（如 clickEvent 的 <c>/function</c>），是命令而非显示文字，原样保留。</summary>
+    private static bool LooksLikeCommandValue(string quoted)
+    {
+        var start = 1;
+        while (start < quoted.Length && char.IsWhiteSpace(quoted[start])) start++;
+        return start < quoted.Length && quoted[start] == '/';
+    }
+
+    private static bool IsBareTextCommand(string line, int start)
+    {
+        foreach (var command in new[] { "say", "me" })
+        {
+            if (start + command.Length > line.Length) continue;
+            if (string.CompareOrdinal(line, start, command, 0, command.Length) != 0) continue;
+            return start + command.Length == line.Length || char.IsWhiteSpace(line[start + command.Length]);
+        }
+        return false;
+    }
+
+    /// <summary>
     /// 处理 JSON 文本组件：只改字符串值里的汉字片段，结构、键名、<c>translate</c> 里的翻译键都不动。
     /// 解析失败时按纯文本兜底。
     /// </summary>
@@ -103,6 +192,14 @@ public static partial class ChineseText
                 {
                     var child = obj[key];
                     if (child is null) continue;
+                    // 输入提示（shift 点击插入的文字）不是显示内容，原样保留
+                    if (key is "insertion") continue;
+                    if (key is "clickEvent" && child is JsonObject clickEvent)
+                    {
+                        if (await WalkClickEventAsync(clickEvent, translate, cancellationToken).ConfigureAwait(false))
+                            changed = true;
+                        continue;
+                    }
                     if (child is JsonValue value && value.TryGetValue<string>(out var text))
                     {
                         var translated = await TranslatePlainAsync(text, translate, cancellationToken).ConfigureAwait(false);
@@ -138,6 +235,35 @@ public static partial class ChineseText
                     }
                 }
                 break;
+        }
+        return changed;
+    }
+
+    /// <summary>
+    /// 点击事件里的 <c>value</c> 通常是命令（/function、/scoreboard 等），其中的标识符不能动；
+    /// 但有的告示牌把整段 <c>/tellraw</c> 文本组件塞进点击事件里当公告，这种内嵌文本要翻译。
+    /// 只翻译含 <c>"text"</c> / <c>"extra"</c> 文本组件的命令字符串，其余命令原样保留。
+    /// </summary>
+    private static async Task<bool> WalkClickEventAsync(JsonObject clickEvent, TranslateSegment translate, CancellationToken cancellationToken)
+    {
+        var changed = false;
+        foreach (var key in clickEvent.Select(pair => pair.Key).ToList())
+        {
+            var child = clickEvent[key];
+            if (child is null) continue;
+            if (key == "value" && child is JsonValue value && value.TryGetValue<string>(out var text))
+            {
+                if (!text.Contains("\"text\"", StringComparison.Ordinal) && !text.Contains("\"extra\"", StringComparison.Ordinal))
+                    continue;
+                var translated = await TranslatePlainAsync(text, translate, cancellationToken).ConfigureAwait(false);
+                if (string.Equals(translated, text, StringComparison.Ordinal)) continue;
+                clickEvent[key] = JsonValue.Create(translated);
+                changed = true;
+            }
+            else if (await WalkAsync(child, translate, cancellationToken).ConfigureAwait(false))
+            {
+                changed = true;
+            }
         }
         return changed;
     }

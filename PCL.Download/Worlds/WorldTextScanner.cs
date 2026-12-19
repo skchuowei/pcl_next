@@ -1,6 +1,8 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using PCL.Download.Worlds.Nbt;
@@ -28,10 +30,26 @@ public static class WorldTextScanner
         "minecraft:repeating_command_block"
     ];
 
+    private static readonly UTF8Encoding Utf8NoBom = new(false);
+
     public static WorldScanResult Scan(string worldDirectory, WorldTextOptions options, int maxSamples = 300)
     {
         var result = new WorldScanResult();
         if (!ValidateWorld(worldDirectory, result.Warnings)) return result;
+
+        void AddNode((NbtString Node, WorldTextCategory Category, bool CommandText) node, string sourceFile, int chunkX, int chunkZ)
+        {
+            result.Counts[node.Category] = result.Counts.GetValueOrDefault(node.Category) + 1;
+            if (result.Samples.Count >= maxSamples) return;
+            result.Samples.Add(new WorldTextItem
+            {
+                Category = node.Category,
+                SourceFile = sourceFile,
+                ChunkX = chunkX,
+                ChunkZ = chunkZ,
+                Original = node.Node.Value
+            });
+        }
 
         foreach (var regionPath in EnumerateRegionFiles(worldDirectory))
         {
@@ -43,21 +61,7 @@ public static class WorldTextScanner
                     var chunk = region.ReadChunk(x, z);
                     if (chunk is null) continue;
                     foreach (var node in CollectNodes(chunk, options))
-                    {
-                        result.Counts[node.Category] =
-                            result.Counts.GetValueOrDefault(node.Category) + 1;
-                        if (result.Samples.Count < maxSamples)
-                        {
-                            result.Samples.Add(new WorldTextItem
-                            {
-                                Category = node.Category,
-                                SourceFile = Path.GetFileName(regionPath),
-                                ChunkX = x,
-                                ChunkZ = z,
-                                Original = node.Node.Value
-                            });
-                        }
-                    }
+                        AddNode(node, Path.GetFileName(regionPath), x, z);
                 }
             }
             catch (Exception ex)
@@ -67,29 +71,10 @@ public static class WorldTextScanner
         }
 
         foreach (var playerFile in EnumeratePlayerData(worldDirectory))
-        {
-            try
-            {
-                var nbt = NbtIO.ReadFile(playerFile, gzip: true);
-                foreach (var node in CollectNodes(nbt, options))
-                {
-                    result.Counts[node.Category] = result.Counts.GetValueOrDefault(node.Category) + 1;
-                    if (result.Samples.Count < maxSamples)
-                    {
-                        result.Samples.Add(new WorldTextItem
-                        {
-                            Category = node.Category,
-                            SourceFile = Path.Combine("playerdata", Path.GetFileName(playerFile)),
-                            Original = node.Node.Value
-                        });
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                result.Warnings.Add($"playerdata/{Path.GetFileName(playerFile)}：{ex.Message}");
-            }
-        }
+            ScanNbtFile(playerFile, Path.Combine("playerdata", Path.GetFileName(playerFile)), options, result, maxSamples, includeLevelText: false);
+
+        // level.dat：单人玩家数据（Data.Player 里的物品等）+ 存档名 / Boss 栏
+        ScanNbtFile(Path.Combine(worldDirectory, "level.dat"), "level.dat", options, result, maxSamples, includeLevelText: true);
 
         if (options.Has(WorldTextCategories.Scoreboards))
         {
@@ -105,6 +90,44 @@ public static class WorldTextScanner
                         SourceFile = Path.Combine("data", "scoreboard.dat"),
                         Original = node.Value
                     });
+                }
+            }
+        }
+
+        // 命令存储（data/command_storage_*.dat）里的物品名称 / 说明等
+        foreach (var storagePath in EnumerateCommandStorageFiles(worldDirectory))
+            ScanNbtFile(storagePath, Path.Combine("data", Path.GetFileName(storagePath)), options, result, maxSamples, includeLevelText: false);
+
+        // 结构文件（generated / data 下的 *.nbt）里的告示牌、物品等
+        foreach (var structurePath in EnumerateStructureFiles(worldDirectory))
+            ScanNbtFile(structurePath, Path.GetRelativePath(worldDirectory, structurePath), options, result, maxSamples, includeLevelText: false);
+
+        // 数据包：函数（.mcfunction）与文本文件（.json / .mcmeta / .txt）
+        if (options.Has(WorldTextCategories.DataPacks))
+        {
+            var packRoot = Path.Combine(worldDirectory, "datapacks");
+            foreach (var path in EnumerateDataPackTextFiles(worldDirectory))
+            {
+                var relative = Path.Combine("datapacks", Path.GetRelativePath(packRoot, path));
+                try
+                {
+                    var text = ReadTextFile(path);
+                    if (!ChineseText.ContainsHan(text)) continue;
+                    result.Counts[WorldTextCategory.DataPack] =
+                        result.Counts.GetValueOrDefault(WorldTextCategory.DataPack) + 1;
+                    if (result.Samples.Count < maxSamples)
+                    {
+                        result.Samples.Add(new WorldTextItem
+                        {
+                            Category = WorldTextCategory.DataPack,
+                            SourceFile = relative,
+                            Original = Digest(text)
+                        });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    result.Warnings.Add($"{relative}：{ex.Message}");
                 }
             }
         }
@@ -136,21 +159,20 @@ public static class WorldTextScanner
         var scan = Scan(target, options, maxSamples: 0);
         foreach (var warning in scan.Warnings) report.Warnings.Add(warning);
 
-        var total = scan.Total;
-        var done = 0;
-        progress?.Report(new WorldTranslationProgress { Stage = "翻译中……", Total = total });
+        var run = new TranslationRun(translator, report, progress, scan.Total, cancellationToken);
+        progress?.Report(new WorldTranslationProgress { Stage = "翻译中……", Total = scan.Total });
 
         // 区域文件
         foreach (var regionPath in EnumerateRegionFiles(target))
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            run.ThrowIfCancelled();
             try
             {
                 using var region = RegionFile.Open(regionPath);
                 var regionDirty = false;
                 foreach (var (x, z) in region.EnumerateChunks().ToList())
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
+                    run.ThrowIfCancelled();
                     var chunk = region.ReadChunk(x, z);
                     if (chunk is null) continue;
                     var nodes = CollectNodes(chunk, options);
@@ -159,22 +181,11 @@ public static class WorldTextScanner
                     var chunkDirty = false;
                     foreach (var node in nodes)
                     {
-                        var changed = await TranslateNodeAsync(
+                        chunkDirty |= await run.TranslateNodeAsync(
                             node,
                             Path.GetFileName(regionPath),
                             x,
-                            z,
-                            translator,
-                            report,
-                            cancellationToken).ConfigureAwait(false);
-                        chunkDirty |= changed;
-                        done++;
-                        progress?.Report(new WorldTranslationProgress
-                        {
-                            Stage = "翻译中……",
-                            Done = done,
-                            Total = total
-                        });
+                            z).ConfigureAwait(false);
                     }
 
                     if (chunkDirty)
@@ -199,36 +210,22 @@ public static class WorldTextScanner
         // 玩家数据
         foreach (var playerFile in EnumeratePlayerData(target))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            try
-            {
-                var nbt = NbtIO.ReadFile(playerFile, gzip: true);
-                var nodes = CollectNodes(nbt, options);
-                var changed = false;
-                foreach (var node in nodes)
-                {
-                    changed |= await TranslateNodeAsync(
-                        node,
-                        Path.Combine("playerdata", Path.GetFileName(playerFile)),
-                        -1,
-                        -1,
-                        translator,
-                        report,
-                        cancellationToken).ConfigureAwait(false);
-                    done++;
-                    progress?.Report(new WorldTranslationProgress { Stage = "翻译中……", Done = done, Total = total });
-                }
-                if (changed) NbtIO.WriteFile(playerFile, nbt, gzip: true);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                report.Warnings.Add($"playerdata/{Path.GetFileName(playerFile)}：{ex.Message}");
-            }
+            run.ThrowIfCancelled();
+            await TranslateNbtFileAsync(
+                playerFile,
+                Path.Combine("playerdata", Path.GetFileName(playerFile)),
+                options,
+                includeLevelText: false,
+                run).ConfigureAwait(false);
         }
+
+        // level.dat：单人玩家数据 + 存档名 / Boss 栏
+        await TranslateNbtFileAsync(
+            Path.Combine(target, "level.dat"),
+            "level.dat",
+            options,
+            includeLevelText: true,
+            run).ConfigureAwait(false);
 
         // 计分板
         if (options.Has(WorldTextCategories.Scoreboards))
@@ -242,16 +239,9 @@ public static class WorldTextScanner
                     var changed = false;
                     foreach (var node in CollectScoreboardNodes(target, report.Warnings, nbt))
                     {
-                        changed |= await TranslateNodeAsync(
+                        changed |= await run.TranslateNodeAsync(
                             (node, WorldTextCategory.Scoreboard, false),
-                            Path.Combine("data", "scoreboard.dat"),
-                            -1,
-                            -1,
-                            translator,
-                            report,
-                            cancellationToken).ConfigureAwait(false);
-                        done++;
-                        progress?.Report(new WorldTranslationProgress { Stage = "翻译中……", Done = done, Total = total });
+                            Path.Combine("data", "scoreboard.dat")).ConfigureAwait(false);
                     }
                     if (changed) NbtIO.WriteFile(scoreboardPath, nbt, gzip: true);
                 }
@@ -266,34 +256,77 @@ public static class WorldTextScanner
             }
         }
 
-        progress?.Report(new WorldTranslationProgress { Stage = "完成", Done = done, Total = total });
+        // 命令存储
+        foreach (var storagePath in EnumerateCommandStorageFiles(target))
+        {
+            run.ThrowIfCancelled();
+            await TranslateNbtFileAsync(
+                storagePath,
+                Path.Combine("data", Path.GetFileName(storagePath)),
+                options,
+                includeLevelText: false,
+                run).ConfigureAwait(false);
+        }
+
+        // 结构文件
+        foreach (var structurePath in EnumerateStructureFiles(target))
+        {
+            run.ThrowIfCancelled();
+            await TranslateNbtFileAsync(
+                structurePath,
+                Path.GetRelativePath(target, structurePath),
+                options,
+                includeLevelText: false,
+                run).ConfigureAwait(false);
+        }
+
+        // 数据包文本文件
+        if (options.Has(WorldTextCategories.DataPacks))
+        {
+            var packRoot = Path.Combine(target, "datapacks");
+            foreach (var path in EnumerateDataPackTextFiles(target))
+            {
+                run.ThrowIfCancelled();
+                var relative = Path.Combine("datapacks", Path.GetRelativePath(packRoot, path));
+                var commandText = string.Equals(Path.GetExtension(path), ".mcfunction", StringComparison.OrdinalIgnoreCase);
+                try
+                {
+                    await run.TranslateFileAsync(path, relative, commandText).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    report.Warnings.Add($"{relative}：{ex.Message}");
+                }
+            }
+        }
+
+        progress?.Report(new WorldTranslationProgress { Stage = "完成", Done = run.Done, Total = scan.Total });
         return report;
     }
 
-    private static async Task<bool> TranslateNodeAsync(
-        (NbtString Node, WorldTextCategory Category, bool Plain) node,
-        string sourceFile,
-        int chunkX,
-        int chunkZ,
-        ITextTranslator translator,
-        WorldTranslationReport report,
-        CancellationToken cancellationToken)
+    private static async Task TranslateNbtFileAsync(
+        string path,
+        string sourceLabel,
+        WorldTextOptions options,
+        bool includeLevelText,
+        TranslationRun run)
     {
-        report.Total++;
-        var original = node.Node.Value;
-
-        string translated;
+        if (!File.Exists(path)) return;
         try
         {
-            translated = node.Plain
-                ? await ChineseText.TranslatePlainAsync(
-                    original,
-                    (text, token) => translator.TranslateAsync(text, token),
-                    cancellationToken).ConfigureAwait(false)
-                : await ChineseText.TranslateJsonAsync(
-                    original,
-                    (text, token) => translator.TranslateAsync(text, token),
-                    cancellationToken).ConfigureAwait(false);
+            var nbt = NbtIO.ReadFile(path, gzip: true);
+            var nodes = CollectNodes(nbt, options);
+            if (includeLevelText) nodes.AddRange(CollectLevelTextNodes(nbt, options));
+            var changed = false;
+            foreach (var node in nodes)
+            {
+                changed |= await run.TranslateNodeAsync(node, sourceLabel).ConfigureAwait(false);
+            }
+            if (changed) NbtIO.WriteFile(path, nbt, gzip: true);
         }
         catch (OperationCanceledException)
         {
@@ -301,73 +334,268 @@ public static class WorldTextScanner
         }
         catch (Exception ex)
         {
-            report.Failed++;
-            report.Failures.Add($"{sourceFile}：{ex.Message}");
-            return false;
+            run.Warn($"{sourceLabel}：{ex.Message}");
+        }
+    }
+
+    private static void ScanNbtFile(
+        string path,
+        string sourceLabel,
+        WorldTextOptions options,
+        WorldScanResult result,
+        int maxSamples,
+        bool includeLevelText)
+    {
+        if (!File.Exists(path)) return;
+        try
+        {
+            var nbt = NbtIO.ReadFile(path, gzip: true);
+            var nodes = CollectNodes(nbt, options);
+            if (includeLevelText) nodes.AddRange(CollectLevelTextNodes(nbt, options));
+            foreach (var node in nodes)
+            {
+                result.Counts[node.Category] = result.Counts.GetValueOrDefault(node.Category) + 1;
+                if (result.Samples.Count < maxSamples)
+                {
+                    result.Samples.Add(new WorldTextItem
+                    {
+                        Category = node.Category,
+                        SourceFile = sourceLabel,
+                        Original = node.Node.Value
+                    });
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            result.Warnings.Add($"{sourceLabel}：{ex.Message}");
+        }
+    }
+
+    /// <summary>一次翻译任务：共享进度、报告计数，并按节点 / 文本文件分别处理。</summary>
+    private sealed class TranslationRun(
+        ITextTranslator translator,
+        WorldTranslationReport report,
+        IProgress<WorldTranslationProgress>? progress,
+        int total,
+        CancellationToken cancellationToken)
+    {
+        private int _done;
+
+        public int Done => _done;
+
+        public void ThrowIfCancelled() => cancellationToken.ThrowIfCancellationRequested();
+
+        public void Warn(string warning) => report.Warnings.Add(warning);
+
+        private void Advance()
+        {
+            _done++;
+            progress?.Report(new WorldTranslationProgress
+            {
+                Stage = "翻译中……",
+                Done = _done,
+                Total = total
+            });
         }
 
-        if (string.Equals(translated, original, StringComparison.Ordinal))
+        public async Task<bool> TranslateNodeAsync(
+            (NbtString Node, WorldTextCategory Category, bool CommandText) node,
+            string sourceFile,
+            int chunkX = -1,
+            int chunkZ = -1)
         {
-            // 繁简互转是字形级替换：原文本来就全是目标字形时，结果当然和原文一样，
-            // 这属于「无需翻译」，不是失败。只有原文里确实含可转换字形、却一个字都没变，
-            // 才算真正的失败（字表没覆盖到）。
-            if (IsOfflineChinese(translator.Id))
+            report.Total++;
+            var original = node.Node.Value;
+
+            // 命令类文本（命令方块命令、数据包函数）为防止误改命令，只支持简繁离线字形互转
+            if (node.CommandText && !IsOfflineChinese(translator.Id))
             {
-                if (!ChineseText.HasConvertibleHan(original, translator.Id == "zh-Hant"))
-                {
-                    report.Unchanged++;
-                    return false;
-                }
-                report.Failed++;
-                report.Failures.Add($"{sourceFile}：未能转换「{Truncate(original)}」");
+                report.Skipped++;
+                Advance();
                 return false;
             }
 
-            if (ChineseText.ContainsHan(original))
+            string translated;
+            try
+            {
+                translated = node.CommandText
+                    ? await ChineseText.TranslateCommandTextAsync(original, translator.TranslateAsync, cancellationToken).ConfigureAwait(false)
+                    : await ChineseText.TranslateJsonAsync(original, translator.TranslateAsync, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
             {
                 report.Failed++;
-                report.Failures.Add($"{sourceFile}：未能翻译「{Truncate(original)}」");
+                report.Failures.Add($"{sourceFile}：{ex.Message}");
+                Advance();
+                return false;
             }
-            else
-            {
-                report.Unchanged++;
-            }
-            return false;
+
+            var changed = RecordResult(original, translated, node.Category, sourceFile, chunkX, chunkZ, digest: false);
+            if (changed) node.Node.Value = translated;
+            Advance();
+            return changed;
         }
 
-        node.Node.Value = translated;
-        report.Translated++;
-        if (report.Samples.Count < 100)
+        /// <summary>翻译数据包里的文本文件；内容没有汉字时不计数也不改写文件。</summary>
+        public async Task TranslateFileAsync(string path, string relativePath, bool commandText)
         {
-            report.Samples.Add(new WorldTextItem
+            var bytes = File.ReadAllBytes(path);
+            var hasBom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+            var original = Utf8NoBom.GetString(bytes, hasBom ? 3 : 0, bytes.Length - (hasBom ? 3 : 0));
+            if (!ChineseText.ContainsHan(original)) return;
+
+            report.Total++;
+            if (commandText && !IsOfflineChinese(translator.Id))
             {
-                Category = node.Category,
-                SourceFile = sourceFile,
-                ChunkX = chunkX,
-                ChunkZ = chunkZ,
-                Original = original,
-                Translation = translated
-            });
+                report.Skipped++;
+                Advance();
+                return;
+            }
+
+            string translated;
+            try
+            {
+                translated = commandText
+                    ? await ChineseText.TranslateCommandTextAsync(original, translator.TranslateAsync, cancellationToken).ConfigureAwait(false)
+                    : await ChineseText.TranslateJsonAsync(original, translator.TranslateAsync, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                report.Failed++;
+                report.Failures.Add($"{relativePath}：{ex.Message}");
+                Advance();
+                return;
+            }
+
+            var changed = RecordResult(original, translated, WorldTextCategory.DataPack, relativePath, -1, -1, digest: true);
+            if (changed)
+            {
+                var body = Utf8NoBom.GetBytes(translated);
+                if (hasBom)
+                {
+                    var withBom = new byte[body.Length + 3];
+                    withBom[0] = 0xEF;
+                    withBom[1] = 0xBB;
+                    withBom[2] = 0xBF;
+                    Buffer.BlockCopy(body, 0, withBom, 3, body.Length);
+                    File.WriteAllBytes(path, withBom);
+                }
+                else
+                {
+                    File.WriteAllBytes(path, body);
+                }
+            }
+            Advance();
         }
-        return true;
+
+        private bool RecordResult(
+            string original,
+            string translated,
+            WorldTextCategory category,
+            string sourceFile,
+            int chunkX,
+            int chunkZ,
+            bool digest)
+        {
+            if (string.Equals(translated, original, StringComparison.Ordinal))
+            {
+                // 繁简互转是字形级替换：原文本来就全是目标字形时，结果当然和原文一样，
+                // 这属于「无需翻译」，不是失败。只有原文里确实含可转换字形、却一个字都没变，
+                // 才算真正的失败（字表没覆盖到）。
+                if (IsOfflineChinese(translator.Id))
+                {
+                    if (!ChineseText.HasConvertibleHan(original, translator.Id == "zh-Hant"))
+                    {
+                        report.Unchanged++;
+                        return false;
+                    }
+                    report.Failed++;
+                    report.Failures.Add($"{sourceFile}：未能转换「{Truncate(original)}」");
+                    return false;
+                }
+
+                if (ChineseText.ContainsHan(original))
+                {
+                    report.Failed++;
+                    report.Failures.Add($"{sourceFile}：未能翻译「{Truncate(original)}」");
+                }
+                else
+                {
+                    report.Unchanged++;
+                }
+                return false;
+            }
+
+            report.Translated++;
+            if (report.Samples.Count < 100)
+            {
+                report.Samples.Add(new WorldTextItem
+                {
+                    Category = category,
+                    SourceFile = sourceFile,
+                    ChunkX = chunkX,
+                    ChunkZ = chunkZ,
+                    Original = digest ? Digest(original) : original,
+                    Translation = digest ? Digest(translated) : translated
+                });
+            }
+            return true;
+        }
     }
 
-    private static string Truncate(string text) => text.Length <= 60 ? text : text[..60] + "…";
+    private static string Truncate(string text)
+    {
+        var flat = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        return flat.Length <= 60 ? flat : flat[..60] + "…";
+    }
+
+    /// <summary>取第一行含汉字的文本作为示例，避免把整份文件贴进报告。</summary>
+    private static string Digest(string text)
+    {
+        var line = "";
+        foreach (var candidate in text.Split('\n'))
+        {
+            if (!ChineseText.ContainsHan(candidate)) continue;
+            line = candidate.Trim();
+            break;
+        }
+        if (line.Length == 0) line = text.Trim();
+        return line.Length <= 100 ? line : line[..100] + "…";
+    }
 
     /// <summary>是否为简繁离线字形转换（不是在线机翻）。</summary>
     private static bool IsOfflineChinese(string id) => id is "zh-Hans" or "zh-Hant";
 
-    private static List<(NbtString Node, WorldTextCategory Category, bool Plain)> CollectNodes(
+    private static List<(NbtString Node, WorldTextCategory Category, bool CommandText)> CollectNodes(
         NbtCompound root,
         WorldTextOptions options)
     {
         var found = new List<(NbtString, WorldTextCategory, bool)>();
 
-        void Add(NbtString? node, WorldTextCategory category, bool plain)
+        void Add(NbtString? node, WorldTextCategory category, bool commandText)
         {
             if (node is null || string.IsNullOrWhiteSpace(node.Value)) return;
             if (!ChineseText.ContainsHan(node.Value)) return;
-            found.Add((node, category, plain));
+            found.Add((node, category, commandText));
+        }
+
+        void AddSign(NbtCompound compound)
+        {
+            if (!options.Has(WorldTextCategories.Signs)) return;
+            AddMessages(compound.Get("front_text"), node => Add(node, WorldTextCategory.Sign, false));
+            AddMessages(compound.Get("back_text"), node => Add(node, WorldTextCategory.Sign, false));
+            for (var i = 1; i <= 4; i++)
+                Add(compound.Get($"Text{i}") as NbtString, WorldTextCategory.Sign, false);
+            Add(compound.Get("Text") as NbtString, WorldTextCategory.Sign, false);
         }
 
         foreach (var compound in root.Descendants())
@@ -375,23 +603,27 @@ public static class WorldTextScanner
             var id = compound.GetString("id");
             if (id is not null)
             {
-                if (options.Has(WorldTextCategories.Signs) && IsSign(id))
+                if (IsSign(id))
                 {
-                    AddMessages(compound.Get("front_text"), add: node => Add(node, WorldTextCategory.Sign, false));
-                    AddMessages(compound.Get("back_text"), add: node => Add(node, WorldTextCategory.Sign, false));
-                    for (var i = 1; i <= 4; i++)
-                        Add(compound.Get($"Text{i}") as NbtString, WorldTextCategory.Sign, false);
-                    Add(compound.Get("Text") as NbtString, WorldTextCategory.Sign, false);
+                    AddSign(compound);
                 }
                 else if (options.Has(WorldTextCategories.CommandBlocks) && CommandBlockIds.Contains(id))
                 {
                     Add(compound.Get("Command") as NbtString, WorldTextCategory.CommandBlock, true);
+                    Add(compound.Get("LastOutput") as NbtString, WorldTextCategory.CommandBlock, false);
                 }
+            }
+            else if (LooksLikeSign(compound))
+            {
+                // 物品形式的告示牌（give 的 BlockEntityTag）通常不带 id 字段
+                AddSign(compound);
             }
 
             if (options.Has(WorldTextCategories.Books) && compound.Get("pages") is NbtList pages)
             {
                 foreach (var page in pages.Strings()) Add(page, WorldTextCategory.Book, false);
+                // 成书的标题（纯文本字符串，JSON 解析失败会按纯文本兜底）
+                Add(compound.Get("title") as NbtString, WorldTextCategory.Book, false);
             }
 
             if (options.Has(WorldTextCategories.Items) && compound.Get("display") is NbtCompound display)
@@ -408,11 +640,45 @@ public static class WorldTextScanner
         return found;
     }
 
+    /// <summary>level.dat 里不属于方块 / 物品的界面文字：存档名与 Boss 栏名称。</summary>
+    private static List<(NbtString Node, WorldTextCategory Category, bool CommandText)> CollectLevelTextNodes(
+        NbtCompound root,
+        WorldTextOptions options)
+    {
+        var found = new List<(NbtString, WorldTextCategory, bool)>();
+        if (!options.Has(WorldTextCategories.LevelTexts)) return found;
+        if (root.Get("Data") is not NbtCompound data) return found;
+
+        void Add(NbtString? node)
+        {
+            if (node is null || string.IsNullOrWhiteSpace(node.Value)) return;
+            if (!ChineseText.ContainsHan(node.Value)) return;
+            found.Add((node, WorldTextCategory.LevelText, false));
+        }
+
+        Add(data.Get("LevelName") as NbtString);
+        if (data.Get("CustomBossEvents") is NbtCompound events)
+        {
+            foreach (var child in events.Children)
+                if (child.Value is NbtCompound bossEvent)
+                    Add(bossEvent.Get("Name") as NbtString);
+        }
+        return found;
+    }
+
     private static void AddMessages(NbtTag? textCompound, Action<NbtString> add)
     {
         if (textCompound is not NbtCompound text) return;
         if (text.Get("messages") is not NbtList messages) return;
         foreach (var message in messages.Strings()) add(message);
+    }
+
+    private static bool LooksLikeSign(NbtCompound compound)
+    {
+        if (compound.Get("front_text") is NbtCompound || compound.Get("back_text") is NbtCompound) return true;
+        for (var i = 1; i <= 4; i++)
+            if (compound.Get($"Text{i}") is NbtString) return true;
+        return false;
     }
 
     private static bool IsSign(string id)
@@ -454,6 +720,63 @@ public static class WorldTextScanner
     {
         var directory = Path.Combine(worldDirectory, "playerdata");
         return Directory.Exists(directory) ? Directory.EnumerateFiles(directory, "*.dat") : [];
+    }
+
+    private static IEnumerable<string> EnumerateCommandStorageFiles(string worldDirectory)
+    {
+        var directory = Path.Combine(worldDirectory, "data");
+        return Directory.Exists(directory) ? Directory.EnumerateFiles(directory, "command_storage_*.dat") : [];
+    }
+
+    private static IEnumerable<string> EnumerateStructureFiles(string worldDirectory)
+    {
+        var files = new List<string>();
+        foreach (var folder in new[]
+                 {
+                     Path.Combine(worldDirectory, "generated"),
+                     Path.Combine(worldDirectory, "structures"),
+                     Path.Combine(worldDirectory, "data")
+                 })
+        {
+            if (!Directory.Exists(folder)) continue;
+            foreach (var path in Directory.EnumerateFiles(folder, "*.nbt", SearchOption.AllDirectories))
+                files.Add(path);
+        }
+        return files;
+    }
+
+    private static IEnumerable<string> EnumerateDataPackTextFiles(string worldDirectory)
+    {
+        var root = Path.Combine(worldDirectory, "datapacks");
+        if (!Directory.Exists(root)) return [];
+        var files = new List<string>();
+        foreach (var path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+        {
+            if (!IsDataPackTextExtension(Path.GetExtension(path))) continue;
+            var relative = Path.GetRelativePath(root, path);
+            var hidden = false;
+            foreach (var segment in relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+            {
+                if (!segment.StartsWith('.')) continue;
+                hidden = true;
+                break;
+            }
+            if (!hidden) files.Add(path);
+        }
+        return files;
+    }
+
+    private static bool IsDataPackTextExtension(string extension)
+        => extension.Equals(".mcfunction", StringComparison.OrdinalIgnoreCase)
+           || extension.Equals(".json", StringComparison.OrdinalIgnoreCase)
+           || extension.Equals(".mcmeta", StringComparison.OrdinalIgnoreCase)
+           || extension.Equals(".txt", StringComparison.OrdinalIgnoreCase);
+
+    private static string ReadTextFile(string path)
+    {
+        var bytes = File.ReadAllBytes(path);
+        var hasBom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+        return Utf8NoBom.GetString(bytes, hasBom ? 3 : 0, bytes.Length - (hasBom ? 3 : 0));
     }
 
     /// <summary>校验目录是否为可用存档（level.dat 存在、未被游戏占用），不通过时把原因写入 warnings。</summary>
