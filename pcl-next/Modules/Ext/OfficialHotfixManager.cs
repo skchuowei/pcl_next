@@ -304,10 +304,38 @@ namespace PCL
                 }
                 catch (Exception ex)
                 {
-                    Logger.Warn(ex, "[Hotfix] 官方补丁后台检查失败");
-                    SetState(OfficialHotfixState.Failed, ex.Message, "检查失败（" + ex.Message + "）");
+                    // 启动期的网络超时 / 取消是常见情况（国内直连 GitHub raw 基本必超时），
+                    // 不该把三段 inner exception 堆栈刷进日志、也不该吓用户：
+                    // 这里只留一条可读结论，真正的逻辑异常（索引格式、安装失败）仍打完整堆栈。
+                    if (IsTransientNetworkFailure(ex))
+                    {
+                        Logger.Info("[Hotfix] 官方补丁检查未完成（网络超时或不可达）：" + ex.Message);
+                        SetState(OfficialHotfixState.Failed, "网络超时", "检查失败（网络超时）");
+                    }
+                    else
+                    {
+                        Logger.Warn(ex, "[Hotfix] 官方补丁后台检查失败");
+                        SetState(OfficialHotfixState.Failed, ex.Message, "检查失败（" + ex.Message + "）");
+                    }
                 }
             });
+        }
+
+        /// <summary>
+        /// 是否为「网络原因」导致的失败：超时、取消、连接被重置、DNS 失败。
+        /// 这类异常在启动期不值得打完整堆栈；索引格式错误、安装失败等逻辑问题仍需全量记录。
+        /// </summary>
+        private static bool IsTransientNetworkFailure(Exception ex)
+        {
+            for (Exception cur = ex; cur is not null; cur = cur.InnerException)
+            {
+                if (cur is TaskCanceledException or OperationCanceledException or TimeoutException ||
+                    cur is System.Net.Sockets.SocketException ||
+                    cur is System.Net.Http.HttpRequestException ||
+                    cur is IOException)
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>执行一次完整检查（同步）。返回是否成功读取并处理了索引。</summary>

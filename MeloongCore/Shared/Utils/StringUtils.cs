@@ -125,9 +125,11 @@ public static class StringUtils {
     /// </summary>
     public static string FormatSpeed(long bytePerSecond) {
         var value = Math.Max(0L, bytePerSecond) / 1024D; // 一律从 KB/s 起算
-        if (value < 1000D) return FormatSpeedUnit(value, "KB/s");
+        // 判档用「显示出来的整数位」而不是原始值：999.6 会被四舍五入成 1000，
+        // 若还按「原始值 < 1000」判就会显示成「1000 KB/s」。这里先看四舍五入后的位数再决定换档。
+        if (Math.Round(value) < 1000D) return FormatSpeedUnit(value, "KB/s");
         value /= 1024D;
-        if (value < 1000D) return FormatSpeedUnit(value, "MB/s");
+        if (Math.Round(value) < 1000D) return FormatSpeedUnit(value, "MB/s");
         value /= 1024D;
         return FormatSpeedUnit(value, "GB/s");
     }
