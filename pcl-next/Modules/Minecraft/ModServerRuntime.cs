@@ -79,6 +79,42 @@ namespace PCL
         }
 
         /// <summary>
+        /// 端口是否被系统保留（绑定被「拒绝访问」而不是「已被占用」）。
+        /// 常见于开启 Hyper-V / WSL / Docker Desktop 后：系统把 25471–25670 这类区间写进了
+        /// <c>netsh int ipv4 show excludedportrange</c>，此时没有任何进程在监听，但端口就是绑不上。
+        /// </summary>
+        public static bool IsPortReserved(int port)
+        {
+            try
+            {
+                var listener = new TcpListener(IPAddress.Any, port);
+                listener.Start();
+                listener.Stop();
+                return false;
+            }
+            catch (SocketException ex)
+            {
+                return ex.SocketErrorCode == SocketError.AccessDenied;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>从 <paramref name="start"/> 开始找一个能绑定的端口，找不到返回 null。</summary>
+        public static int? FindAvailablePort(int start, int maxTries = 300)
+        {
+            var from = Math.Clamp(start, 1024, 65535);
+            var to = Math.Min(65535, from + maxTries);
+            for (var port = from; port <= to; port++)
+            {
+                if (IsPortAvailable(port)) return port;
+            }
+            return null;
+        }
+
+        /// <summary>
         /// 启动服务器。normal 模式启动后立即返回；初始化模式会等待服务器自行退出（通常是 EULA 未同意）。
         /// </summary>
         public static async Task<ServerRunResult> StartAsync(ModServer server, bool initializeOnly, CancellationToken cancellationToken = default)

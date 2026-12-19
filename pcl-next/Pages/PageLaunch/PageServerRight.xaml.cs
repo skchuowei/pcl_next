@@ -983,8 +983,34 @@ namespace PCL
             }
             if (!portFree)
             {
-                ShowStartHint($"端口 {port} 已被占用，请先在「服务器设置」里换一个端口。", MyHint.Themes.Red);
-                Logger.Warn($"启动服务器被拦截：端口 {port} 被占用（{server.Path}）", LogBehavior.None);
+                var reserved = ModServerRuntime.IsPortReserved(port);
+                var reason = reserved
+                    ? $"端口 {port} 被 Windows 保留，无法监听（开启 Hyper-V / WSL / Docker 后很常见），并不是有服务器在后台运行。"
+                    : $"端口 {port} 已经被其他程序占用。";
+                Logger.Warn($"启动服务器被拦截：端口 {port} 不可用，reserved={reserved}（{server.Path}）", LogBehavior.None);
+
+                var suggested = ModServerRuntime.FindAvailablePort(port + 1);
+                if (suggested is { } free)
+                {
+                    var choice = ModMain.MyMsgBox(
+                        reason + $"\n\n检测到端口 {free} 可以正常监听。是否把服务器端口改成 {free} 并立即启动？",
+                        "端口不可用", $"改用 {free} 并启动", "取消");
+                    if (choice == 1)
+                    {
+                        var properties = ServerPropertiesFile.Load(Path.Combine(server.Path, ServerLayout.PropertiesFileName));
+                        properties.Set("server-port", free);
+                        properties.Save();
+                        server.Metadata.Port = free;
+                        server.Save();
+                        Logger.Info($"服务器端口已从 {port} 改为 {free}（{server.Path}）");
+                        ShowStartHint($"已把端口改为 {free}，正在启动服务器……", MyHint.Themes.Blue);
+                        RefreshAll();
+                        await StartServerAsync(server);
+                        return;
+                    }
+                }
+
+                ShowStartHint(reason + "请到「服务器设置」里换一个端口后重试。", MyHint.Themes.Red);
                 return;
             }
 
