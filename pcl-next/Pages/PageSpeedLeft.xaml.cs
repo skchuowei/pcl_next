@@ -178,13 +178,16 @@ namespace PCL
         }
 
         /// <summary>
-    /// 取某个加载器阶段自己的下载状态（2026-12-12 新增）。
+    /// 取某个加载器阶段自己的下载状态（2026-12-12 新增，2026-12-13 修正）。
     /// 只有 <see cref="ModNet.LoaderDownload"/> 阶段才有文件级数据，其它阶段返回 false。
+    /// 「最慢文件」只在真正传输数据的文件里挑：连接中 / 读取响应头的文件还没收到任何字节，
+    /// 速度必然是 0，若把它们算进来，最慢文件会永远是一个 0 KB/s 的连接中文件（2026-12-13 修正）。
     /// </summary>
-        private static bool TryGetStageDownloadInfo(ModLoader.LoaderBase Loader, out int ActiveFiles, out int ActiveThreads, out ModNet.NetFile Slowest)
+        private static bool TryGetStageDownloadInfo(ModLoader.LoaderBase Loader, out int ActiveFiles, out int ActiveThreads, out int PreparingFiles, out ModNet.NetFile Slowest)
         {
             ActiveFiles = 0;
             ActiveThreads = 0;
+            PreparingFiles = 0;
             Slowest = null;
             if (Loader is not ModNet.LoaderDownload Download || Download.Files is null)
                 return false;
@@ -204,8 +207,15 @@ namespace PCL
                             ActiveThreads += 1;
                     }
                 }
-                // 速度并列时取先遇到的；速度为 0 的卡死文件同样算「最慢」，这样用户能看到卡在谁身上
+                // 每个活动文件都读一次，保持各文件自己的 200 ms 采样节奏连续，避免长期不读导致下次取速偏差
                 long Speed = Math.Max(0L, File.Speed);
+                if (File.State != ModNet.NetState.Downloading)
+                {
+                    // 还在建立连接或读响应头，没有收数据，不参与最慢比较
+                    PreparingFiles += 1;
+                    continue;
+                }
+                // 真正在收数据的文件里取最慢的；速度为 0 的卡死文件也算「最慢」，用户能看到卡在谁身上
                 if (Speed < SlowestSpeed)
                 {
                     SlowestSpeed = Speed;
@@ -220,21 +230,28 @@ namespace PCL
     /// 下载阶段给出并发下载数与最慢文件，非下载阶段说明没有文件级数据，末尾统一附上状态，
     /// 这样鼠标停在任意阶段都能看到信息，不会出现「没内容所以不显示」。
     /// </summary>
-        private static string BuildStageToolTip(ModLoader.LoaderBase Loader, bool IsDownloadStage, int ActiveFiles, int ActiveThreads, ModNet.NetFile Slowest)
+        private static string BuildStageToolTip(ModLoader.LoaderBase Loader, bool IsDownloadStage, int ActiveFiles, int ActiveThreads, int PreparingFiles, ModNet.NetFile Slowest)
         {
             var Lines = new List<string>();
             if (IsDownloadStage)
             {
                 Lines.Add("并发下载：" + ActiveFiles + " 个文件" + (ActiveThreads > 0 ? $"（{ActiveThreads} 个线程）" : ""));
-                if (ActiveFiles > 0 && Slowest is not null)
+                if (Slowest is not null)
                 {
                     Lines.Add("最慢文件：" + (Slowest.LocalName ?? "未知文件"));
                     Lines.Add("速度：" + StringUtils.FormatSpeed(Math.Max(0L, Slowest.Speed)));
+                }
+                else if (ActiveFiles > 0)
+                {
+                    // 有活动文件但都还在连接 / 读响应头，还没有字节流入，速度即 0，直接说明原因而不是报 0 KB/s
+                    Lines.Add("最慢文件：暂无（文件都在建立连接或读取响应头，还没有数据流入）");
                 }
                 else
                 {
                     Lines.Add("该阶段当前没有正在下载的文件");
                 }
+                if (Slowest is not null && PreparingFiles > 0)
+                    Lines.Add("另有 " + PreparingFiles + " 个文件正在连接 / 准备分片");
             }
             else
             {
@@ -373,7 +390,7 @@ namespace PCL
                     ModLoader.LoaderBase SubTask = LoaderList[Row];
                     int Index = Row * 2 + 1;
                     string Text = (SubTask.Name ?? "") + FormatElapsedLabel(SubTask);
-                    bool IsDownloadStage = TryGetStageDownloadInfo(SubTask, out int StageFiles, out int StageThreads, out ModNet.NetFile Slowest);
+                    bool IsDownloadStage = TryGetStageDownloadInfo(SubTask, out int StageFiles, out int StageThreads, out int StagePreparing, out ModNet.NetFile Slowest);
                     if (IsDownloadStage)
                     {
                         TotalFiles += StageFiles;
@@ -382,7 +399,7 @@ namespace PCL
                             Text += "  ·  并发 " + StageFiles;
                     }
                     // 每个阶段都有一份提示，下载阶段给最慢文件，其它阶段说明没有文件级数据
-                    string ToolTip = BuildStageToolTip(SubTask, IsDownloadStage, StageFiles, StageThreads, Slowest);
+                    string ToolTip = BuildStageToolTip(SubTask, IsDownloadStage, StageFiles, StageThreads, StagePreparing, Slowest);
                     if (RowGrid.Children.Count > Index && RowGrid.Children[Index] is TextBlock Label)
                     {
                         if (Label.Text != Text)
