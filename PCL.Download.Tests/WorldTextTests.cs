@@ -1,0 +1,340 @@
+using PCL.Download.Worlds;
+using PCL.Download.Worlds.Nbt;
+using PCL.Download.Worlds.Translation;
+
+namespace PCL.Download.Tests;
+
+public class NbtTests
+{
+    [Fact]
+    public void 往返_基本类型与嵌套()
+    {
+        var root = new NbtCompound();
+        root.Set("byte", new NbtByte(-3));
+        root.Set("short", new NbtShort(-1234));
+        root.Set("int", new NbtInt(int.MinValue));
+        root.Set("long", new NbtLong(long.MaxValue));
+        root.Set("float", new NbtFloat(1.5f));
+        root.Set("double", new NbtDouble(2.25));
+        root.Set("text", new NbtString("你好世界"));
+
+        var list = new NbtList(NbtIO.TagInt);
+        list.Items.Add(new NbtInt(1));
+        list.Items.Add(new NbtInt(-2));
+        root.Set("list", list);
+
+        root.Set("ints", new NbtIntArray([1, -2, 3]));
+        root.Set("longs", new NbtLongArray([4, -5]));
+        root.Set("bytes", new NbtByteArray([0, 1, 255]));
+
+        var nested = new NbtCompound();
+        nested.Set("x", new NbtString("y"));
+        root.Set("nested", nested);
+
+        using var stream = new MemoryStream();
+        NbtIO.Write(stream, root, "root");
+        stream.Position = 0;
+        var read = NbtIO.Read(stream);
+
+        Assert.Equal(-3, ((NbtByte)read.Get("byte")!).Value);
+        Assert.Equal(-1234, ((NbtShort)read.Get("short")!).Value);
+        Assert.Equal(int.MinValue, ((NbtInt)read.Get("int")!).Value);
+        Assert.Equal(long.MaxValue, ((NbtLong)read.Get("long")!).Value);
+        Assert.Equal(1.5f, ((NbtFloat)read.Get("float")!).Value);
+        Assert.Equal(2.25, ((NbtDouble)read.Get("double")!).Value);
+        Assert.Equal("你好世界", read.GetString("text"));
+        Assert.Equal(2, ((NbtList)read.Get("list")!).Items.Count);
+        Assert.Equal([1, -2, 3], ((NbtIntArray)read.Get("ints")!).Value);
+        Assert.Equal([4L, -5L], ((NbtLongArray)read.Get("longs")!).Value);
+        Assert.Equal([0, 1, 255], ((NbtByteArray)read.Get("bytes")!).Value);
+        Assert.Equal("y", ((NbtCompound)read.Get("nested")!).GetString("x"));
+    }
+
+    [Fact]
+    public void 字符串_含emoji与代理对()
+    {
+        var text = "建筑👍完成";
+        var root = new NbtCompound();
+        root.Set("t", new NbtString(text));
+
+        using var stream = new MemoryStream();
+        NbtIO.Write(stream, root);
+        stream.Position = 0;
+        Assert.Equal(text, NbtIO.Read(stream).GetString("t"));
+    }
+
+    [Fact]
+    public void gzip_往返()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "pcl-nbt-" + Guid.NewGuid().ToString("n") + ".dat");
+        try
+        {
+            var root = new NbtCompound();
+            root.Set("LevelName", new NbtString("世界"));
+            NbtIO.WriteFile(path, root, gzip: true);
+            Assert.Equal("世界", NbtIO.ReadFile(path, gzip: true).GetString("LevelName"));
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+}
+
+public class RegionFileTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "pcl-region-" + Guid.NewGuid().ToString("n"));
+
+    public RegionFileTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose()
+    {
+        try { if (Directory.Exists(_root)) Directory.Delete(_root, true); } catch (Exception) { /* 忽略清理失败 */ }
+    }
+
+    [Fact]
+    public void 写入后重新打开可读回()
+    {
+        var path = Path.Combine(_root, "r.0.0.mca");
+        File.WriteAllBytes(path, new byte[8192]);
+
+        var chunk = new NbtCompound();
+        chunk.Set("DataVersion", new NbtInt(3953));
+        chunk.Set("Status", new NbtString("full"));
+
+        using (var region = RegionFile.Open(path))
+        {
+            region.SetChunk(3, 5, chunk);
+            region.Save();
+        }
+
+        using var reopened = RegionFile.Open(path);
+        Assert.True(reopened.HasChunk(3, 5));
+        var read = reopened.ReadChunk(3, 5);
+        Assert.NotNull(read);
+        Assert.Equal(3953, ((NbtInt)read!.Get("DataVersion")!).Value);
+        Assert.Equal("full", read.GetString("Status"));
+        Assert.Single(reopened.EnumerateChunks());
+    }
+}
+
+public class ChineseTextTests
+{
+    [Fact]
+    public async Task 纯文本_只替换汉字片段_保留命令关键字()
+    {
+        var result = await ChineseText.TranslatePlainAsync(
+            "execute as @a run say 你好 world",
+            (_, _) => Task.FromResult<string?>("Hi"));
+        Assert.Equal("execute as @a run say Hi world", result);
+    }
+
+    [Fact]
+    public async Task 纯英文文本_原样返回()
+    {
+        var result = await ChineseText.TranslatePlainAsync(
+            "give @p minecraft:stone 1",
+            (_, _) => Task.FromResult<string?>("X"));
+        Assert.Equal("give @p minecraft:stone 1", result);
+    }
+
+    [Fact]
+    public async Task JSON_只改字符串值_保留结构与键名()
+    {
+        const string json = "{\"text\":\"你好\",\"color\":\"red\",\"extra\":[{\"text\":\"世界\",\"bold\":true}]}";
+        var result = await ChineseText.TranslateJsonAsync(
+            json,
+            (text, _) => Task.FromResult<string?>($"<{text}>"));
+        Assert.Contains("\"color\":\"red\"", result);
+        Assert.Contains("\"bold\":true", result);
+        Assert.Contains("<你好>", result);
+        Assert.Contains("<世界>", result);
+    }
+
+    [Fact]
+    public async Task JSON_翻译键不被改动()
+    {
+        const string json = "{\"translate\":\"block.minecraft.stone\",\"with\":[{\"text\":\"石头\"}]}";
+        var result = await ChineseText.TranslateJsonAsync(
+            json,
+            (_, _) => Task.FromResult<string?>("Stone"));
+        Assert.Contains("block.minecraft.stone", result);
+        Assert.Contains("Stone", result);
+    }
+
+    [Fact]
+    public async Task 非JSON内容按纯文本兜底()
+    {
+        var result = await ChineseText.TranslateJsonAsync(
+            "不是 JSON 的中文",
+            (text, _) => Task.FromResult<string?>($"<{text}>"));
+        Assert.Equal("<不是> JSON <的中文>", result);
+    }
+}
+
+public class ChineseConversionTests
+{
+    [Fact]
+    public void 简转繁_抽样()
+    {
+        var translator = new OfflineChineseTranslator("zh-Hant");
+        Assert.Equal("愛", translator.Convert("爱"));
+        Assert.Equal("方塊", translator.Convert("方块"));
+        Assert.Equal("歡迎來到伺服器", translator.Convert("欢迎来到服务器"));
+    }
+
+    [Fact]
+    public void 繁转简_抽样()
+    {
+        var translator = new OfflineChineseTranslator("zh-Hans");
+        Assert.Equal("爱", translator.Convert("愛"));
+        Assert.Equal("方块", translator.Convert("方塊"));
+        Assert.Equal("服务器", translator.Convert("伺服器"));
+    }
+
+    [Fact]
+    public void 英文与符号_完全不变()
+    {
+        var translator = new OfflineChineseTranslator("zh-Hant");
+        Assert.Equal("say hello @a 123!", translator.Convert("say hello @a 123!"));
+    }
+}
+
+public class WorldTextScannerTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "pcl-worldtext-" + Guid.NewGuid().ToString("n"));
+
+    public WorldTextScannerTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose()
+    {
+        try { if (Directory.Exists(_root)) Directory.Delete(_root, true); } catch (Exception) { /* 忽略清理失败 */ }
+    }
+
+    private string WorldPath => Path.Combine(_root, "世界");
+
+    [Fact]
+    public void Scan_命中告示牌_命令方块_书与物品()
+    {
+        CreateWorld();
+        var result = WorldTextScanner.Scan(WorldPath, new WorldTextOptions());
+
+        Assert.Equal(1, result.Counts.GetValueOrDefault(WorldTextCategory.Sign));
+        Assert.Equal(1, result.Counts.GetValueOrDefault(WorldTextCategory.CommandBlock));
+        Assert.Equal(1, result.Counts.GetValueOrDefault(WorldTextCategory.Book));
+        Assert.Equal(1, result.Counts.GetValueOrDefault(WorldTextCategory.Item));
+        Assert.Empty(result.Warnings);
+    }
+
+    [Fact]
+    public void Scan_只勾选告示牌时只统计告示牌()
+    {
+        CreateWorld();
+        var result = WorldTextScanner.Scan(WorldPath, new WorldTextOptions { Categories = WorldTextCategories.Signs });
+        Assert.Equal(1, result.Counts.GetValueOrDefault(WorldTextCategory.Sign));
+        Assert.Equal(0, result.Counts.GetValueOrDefault(WorldTextCategory.CommandBlock));
+    }
+
+    [Fact]
+    public async Task Translate_生成副本_原文不变_命令关键字保留()
+    {
+        CreateWorld();
+        var originalRegion = Path.Combine(WorldPath, "region", "r.0.0.mca");
+        var before = File.ReadAllBytes(originalRegion);
+
+        var options = new WorldTextOptions
+        {
+            TargetLanguage = "zh-Hans",
+            CopyWorld = true,
+            OutputSuffix = "zh-Hans"
+        };
+        var report = await WorldTextScanner.TranslateAsync(WorldPath, options, TranslatorFactory.Create("zh-Hans"));
+
+        Assert.NotNull(report.OutputWorld);
+        Assert.True(Directory.Exists(report.OutputWorld));
+        Assert.True(report.Translated >= 4, $"实际翻译 {report.Translated} 条");
+        Assert.Equal(before, File.ReadAllBytes(originalRegion));
+
+        using var region = RegionFile.Open(Path.Combine(report.OutputWorld!, "region", "r.0.0.mca"));
+        var chunk = region.ReadChunk(0, 0);
+        Assert.NotNull(chunk);
+
+        var blockEntities = (NbtList)chunk!.Get("block_entities")!;
+        var sign = (NbtCompound)blockEntities.Items[0];
+        var messages = (NbtList)((NbtCompound)sign.Get("front_text")!).Get("messages")!;
+        Assert.Contains("欢迎来到服务器", ((NbtString)messages.Items[0]).Value);
+        Assert.Equal("{\"text\":\"Hello\"}", ((NbtString)messages.Items[1]).Value);
+
+        var commandBlock = (NbtCompound)blockEntities.Items[1];
+        Assert.Equal("say 欢迎", commandBlock.GetString("Command"));
+
+        var entities = (NbtList)chunk.Get("entities")!;
+        var item = (NbtCompound)((NbtCompound)entities.Items[0]).Get("Item")!;
+        var tag = (NbtCompound)item.Get("tag")!;
+        Assert.Contains("第一页内容", ((NbtString)((NbtList)tag.Get("pages")!).Items[0]).Value);
+        Assert.Contains("神奇的书", ((NbtString)((NbtCompound)tag.Get("display")!).Get("Name")!).Value);
+    }
+
+    private void CreateWorld()
+    {
+        var regionDirectory = Path.Combine(WorldPath, "region");
+        Directory.CreateDirectory(regionDirectory);
+
+        var level = new NbtCompound();
+        var data = new NbtCompound();
+        data.Set("LevelName", new NbtString("世界"));
+        level.Set("Data", data);
+        NbtIO.WriteFile(Path.Combine(WorldPath, "level.dat"), level, gzip: true);
+
+        var regionPath = Path.Combine(regionDirectory, "r.0.0.mca");
+        File.WriteAllBytes(regionPath, new byte[8192]);
+        using var region = RegionFile.Open(regionPath);
+        region.SetChunk(0, 0, BuildChunk());
+        region.Save();
+    }
+
+    private static NbtCompound BuildChunk()
+    {
+        var root = new NbtCompound();
+        root.Set("DataVersion", new NbtInt(3953));
+
+        var blockEntities = new NbtList(NbtIO.TagCompound);
+
+        var sign = new NbtCompound();
+        sign.Set("id", new NbtString("minecraft:oak_sign"));
+        var front = new NbtCompound();
+        var messages = new NbtList(NbtIO.TagString);
+        messages.Items.Add(new NbtString("{\"text\":\"歡迎來到伺服器\"}"));
+        messages.Items.Add(new NbtString("{\"text\":\"Hello\"}"));
+        front.Set("messages", messages);
+        sign.Set("front_text", front);
+        blockEntities.Items.Add(sign);
+
+        var commandBlock = new NbtCompound();
+        commandBlock.Set("id", new NbtString("minecraft:command_block"));
+        commandBlock.Set("Command", new NbtString("say 歡迎"));
+        blockEntities.Items.Add(commandBlock);
+
+        root.Set("block_entities", blockEntities);
+
+        var entities = new NbtList(NbtIO.TagCompound);
+        var itemEntity = new NbtCompound();
+        itemEntity.Set("id", new NbtString("minecraft:item"));
+        var item = new NbtCompound();
+        item.Set("id", new NbtString("minecraft:written_book"));
+        item.Set("count", new NbtByte(1));
+        var tag = new NbtCompound();
+        var pages = new NbtList(NbtIO.TagString);
+        pages.Items.Add(new NbtString("{\"text\":\"第一頁內容\"}"));
+        tag.Set("pages", pages);
+        var display = new NbtCompound();
+        display.Set("Name", new NbtString("{\"text\":\"神奇的書\"}"));
+        tag.Set("display", display);
+        item.Set("tag", tag);
+        itemEntity.Set("Item", item);
+        entities.Items.Add(itemEntity);
+        root.Set("entities", entities);
+
+        return root;
+    }
+}
