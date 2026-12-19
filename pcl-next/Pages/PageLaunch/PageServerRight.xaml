@@ -151,6 +151,19 @@
                                        Text="备份会打包到服务器目录下的 backups 文件夹；世界正在被服务器写入时建议先停止服务器。" />
                         </StackPanel>
                     </local:MyCard>
+
+                    <local:MyCard Title="备份与还原" Margin="0,0,0,15">
+                        <StackPanel Margin="25,30,25,18">
+                            <TextBlock TextWrapping="Wrap" Opacity="0.75"
+                                       Text="备份是 backups 文件夹里的世界压缩包。还原会用备份覆盖当前世界：覆盖前先把现有世界自动备份为 before-restore-时间戳，因此不会直接丢掉手上这一份存档。还原前请先停止服务器。" />
+                            <StackPanel x:Name="PanBackupList" Margin="0,10,0,0" />
+                            <WrapPanel Margin="0,14,0,0">
+                                <local:MyButton x:Name="BtnBackupNow" Text="立即备份" MinWidth="110" Height="32" Padding="16,0" />
+                                <local:MyButton x:Name="BtnRefreshBackups" Text="刷新列表" MinWidth="100" Height="32" Padding="16,0" Margin="10,0,0,0" />
+                                <local:MyButton x:Name="BtnOpenBackups" Text="打开备份目录" MinWidth="120" Height="32" Padding="16,0" Margin="10,0,0,0" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </local:MyCard>
                 </StackPanel>
 
                 <!-- 运行时间 -->
@@ -239,6 +252,7 @@
                             <StackPanel Orientation="Horizontal" Margin="0,15,0,0">
                                 <local:MyCheckBox x:Name="ChkOnline" Text="正版验证（online-mode）" />
                                 <local:MyCheckBox x:Name="ChkPvp" Text="允许 PVP" Margin="25,0,0,0" />
+                                <local:MyCheckBox x:Name="ChkWhitelist" Text="启用白名单（white-list）" Margin="25,0,0,0" />
                             </StackPanel>
                             <WrapPanel Margin="0,18,0,0">
                                 <local:MyButton x:Name="BtnSaveSettings" Text="保存设置" MinWidth="110" Height="34" Padding="16,0" />
@@ -246,6 +260,49 @@
                             </WrapPanel>
                             <TextBlock Opacity="0.5" FontSize="11.5" Margin="0,10,0,0" TextWrapping="Wrap"
                                        Text="端口、MOTD、难度等写入 server.properties；内存与 Java 写入 .pcl-server.json。修改后需要重启服务器生效。" />
+                        </StackPanel>
+                    </local:MyCard>
+
+                    <local:MyCard Title="玩家管理" Margin="0,0,0,15">
+                        <StackPanel Margin="25,30,25,18">
+                            <TextBlock TextWrapping="Wrap" Opacity="0.75"
+                                       Text="白名单与管理员直接写入服务器目录的 whitelist.json / ops.json。输入玩家名后加入：在线模式会向 Mojang 查正版 UUID，查不到（或离线服务器）则用离线 UUID。服务器运行中修改白名单会自动执行 whitelist reload；OP 变更需要重启服务器生效。" />
+                            <Grid Margin="0,14,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <local:MyTextBox x:Name="TextPlayerName" Height="32" />
+                                <local:MyButton x:Name="BtnAddWhitelist" Grid.Column="1" Text="加入白名单" MinWidth="110" Height="32" Padding="14,0" Margin="10,0,0,0" />
+                                <local:MyButton x:Name="BtnAddOp" Grid.Column="2" Text="设为 OP" MinWidth="90" Height="32" Padding="14,0" Margin="10,0,0,0" />
+                            </Grid>
+                            <TextBlock x:Name="LabPlayerInfo" Margin="0,10,0,0" Opacity="0.6" TextWrapping="Wrap" />
+                            <TextBlock Text="白名单" Margin="0,14,0,0" FontWeight="Bold" Opacity="0.8" />
+                            <StackPanel x:Name="PanWhitelist" Margin="0,4,0,0" />
+                            <TextBlock Text="管理员（OP）" Margin="0,14,0,0" FontWeight="Bold" Opacity="0.8" />
+                            <StackPanel x:Name="PanOps" Margin="0,4,0,0" />
+                            <WrapPanel Margin="0,14,0,0">
+                                <local:MyButton x:Name="BtnRefreshPlayers" Text="刷新" MinWidth="90" Height="32" Padding="16,0" />
+                                <local:MyButton x:Name="BtnOpenServerFolder" Text="打开服务器目录" MinWidth="130" Height="32" Padding="16,0" Margin="10,0,0,0" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </local:MyCard>
+                    <local:MyCard Title="server.properties 原文" Margin="0,0,0,15">
+                        <StackPanel Margin="25,30,25,18">
+                            <TextBlock TextWrapping="Wrap" Opacity="0.75"
+                                       Text="常用项在上面「基础设置」里改；这里可以直接编辑整份 server.properties（每行 key=value，以 # 开头为注释）。保存后会覆盖整个文件，重启服务器生效。" />
+                            <Border Background="{DynamicResource ColorBrush7}" CornerRadius="6" Padding="8" Margin="0,12,0,0">
+                                <TextBox x:Name="TextRawProperties" Height="240" AcceptsReturn="True"
+                                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                         FontFamily="Consolas" FontSize="12" Background="Transparent" BorderThickness="0"
+                                         TextWrapping="NoWrap" />
+                            </Border>
+                            <WrapPanel Margin="0,12,0,0">
+                                <local:MyButton x:Name="BtnSaveRaw" Text="保存原文" MinWidth="110" Height="32" Padding="16,0" />
+                                <local:MyButton x:Name="BtnReloadRaw" Text="重新读取" MinWidth="110" Height="32" Padding="16,0" Margin="10,0,0,0" />
+                                <local:MyButton x:Name="BtnOpenRawFile" Text="用外部编辑器打开" MinWidth="150" Height="32" Padding="16,0" Margin="10,0,0,0" />
+                            </WrapPanel>
                         </StackPanel>
                     </local:MyCard>
                     <local:MyHint x:Name="HintSettings" Theme="Blue" Visibility="Collapsed" />
@@ -275,16 +332,19 @@
                     <local:MyCard Title="服务器日志" Margin="0,0,0,15">
                         <StackPanel Margin="25,30,25,18">
                             <Border Background="{DynamicResource ColorBrush7}" CornerRadius="6" Padding="8">
-                                <TextBox x:Name="TextLog" Height="320" IsReadOnly="True" AcceptsReturn="True"
-                                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
-                                         FontFamily="Consolas" FontSize="12" Background="Transparent" BorderThickness="0"
-                                         TextWrapping="NoWrap" />
+                                <RichTextBox x:Name="TextLog" Height="320" IsReadOnly="True" IsUndoEnabled="False"
+                                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                             FontFamily="Consolas" FontSize="12" Background="Transparent" BorderThickness="0"
+                                             Padding="0,2,0,0" />
                             </Border>
                             <WrapPanel Margin="0,12,0,0">
                                 <local:MyButton x:Name="BtnRefreshLog" Text="刷新" MinWidth="90" Height="32" Padding="16,0" />
                                 <local:MyButton x:Name="BtnClearLog" Text="清空显示" MinWidth="100" Height="32" Padding="16,0" Margin="10,0,0,0" />
                                 <local:MyButton x:Name="BtnOpenLogFile" Text="打开日志文件" MinWidth="120" Height="32" Padding="16,0" Margin="10,0,0,0" />
+                                <local:MyButton x:Name="BtnOpenLogFolder" Text="打开日志文件夹" MinWidth="130" Height="32" Padding="16,0" Margin="10,0,0,0" />
                             </WrapPanel>
+                            <TextBlock Opacity="0.5" FontSize="11.5" Margin="0,10,0,0" TextWrapping="Wrap"
+                                       Text="着色：红色为 ERROR / 异常，黄色为 WARN，绿色为启动完成与玩家加入。为控制渲染开销，界面只显示最后 800 行，完整日志请在 logs\latest.log 中查看。" />
                         </StackPanel>
                     </local:MyCard>
                 </StackPanel>

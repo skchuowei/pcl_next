@@ -2,11 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Threading;
 using MeloongCore;
@@ -29,6 +29,25 @@ namespace PCL
         private bool _checkingPluginUpdates;
         /// <summary>本次启动已提示过的故障类型，避免同一问题每行输出都弹一次。</summary>
         private readonly HashSet<ServerIssueKind> _reportedIssues = [];
+        /// <summary>玩家增删进行中，避免连点重复写入。</summary>
+        private bool _playerBusy;
+        /// <summary>原文编辑框已加载的服务器路径：切换服务器时才重读，避免把用户正在编辑的内容覆盖掉。</summary>
+        private string? _rawPropertiesServer;
+
+        private static readonly Brush LogErrorBrush = Frozen(Color.FromRgb(0xE0, 0x6C, 0x6C));
+        private static readonly Brush LogWarnBrush = Frozen(Color.FromRgb(0xD9, 0xA4, 0x41));
+        private static readonly Brush LogGoodBrush = Frozen(Color.FromRgb(0x6F, 0xB8, 0x7A));
+        private static readonly Brush LogMutedBrush = Frozen(Color.FromRgb(0x8A, 0x8A, 0x8A));
+        private static readonly Brush LogAccentBrush = Frozen(Color.FromRgb(0x5B, 0x9B, 0xD5));
+        /// <summary>日志面板一次渲染的最大行数：FlowDocument 段落数直接决定布局开销。</summary>
+        private const int LogRenderLineLimit = 800;
+
+        private static Brush Frozen(Color color)
+        {
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
+        }
 
         public PageServerRight()
         {
@@ -53,6 +72,22 @@ namespace PCL
 
             BtnWorldOpen.Click += (_, _) => OpenFolder(_server?.WorldPath);
             BtnWorldBackup.Click += async (_, _) => await BackupWorldAsync();
+            BtnBackupNow.Click += async (_, _) => await BackupWorldAsync();
+            BtnRefreshBackups.Click += (_, _) => RefreshBackups();
+            BtnOpenBackups.Click += (_, _) => OpenFolder(_server is null ? null : ServerBackups.GetFolder(_server.Path));
+
+            BtnAddWhitelist.Click += async (_, _) => await AddPlayerAsync(asOp: false);
+            BtnAddOp.Click += async (_, _) => await AddPlayerAsync(asOp: true);
+            BtnRefreshPlayers.Click += (_, _) => RefreshPlayers();
+            BtnOpenServerFolder.Click += (_, _) => OpenFolder(_server?.Path);
+            TextPlayerName.KeyDown += (_, e) =>
+            {
+                if (e.Key == System.Windows.Input.Key.Enter) _ = AddPlayerAsync(asOp: false);
+            };
+
+            BtnSaveRaw.Click += (_, _) => SaveRawProperties();
+            BtnReloadRaw.Click += (_, _) => RefreshRawProperties(force: true);
+            BtnOpenRawFile.Click += (_, _) => OpenMoreSettings();
 
             BtnJavaBrowse.Click += (_, _) => BrowseJava();
             BtnSaveSettings.Click += (_, _) => SaveSettings();
@@ -65,8 +100,9 @@ namespace PCL
             BtnCheckUpdate.Click += async (_, _) => await CheckPluginUpdatesAsync();
 
             BtnRefreshLog.Click += (_, _) => RefreshLog();
-            BtnClearLog.Click += (_, _) => TextLog.Clear();
+            BtnClearLog.Click += (_, _) => TextLog.Document.Blocks.Clear();
             BtnOpenLogFile.Click += (_, _) => OpenLogFile();
+            BtnOpenLogFolder.Click += (_, _) => OpenFolder(_server is null ? null : Path.Combine(_server.Path, "logs"));
 
             _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _timer.Tick += (_, _) => { UpdateRuntimeLabels(); UpdateStatus(); };
@@ -105,8 +141,9 @@ namespace PCL
             _selectedTab = index;
             _activeTabPanel = target;
 
-            if (index == 1) RefreshWorld();
+            if (index == 1) { RefreshWorld(); RefreshBackups(); }
             if (index == 2) UpdateRuntimeLabels();
+            if (index == 3) { RefreshPlayers(); RefreshRawProperties(); }
             if (index == 4) RefreshPlugins();
             if (index == 5) RefreshLog();
             // 首次进入不再自动初始化：由用户在「初始化服务器」卡片手动触发（用户裁决）
@@ -221,6 +258,7 @@ namespace PCL
             TextViewDistance.Text = properties.GetInt("view-distance", 10).ToString();
             ChkOnline.Checked = properties.GetBool("online-mode", true);
             ChkPvp.Checked = properties.GetBool("pvp", true);
+            ChkWhitelist.Checked = properties.GetBool("white-list", false);
             var difficulty = properties.Get("difficulty") ?? "easy";
             foreach (MyComboBoxItem item in ComboDifficulty.Items)
                 item.IsSelected = string.Equals(item.Tag?.ToString(), difficulty, StringComparison.OrdinalIgnoreCase);
@@ -235,6 +273,9 @@ namespace PCL
 
             RefreshOverview();
             RefreshWorld();
+            RefreshBackups();
+            RefreshPlayers();
+            RefreshRawProperties();
             UpdateRuntimeLabels();
             RefreshPlugins();
             RefreshLog();
@@ -745,8 +786,63 @@ namespace PCL
                     }
                 }
             }
-            TextLog.Text = text;
+            SetLogDocument(text);
+        }
+
+        /// <summary>
+        /// 把日志文本渲染进 RichTextBox：逐行一个段落，按关键字着色。
+        /// 只渲染最后 <see cref="LogRenderLineLimit"/> 行，避免一次生成上千段落拖慢布局。
+        /// </summary>
+        private void SetLogDocument(string? text)
+        {
+            var document = TextLog.Document;
+            document.Blocks.Clear();
+            // 固定排版宽度，长行横向滚动而不是折行，保持与原来 NoWrap 的观感一致
+            document.PageWidth = 2000;
+            document.PagePadding = new Thickness(0);
+
+            var lines = (text ?? "").Replace("\r\n", "\n").Split('\n');
+            var length = lines.Length;
+            if (length > 0 && lines[length - 1].Length == 0) length--;
+            var start = Math.Max(0, length - LogRenderLineLimit);
+            if (start > 0)
+            {
+                document.Blocks.Add(new Paragraph(new Run($"…… 已省略前 {start} 行，完整内容见 logs\\latest.log"))
+                {
+                    Margin = new Thickness(0, 0, 0, 4),
+                    Foreground = LogMutedBrush
+                });
+            }
+            for (var index = start; index < length; index++)
+            {
+                var line = lines[index];
+                var paragraph = new Paragraph(new Run(line)) { Margin = new Thickness(0) };
+                if (LogLineBrush(line) is { } brush) paragraph.Foreground = brush;
+                document.Blocks.Add(paragraph);
+            }
             TextLog.ScrollToEnd();
+        }
+
+        /// <summary>日志着色规则：错误红、警告黄、启动完成/玩家加入绿、玩家离开灰、PCL 自身输出蓝。</summary>
+        private static Brush? LogLineBrush(string line)
+        {
+            if (string.IsNullOrWhiteSpace(line)) return null;
+            if (line.Contains("ERROR", StringComparison.OrdinalIgnoreCase) ||
+                line.Contains("FATAL", StringComparison.OrdinalIgnoreCase) ||
+                line.Contains("Exception", StringComparison.OrdinalIgnoreCase) ||
+                line.Contains("Caused by:", StringComparison.OrdinalIgnoreCase))
+                return LogErrorBrush;
+            if (line.Contains("WARN", StringComparison.OrdinalIgnoreCase))
+                return LogWarnBrush;
+            if (line.Contains("Done (", StringComparison.OrdinalIgnoreCase) ||
+                line.Contains("For help, type", StringComparison.OrdinalIgnoreCase) ||
+                line.Contains("joined the game", StringComparison.OrdinalIgnoreCase) ||
+                line.Contains("Starting minecraft server", StringComparison.OrdinalIgnoreCase))
+                return LogGoodBrush;
+            if (line.Contains("left the game", StringComparison.OrdinalIgnoreCase))
+                return LogMutedBrush;
+            if (line.StartsWith("[PCL]", StringComparison.Ordinal)) return LogAccentBrush;
+            return null;
         }
 
         private async Task InitializeAsync()
@@ -997,19 +1093,312 @@ namespace PCL
                 ModMain.MyMsgBox("服务器正在运行，备份可能不完整。仍要继续吗？", "备份世界", "继续", "取消", IsWarn: true) != 1)
                 return;
 
-            var backups = Path.Combine(server.Path, "backups");
-            Directory.CreateDirectory(backups);
-            var target = Path.Combine(backups, $"world-{DateTime.Now:yyyyMMdd-HHmmss}.zip");
             ModMain.Hint("正在备份世界……", Log: false);
             try
             {
-                await Task.Run(() => ZipFile.CreateFromDirectory(server.WorldPath, target, CompressionLevel.Fastest, false));
+                var target = await ServerBackups.CreateAsync(server.WorldPath, server.Path);
+                RefreshBackups();
                 ModMain.Hint("世界已备份到 " + target, ModMain.HintType.Green);
             }
             catch (Exception ex)
             {
                 Logger.Error(ex, "备份世界失败");
                 ModMain.Hint("备份失败：" + ex.Message, ModMain.HintType.Red);
+            }
+        }
+
+        /// <summary>「备份与还原」列表：每份备份可还原或删除；没有备份时给一句引导文案。</summary>
+        private void RefreshBackups()
+        {
+            var server = _server;
+            if (server is null) return;
+            PanBackupList.Children.Clear();
+            var backups = ServerBackups.List(server.Path);
+            if (backups.Count == 0)
+            {
+                PanBackupList.Children.Add(new TextBlock
+                {
+                    Text = "还没有备份。点「立即备份」把当前世界打包一份，之后可以在这里还原。",
+                    Opacity = 0.5,
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 4, 0, 4)
+                });
+                return;
+            }
+
+            foreach (var backup in backups)
+            {
+                var item = new MyListItem
+                {
+                    Title = backup.FileName,
+                    Info = $"{backup.CreatedAt:yyyy-MM-dd HH:mm:ss} · {FormatBytes(backup.Size)}",
+                    Height = 42d,
+                    Type = MyListItem.CheckType.Clickable
+                };
+                var restore = new MyIconButton
+                {
+                    Logo = ModBase.Logo.IconButtonRefresh,
+                    ToolTip = "用这份备份覆盖当前世界"
+                };
+                restore.Click += async (_, _) => await RestoreBackupAsync(backup);
+                var delete = new MyIconButton
+                {
+                    Logo = ModBase.Logo.IconButtonDelete,
+                    ToolTip = "删除备份"
+                };
+                delete.Click += (_, _) => DeleteBackup(backup);
+                item.Buttons = new List<MyIconButton> { restore, delete };
+                PanBackupList.Children.Add(item);
+            }
+        }
+
+        private async Task RestoreBackupAsync(ServerBackupEntry backup)
+        {
+            var server = _server;
+            if (server is null) return;
+            if (ModServerRuntime.IsRunning(server))
+            {
+                ModMain.Hint("请先停止服务器再还原世界。", ModMain.HintType.Red);
+                return;
+            }
+            if (ModMain.MyMsgBox(
+                    $"将用备份「{backup.FileName}」覆盖世界「{server.WorldName}」。\n\n" +
+                    "覆盖前会先把当前世界自动备份为 before-restore-时间戳，不会直接丢掉现有存档。是否继续？",
+                    "还原世界", "还原", "取消", IsWarn: true) != 1)
+                return;
+
+            ModMain.Hint("正在还原世界……", Log: false);
+            try
+            {
+                var safety = await ServerBackups.RestoreAsync(server.Path, server.WorldPath, backup.FilePath);
+                RefreshWorld();
+                RefreshBackups();
+                ModMain.Hint(
+                    safety is null
+                        ? "世界已还原。"
+                        : $"世界已还原，原世界已备份为 {Path.GetFileName(safety)}。",
+                    ModMain.HintType.Green);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "还原世界失败");
+                ModMain.Hint("还原失败：" + ex.Message, ModMain.HintType.Red);
+            }
+        }
+
+        private void DeleteBackup(ServerBackupEntry backup)
+        {
+            if (ModMain.MyMsgBox($"确定删除备份「{backup.FileName}」吗？删除后无法找回。", "删除备份",
+                    "删除", "取消", IsWarn: true) != 1)
+                return;
+            try
+            {
+                ServerBackups.Delete(backup.FilePath);
+                RefreshBackups();
+                ModMain.Hint("备份已删除。", ModMain.HintType.Green);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "删除备份失败");
+                ModMain.Hint("删除失败：" + ex.Message, ModMain.HintType.Red);
+            }
+        }
+
+        /// <summary>
+        /// 读取 whitelist.json / ops.json 并刷新列表与统计。
+        /// 文件不存在、内容为空都按「没有玩家」处理，不在这里创建文件。
+        /// </summary>
+        private void RefreshPlayers()
+        {
+            var server = _server;
+            if (server is null) return;
+            var whitelist = ServerPlayerList.ParseWhitelist(ReadServerFile(server.Path, ServerPlayerList.WhitelistFileName));
+            var ops = ServerPlayerList.ParseOps(ReadServerFile(server.Path, ServerPlayerList.OpsFileName));
+            var properties = ServerPropertiesFile.Load(server.Path + ServerLayout.PropertiesFileName);
+            var enabled = properties.GetBool("white-list", false);
+            LabPlayerInfo.Text = $"白名单 {whitelist.Count} 人（{(enabled ? "已开启" : "未开启，仅记录")}）· 管理员 {ops.Count} 人";
+            BuildPlayerRows(PanWhitelist, whitelist, isWhitelist: true, emptyText: "白名单为空：未加入白名单的玩家不会被拦（白名单未开启时）或被拒绝进入（已开启时）。");
+            BuildPlayerRows(PanOps, ops, isWhitelist: false, emptyText: "还没有管理员。");
+        }
+
+        private void BuildPlayerRows(StackPanel panel, IReadOnlyList<ServerPlayerEntry> players, bool isWhitelist, string emptyText)
+        {
+            panel.Children.Clear();
+            if (players.Count == 0)
+            {
+                panel.Children.Add(new TextBlock
+                {
+                    Text = emptyText,
+                    Opacity = 0.5,
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 2, 0, 2)
+                });
+                return;
+            }
+
+            foreach (var player in players)
+            {
+                var details = new List<string> { player.Name };
+                if (!string.IsNullOrEmpty(player.Uuid)) details.Add(player.Uuid);
+                if (!isWhitelist) details.Add($"权限等级 {player.Level}");
+                var item = new MyListItem
+                {
+                    Title = string.IsNullOrWhiteSpace(player.Name) ? player.Uuid : player.Name,
+                    Info = string.Join(" · ", details),
+                    Height = 42d,
+                    Type = MyListItem.CheckType.Clickable
+                };
+                var remove = new MyIconButton
+                {
+                    Logo = ModBase.Logo.IconButtonDelete,
+                    ToolTip = isWhitelist ? "移出白名单" : "撤销 OP"
+                };
+                remove.Click += async (_, _) => await RemovePlayerAsync(player, isWhitelist);
+                item.Buttons = new List<MyIconButton> { remove };
+                panel.Children.Add(item);
+            }
+        }
+
+        /// <summary>
+        /// 加入白名单 / 设为 OP：先查正版 UUID，查不到回落离线 UUID，再写入对应 json。
+        /// 服务器运行中改白名单会补发 whitelist reload；OP 变更只能重启后生效。
+        /// </summary>
+        private async Task AddPlayerAsync(bool asOp)
+        {
+            var server = _server;
+            if (server is null || _playerBusy) return;
+            var name = TextPlayerName.Text.Trim();
+            if (name.Length == 0)
+            {
+                ModMain.Hint("请先输入玩家名。", ModMain.HintType.Red);
+                return;
+            }
+            if (name.Length < 3 || name.Length > 16 || !name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
+            {
+                ModMain.Hint("玩家名只能是 3-16 位字母、数字或下划线。", ModMain.HintType.Red);
+                return;
+            }
+
+            _playerBusy = true;
+            BtnAddWhitelist.IsEnabled = false;
+            BtnAddOp.IsEnabled = false;
+            try
+            {
+                var uuid = "";
+                var online = false;
+                if (!asOp)
+                {
+                    ModMain.Hint($"正在查询 {name} 的 UUID……", Log: false);
+                    (uuid, online) = await ServerPlayerLookup.ResolveAsync(name);
+                }
+
+                var fileName = asOp ? ServerPlayerList.OpsFileName : ServerPlayerList.WhitelistFileName;
+                var players = (asOp
+                        ? ServerPlayerList.ParseOps(ReadServerFile(server.Path, fileName))
+                        : ServerPlayerList.ParseWhitelist(ReadServerFile(server.Path, fileName)))
+                    .ToList();
+                var existing = ServerPlayerList.Find(players, name);
+                if (existing is not null)
+                {
+                    ModMain.Hint($"{name} 已经在{(asOp ? "管理员" : "白名单")}里了。", ModMain.HintType.Blue);
+                    return;
+                }
+                players.Add(new ServerPlayerEntry
+                {
+                    Name = name,
+                    Uuid = uuid,
+                    Level = 4,
+                    BypassesPlayerLimit = false
+                });
+                var json = asOp ? ServerPlayerList.WriteOps(players) : ServerPlayerList.WriteWhitelist(players);
+                File.WriteAllText(Path.Combine(server.Path, fileName), json);
+                RefreshPlayers();
+
+                if (asOp)
+                {
+                    ModMain.Hint($"已把 {name} 设为 OP（权限等级 4），重启服务器后生效。", ModMain.HintType.Green);
+                }
+                else if (online)
+                {
+                    ModMain.Hint($"已把 {name} 加入白名单（正版 UUID）。", ModMain.HintType.Green);
+                }
+                else
+                {
+                    ModMain.Hint($"已把 {name} 加入白名单（离线 UUID；在线模式服务器需要正版 UUID，可改用控制台 whitelist add）。",
+                        ModMain.HintType.Blue);
+                }
+
+                if (ModServerRuntime.IsRunning(server))
+                {
+                    if (!asOp) ModServerRuntime.SendCommand("whitelist reload");
+                    else ModMain.Hint("白名单已热重载；OP 需要重启服务器才会生效。", ModMain.HintType.Blue);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "添加玩家失败");
+                ModMain.Hint("添加失败：" + ex.Message, ModMain.HintType.Red);
+            }
+            finally
+            {
+                _playerBusy = false;
+                BtnAddWhitelist.IsEnabled = true;
+                BtnAddOp.IsEnabled = true;
+            }
+        }
+
+        private async Task RemovePlayerAsync(ServerPlayerEntry player, bool isWhitelist)
+        {
+            var server = _server;
+            if (server is null || _playerBusy) return;
+            var display = string.IsNullOrWhiteSpace(player.Name) ? player.Uuid : player.Name;
+            if (ModMain.MyMsgBox($"确定把 {display} 从{(isWhitelist ? "白名单" : "管理员")}移除吗？", 
+                    isWhitelist ? "移出白名单" : "撤销 OP", "移除", "取消") != 1)
+                return;
+
+            _playerBusy = true;
+            try
+            {
+                var fileName = isWhitelist ? ServerPlayerList.WhitelistFileName : ServerPlayerList.OpsFileName;
+                var players = (isWhitelist
+                        ? ServerPlayerList.ParseWhitelist(ReadServerFile(server.Path, fileName))
+                        : ServerPlayerList.ParseOps(ReadServerFile(server.Path, fileName)))
+                    .Where(entry => !ReferenceEquals(entry, player) &&
+                                    !(string.Equals(entry.Name, player.Name, StringComparison.OrdinalIgnoreCase) &&
+                                      string.Equals(entry.Uuid, player.Uuid, StringComparison.OrdinalIgnoreCase)))
+                    .ToList();
+                var json = isWhitelist ? ServerPlayerList.WriteWhitelist(players) : ServerPlayerList.WriteOps(players);
+                File.WriteAllText(Path.Combine(server.Path, fileName), json);
+                RefreshPlayers();
+
+                if (ModServerRuntime.IsRunning(server) && isWhitelist)
+                    ModServerRuntime.SendCommand("whitelist reload");
+                ModMain.Hint(isWhitelist ? "已移出白名单。" : "已撤销 OP，重启服务器后生效。", ModMain.HintType.Green);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "移除玩家失败");
+                ModMain.Hint("移除失败：" + ex.Message, ModMain.HintType.Red);
+            }
+            finally
+            {
+                _playerBusy = false;
+            }
+        }
+
+        private static string? ReadServerFile(string serverPath, string fileName)
+        {
+            try
+            {
+                var file = Path.Combine(serverPath, fileName);
+                return File.Exists(file) ? File.ReadAllText(file) : null;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "读取服务器玩家文件失败：" + fileName);
+                return null;
             }
         }
 
@@ -1057,6 +1446,7 @@ namespace PCL
             properties.Set("view-distance", viewDistance);
             properties.Set("online-mode", ChkOnline.Checked);
             properties.Set("pvp", ChkPvp.Checked);
+            properties.Set("white-list", ChkWhitelist.Checked);
             properties.Set("difficulty", (ComboDifficulty.SelectedItem as MyComboBoxItem)?.Tag?.ToString() ?? "easy");
             properties.Save();
 
@@ -1076,6 +1466,8 @@ namespace PCL
             HintSettings.Theme = MyHint.Themes.Blue;
             HintSettings.Visibility = Visibility.Visible;
             RefreshAll();
+            // 常用项写盘后原文编辑框必须重新读，否则之后保存原文会把这次的改动覆盖回去
+            RefreshRawProperties(force: true);
         }
 
         private void OpenMoreSettings()
@@ -1085,6 +1477,77 @@ namespace PCL
             var file = server.Path + ServerLayout.PropertiesFileName;
             if (!File.Exists(file)) ServerLayout.EnsureServerProperties(server.Path, new ServerLaunchSettings());
             ModBase.OpenFile(file);
+        }
+
+        /// <summary>
+        /// 载入 server.properties 原文到内嵌编辑框。
+        /// 只在切换服务器或显式点「重新读取」时重载，避免把正在编辑的内容冲掉。
+        /// </summary>
+        private void RefreshRawProperties(bool force = false)
+        {
+            var server = _server;
+            if (server is null) return;
+            if (!force && string.Equals(_rawPropertiesServer, server.Path, StringComparison.OrdinalIgnoreCase)) return;
+
+            var file = server.Path + ServerLayout.PropertiesFileName;
+            try
+            {
+                if (!File.Exists(file)) ServerLayout.EnsureServerProperties(server.Path, new ServerLaunchSettings());
+                TextRawProperties.Text = File.Exists(file) ? File.ReadAllText(file) : "";
+                _rawPropertiesServer = server.Path;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "读取 server.properties 原文失败");
+                TextRawProperties.Text = "";
+                _rawPropertiesServer = null;
+            }
+        }
+
+        /// <summary>
+        /// 保存内嵌编辑的原文：只做「非注释行必须是 key=value」的最低校验，
+        /// 具体键值是否合法交给服务端自己判断（不同核心的键并不完全一致，不能在这里硬拦）。
+        /// </summary>
+        private void SaveRawProperties()
+        {
+            var server = _server;
+            if (server is null) return;
+            var text = TextRawProperties.Text;
+            var invalidLines = new List<int>();
+            var rawLines = text.Replace("\r\n", "\n").Split('\n');
+            for (var index = 0; index < rawLines.Length; index++)
+            {
+                var line = rawLines[index].Trim();
+                if (line.Length == 0 || line.StartsWith('#')) continue;
+                if (!line.Contains('=')) invalidLines.Add(index + 1);
+            }
+            if (invalidLines.Count > 0)
+            {
+                var preview = string.Join("、", invalidLines.Take(5));
+                ModMain.Hint($"第 {preview} 行不是 key=value 格式，请修正后再保存。", ModMain.HintType.Red);
+                return;
+            }
+
+            var file = server.Path + ServerLayout.PropertiesFileName;
+            if (ModServerRuntime.IsRunning(server) &&
+                ModMain.MyMsgBox("服务器正在运行，server.properties 的改动需要重启服务器才会生效。仍要保存吗？",
+                    "保存 server.properties", "保存", "取消", IsWarn: true) != 1)
+                return;
+
+            try
+            {
+                File.WriteAllText(file, text);
+                _rawPropertiesServer = server.Path;
+                HintSettings.Text = "server.properties 原文已保存，重启服务器后生效。";
+                HintSettings.Theme = MyHint.Themes.Blue;
+                HintSettings.Visibility = Visibility.Visible;
+                RefreshAll();
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "保存 server.properties 原文失败");
+                ModMain.Hint("保存失败：" + ex.Message, ModMain.HintType.Red);
+            }
         }
 
         private void OpenLogFile()
