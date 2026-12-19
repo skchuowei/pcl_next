@@ -4,10 +4,33 @@
 安装本扩展后可在「设置 → 扩展 → 扩展提供的工具」里直接使用，也供其它启动器用命令行传参接入 Next 大厅。
 
 - 扩展级别：L0（声明式，只登记外部工具，不在启动器进程里执行任何代码）
-- 扩展包：把本目录的**内容**压成 zip 再改后缀 `.pclnx`（`plugin.json` 在包根）
-- NextLink.exe 的就位位置（任一即可）：
-  1. 本扩展的 `tools\NextLink.exe`；
-  2. `%APPDATA%\PCL\NextLink\NextLink.exe`（与 pcl-next 共用 `%APPDATA%\PCL\Link\EasyTier`）。
+- **完全自包含**：`NextLink.exe`（自包含单文件，不依赖本机 .NET）与源码都在本扩展目录里，不改 pcl-next 本体；
+  安装后从「设置 → 扩展 → 扩展提供的工具」里点运行，`.cmd` 直接调用包内 `tools\NextLink.exe`，
+  也回退查找 `%APPDATA%\PCL\NextLink\NextLink.exe`（与 pcl-next 共用 `%APPDATA%\PCL\Link\EasyTier`）。
+
+## 目录结构
+
+| 路径 | 是否进 `.pclnx` 包 | 说明 |
+|---|---|---|
+| `plugin.json` | ✅ | 扩展清单（L0，5 个 `external.tool`） |
+| `tools/*.cmd` | ✅ | 5 个交互脚本（join / create / mode / status / stop） |
+| `tools/NextLink.exe` | ✅ | 自包含单文件 exe（win-x64，裁剪+压缩后约 12 MB） |
+| `src/` | ❌ | NextLink 源码工程：`Program.cs` / `NextLinkConfig.cs` / `Link\*.cs`（随扩展 vendored 的联机内核，命名空间仍为 `PCL.Core.Link`，不引用本体工程） |
+| `docs/` | ❌ | 传参协议与计划文档 |
+| `packages/` | ❌ | 预打包的 `.pclnx`（供 raw 下载 / Release 附件） |
+
+## 重新编译与打包
+
+```powershell
+# 重新编译 exe 并打出 packages\official.nextlink-<版本>.pclnx
+pwsh scripts\New-OfficialNextLinkPackage.ps1
+# 只打包（不重新编译）
+pwsh scripts\New-OfficialNextLinkPackage.ps1 -SkipPublish
+```
+
+`NextLink.csproj` 用 `PublishTrimmed=true` + `TrimMode=partial` + `EnableCompressionInSingleFile=true`
+控制体积（37 MB → 12 MB，低于扩展市场 32 MB 的包上限）；裁剪会默认关闭反射式 JSON，
+工程里已显式打开 `JsonSerializerIsReflectionEnabledByDefault`（`config.json` / `session.json` 依赖它）。
 
 ## 提供的工具
 
@@ -44,7 +67,7 @@
 
 ## 其它启动器传参
 
-协议与示例见仓库 `docs/NextLink-传参协议.md`。最小用法：
+协议与示例见本扩展目录 `docs/NextLink-传参协议.md`（源码仓库内路径 `extensions/official.nextlink/docs/`）。最小用法：
 
 ```
 NextLink.exe --join <邀请码> --json

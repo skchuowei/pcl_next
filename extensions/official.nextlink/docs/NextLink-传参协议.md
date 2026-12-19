@@ -1,8 +1,8 @@
 # NextLink 传参协议（启动器接入 v1）
 
 > 面向：想在启动器里加一个「加入 Next 大厅」按钮的第三方启动器（HMCL / PCL2 / BakaXL / Prism …）。
-> 你不需要实现 EasyTier，也不需要实现 pcl-next 的大厅协议：**下载 NextLink.exe，传一个邀请码，读一行 JSON。**
-> 实现见 `NextLink/`，联机方式目录见 `PCL.Core/Link/PclLinkModes.cs`。
+> 你不需要实现 EasyTier，也不需要实现 pcl-next 的大厅协议：**下载 NextLink.exe（官方扩展 `official.nextlink` 的 `.pclnx` 包内 `tools/NextLink.exe`），传一个邀请码，读一行 JSON。**
+> 源码见扩展内 `src/`（`Program.cs` / `NextLinkConfig.cs` / `Link/*.cs`，联机方式目录为 `src/Link/PclLinkModes.cs`）。
 
 ## 1. 最小接入
 
@@ -137,10 +137,11 @@ NextLink.exe --join <邀请码> --json
 
 ## 5. 接入示例
 
-PowerShell：
+PowerShell（`$exe` 换成本机实际路径：扩展装好后在 `<启动器目录>\PCL\Extensions\official.nextlink\tools\NextLink.exe`）：
 
 ```powershell
-$out = & "$env:APPDATA\PCL\NextLink\NextLink.exe" --join $code --json
+$exe = "$env:APPDATA\PCL\NextLink\NextLink.exe"   # 或扩展目录 tools\NextLink.exe
+$out = & $exe --join $code --json
 $ready = $out | Where-Object { $_ -like '*"event":"ready"*' } | ConvertFrom-Json
 if ($LASTEXITCODE -eq 0) { "连接：$($ready.address)" } else { "失败：$out" }
 ```

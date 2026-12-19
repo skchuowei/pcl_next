@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    NextLink 官方扩展（official.nextlink）的独立应用工程。
+    完全自包含在扩展目录内：不引用 PCL.Core / pcl-next 本体任何工程，
+    联机内核（PCL.Core.Link 的副本，见 Link\*.cs）随扩展一起编译。
+    产物：src\..\tools\NextLink.exe（自包含单文件，由 pack.ps1 / dotnet publish 生成）。
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>NextLink</AssemblyName>
+    <RootNamespace>PCL.NextLink</RootNamespace>
+    <Version>1.0.0</Version>
+    <Configurations>Debug;Release;Snapshot</Configurations>
+    <Deterministic>true</Deterministic>
+    <LangVersion>13.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <!-- 自包含单文件 + 部分裁剪：扩展装到任意启动器目录都能直接运行，不依赖本机 .NET 运行时。
+         partial 裁剪只裁框架库（不裁本程序集），单文件体积 37 MB → 12 MB，可落入扩展市场 32 MB 的包上限；
+         联机内核使用反射式 System.Text.Json，裁剪默认会关闭反射序列化，须显式打开。 -->
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>partial</TrimMode>
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+    <DebugType>embedded</DebugType>
+    <NoWarn>$(NoWarn);IL2026;IL3050</NoWarn>
+
+    <!-- 控制台应用：无 WPF / WinForms，架构护栏要求引用闭包内无 GUI 程序集 -->
+    <UseWPF>false</UseWPF>
+    <UseWindowsForms>false</UseWindowsForms>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <PclIsGuiFree>true</PclIsGuiFree>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 双保险：裁剪后运行时开关必须为 true，否则 JsonSerializer 抛「Reflection-based serialization has been disabled」 -->
+    <RuntimeHostConfigurationOption Include="System.Text.Json.JsonSerializer.IsReflectionEnabledByDefault" Value="true" />
+  </ItemGroup>
+
+</Project>

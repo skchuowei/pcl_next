@@ -368,3 +368,6 @@ ReleaseArtifacts/
 *.rej
 # 本机抓包与临时导出
 *.har
+
+# 官方扩展的预打包 .pclnx 需要进库（raw 下载 / Release 附件），不受上面 NuGet 的 packages 规则影响
+!extensions/official.*/packages/*.pclnx
