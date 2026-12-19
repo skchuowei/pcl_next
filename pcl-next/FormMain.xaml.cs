@@ -1795,7 +1795,11 @@ namespace PCL
             /// <summary>
         /// 联机大厅。这是一个副页面。
         /// </summary>
-            LinkLobby = 11
+            LinkLobby = 11,
+            /// <summary>
+        /// 单个存档的详情（存档管理 → 点击某个存档）。这是一个副页面。
+        /// </summary>
+            InstanceWorld = 12
         }
         /// <summary>
     /// 次要页面种类。其数值必须与 StackPanel 中的下标一致。
@@ -1841,7 +1845,11 @@ namespace PCL
             InstanceModDisabled = 4,
             InstanceExport = 5,
             InstanceBackup = 6,
-            InstanceModLang = 8
+            InstanceModLang = 8,
+            /// <summary>存档管理（版本设置 → 存档列表）。</summary>
+            InstanceWorld = 9,
+            /// <summary>存档详情子页：文字翻译。以后新增存档功能时在此追加编号。</summary>
+            WorldTranslate = 0
         }
         /// <summary>
     /// 获取次级页面的名称。若并非次级页面则返回空字符串，故可以以此判断是否为次级页面。
@@ -1861,6 +1869,10 @@ namespace PCL
                 case PageType.InstanceSetup:
                     {
                         return "版本设置 - " + (PageInstanceLeft.Instance is null ? "未知版本" : PageInstanceLeft.Instance.Name);
+                    }
+                case PageType.InstanceWorld:
+                    {
+                        return "存档 - " + (PageWorldLeft.World is null ? "未知存档" : PageWorldLeft.World.DisplayName);
                     }
                 case PageType.ResourceDetail:
                     {
@@ -1948,6 +1960,13 @@ namespace PCL
                             if (ModMain.FrmInstanceLeft is null)
                                 ModMain.FrmInstanceLeft = new PageInstanceLeft();
                             return ModMain.FrmInstanceLeft.PageID;
+                        }
+
+                    case (PageType)12:
+                        {
+                            if (ModMain.FrmWorldLeft is null)
+                                ModMain.FrmWorldLeft = new PageWorldLeft();
+                            return ModMain.FrmWorldLeft.PageID;
                         }
 
                     default:
@@ -2259,6 +2278,13 @@ namespace PCL
                             if (ModMain.FrmLinkLobby is null)
                                 ModMain.FrmLinkLobby = new PageLinkLobby();
                             this.PageChangeAnim(new MyPageLeft(), ModMain.FrmLinkLobby);
+                            break;
+                        }
+                    case PageType.InstanceWorld: // 存档详情
+                        {
+                            if (ModMain.FrmWorldLeft is null)
+                                ModMain.FrmWorldLeft = new PageWorldLeft();
+                            this.PageChangeAnim(ModMain.FrmWorldLeft, (FrameworkElement)ModMain.FrmWorldLeft.PageGet(SubType));
                             break;
                         }
                 }

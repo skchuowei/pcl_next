@@ -30,6 +30,7 @@ namespace PCL
             this.ItemExport.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
             this.ItemBackup.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
             this.ItemPreserve.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
+            this.ItemWorld.Check += (p1, p2) => PageCheck((FrameworkElement)p1, (ModBase.RouteEventArgs)p2);
             this.Loaded += PageInstanceLeft_Loaded;
             this.Loaded += (_, __) => RefreshModDisabled();
             this.Loaded += (_, __) => ReloadCurrentJava();
@@ -134,6 +135,12 @@ namespace PCL
                             FrmInstancePreserve = new PageInstancePreserve();
                         return FrmInstancePreserve;
                     }
+                case FormMain.PageSubType.InstanceWorld:
+                    {
+                        if (ModMain.FrmInstanceWorld is null)
+                            ModMain.FrmInstanceWorld = new PageInstanceWorld();
+                        return ModMain.FrmInstanceWorld;
+                    }
 
                 default:
                     {
@@ -169,7 +176,7 @@ namespace PCL
                 ModAnimation.AniControlEnabled -= 1;
             }
         }
-        private static void PageChangeRun(MyPageRight Target)
+        public static void PageChangeRun(MyPageRight Target)
         {
             ModAnimation.AniStop("FrmMain PageChangeRight"); // 停止主页面的右页面切换动画，防止它与本动画一起触发多次 PageOnEnter
             if (Target.Parent is not null)
@@ -247,6 +254,12 @@ namespace PCL
                     {
                         FrmInstancePreserve?.RefreshAll();
                         this.ItemPreserve.Checked = true;
+                        break;
+                    }
+                case FormMain.PageSubType.InstanceWorld:
+                    {
+                        ModMain.FrmInstanceWorld?.RefreshAll();
+                        this.ItemWorld.Checked = true;
                         break;
                     }
             }

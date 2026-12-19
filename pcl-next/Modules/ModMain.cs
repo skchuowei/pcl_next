@@ -639,7 +639,11 @@ namespace PCL
         public static PageInstanceSetup FrmInstanceSetup;
         public static PageInstanceExport FrmInstanceExport;
         public static PageInstanceBackup FrmInstanceBackup;
+        public static PageInstanceWorld FrmInstanceWorld;
         public static PageDownloadModify FrmDownloadModify;
+
+        // 存档详情页面声明（版本设置 → 存档管理 → 点击某个存档）
+        public static PageWorldLeft FrmWorldLeft;
 
         // 资源信息分页声明
         public static PageDownloadResourceDetail FrmDownloadResourceDetail;

@@ -338,3 +338,77 @@ public class WorldTextScannerTests : IDisposable
         return root;
     }
 }
+
+public class WorldCatalogTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "pcl-worldinfo-" + Guid.NewGuid().ToString("n"));
+
+    public WorldCatalogTests() => Directory.CreateDirectory(Path.Combine(_root, "saves"));
+
+    public void Dispose()
+    {
+        try { if (Directory.Exists(_root)) Directory.Delete(_root, true); } catch (Exception) { /* 忽略清理失败 */ }
+    }
+
+    private string SavesPath => Path.Combine(_root, "saves");
+
+    [Fact]
+    public void List_读取名称版本时间_并按最后游玩倒序()
+    {
+        CreateLevel(Path.Combine(SavesPath, "旧世界"), "旧世界", "1.16.5", 1_600_000_000_000L);
+        CreateLevel(Path.Combine(SavesPath, "新世界"), "新世界", "1.20.1", 1_700_000_000_000L);
+
+        var list = WorldCatalog.List(SavesPath);
+
+        Assert.Equal(2, list.Count);
+        Assert.Equal("新世界", list[0].LevelName);
+        Assert.Equal("1.20.1", list[0].VersionName);
+        Assert.True(list[0].IsValid);
+        Assert.Equal("旧世界", list[1].LevelName);
+    }
+
+    [Fact]
+    public void Read_缺少level_dat时标记无效并回退文件夹名()
+    {
+        var directory = Path.Combine(SavesPath, "损坏存档");
+        Directory.CreateDirectory(directory);
+
+        var summary = WorldCatalog.Read(directory);
+
+        Assert.False(summary.IsValid);
+        Assert.Equal("损坏存档", summary.DisplayName);
+        Assert.Contains("level.dat", summary.Error);
+    }
+
+    [Fact]
+    public void Read_解码内嵌图标()
+    {
+        var directory = Path.Combine(SavesPath, "带图标");
+        var icon = new byte[] { 0x89, 0x50, 0x4E, 0x47 };
+        CreateLevel(directory, "带图标", "1.20.1", 1_700_000_000_000L, Convert.ToBase64String(icon));
+
+        var summary = WorldCatalog.Read(directory);
+
+        Assert.True(summary.IsValid);
+        Assert.Equal(icon, summary.IconPng);
+        Assert.NotNull(summary.LastPlayedLocal);
+    }
+
+    private static void CreateLevel(string directory, string name, string version, long lastPlayed, string? icon = null)
+    {
+        Directory.CreateDirectory(directory);
+        var data = new NbtCompound();
+        data.Set("LevelName", new NbtString(name));
+        data.Set("DataVersion", new NbtInt(3953));
+        data.Set("LastPlayed", new NbtLong(lastPlayed));
+        var versionTag = new NbtCompound();
+        versionTag.Set("Name", new NbtString(version));
+        data.Set("Version", versionTag);
+        if (icon is not null)
+            data.Set("Icon", new NbtString(icon));
+        var root = new NbtCompound();
+        root.Set("Data", data);
+        NbtIO.WriteFile(Path.Combine(directory, "level.dat"), root, gzip: true);
+        File.WriteAllBytes(Path.Combine(directory, "dummy.dat"), new byte[16]);
+    }
+}

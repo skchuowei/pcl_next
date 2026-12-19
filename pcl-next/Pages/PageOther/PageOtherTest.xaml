@@ -1,4 +1,4 @@
-﻿<local:MyPageRight x:Class="PCL.PageOtherTest"
+<local:MyPageRight x:Class="PCL.PageOtherTest"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
@@ -54,64 +54,6 @@
                     <local:MyLoading x:Name="LoadDownload" Height="52" Margin="0,16,0,0" Text="正在下载" ShowProgress="True" AutoRun="False" Visibility="Collapsed" />
                     <TextBlock x:Name="LabStatus" Margin="0,10,0,0" TextWrapping="Wrap" FontSize="12.5" LineHeight="17"
                                Foreground="{DynamicResource ColorBrushGray3}" />
-                </StackPanel>
-            </local:MyCard>
-            <local:MyCard Margin="0,15,0,0" Title="存档文字翻译">
-                <StackPanel Margin="25,39,23,20">
-                    <TextBlock TextWrapping="Wrap" LineHeight="18" Foreground="{DynamicResource ColorBrushGray1}"
-                               Text="翻译 Java 版 1.13 及以上存档中的文字：告示牌、命令方块与命令方块矿车里的命令、成书与书与笔、物品名称与说明、实体名称、计分板名称。命令关键字、目标选择器、颜色代码与 JSON 结构会原样保留，只替换其中的中文片段。&#xa;&#xa;简体与繁体互转完全离线；翻译成英文、日文等语言时会调用在线翻译服务，请确保网络可以访问。默认生成翻译后的新存档副本，原存档不会被修改。" />
-                    <Grid Margin="0,18,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="1*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="存档文件夹" VerticalAlignment="Center" Margin="0,0,20,0" />
-                        <local:MyTextBox Grid.Column="1" x:Name="TextWorldPath" MaxLength="500"
-                                         HintText="选择包含 level.dat 的存档文件夹" />
-                        <local:MyButton Grid.Column="2" x:Name="BtnSelectWorld" Text="浏览" Width="90" Height="30"
-                                        Margin="12,0,0,0" Padding="10,0" Click="BtnSelectWorld_Click" />
-                    </Grid>
-                    <TextBlock Text="翻译内容" Margin="0,18,0,8" Foreground="{DynamicResource ColorBrushGray1}" />
-                    <WrapPanel>
-                        <local:MyCheckBox x:Name="ChkWorldSigns" Text="告示牌" Checked="True" Margin="0,0,20,8" />
-                        <local:MyCheckBox x:Name="ChkWorldCommands" Text="命令方块命令" Checked="True" Margin="0,0,20,8" />
-                        <local:MyCheckBox x:Name="ChkWorldBooks" Text="成书与书与笔" Checked="True" Margin="0,0,20,8" />
-                        <local:MyCheckBox x:Name="ChkWorldItems" Text="物品名与说明" Checked="True" Margin="0,0,20,8" />
-                        <local:MyCheckBox x:Name="ChkWorldEntities" Text="实体名" Checked="True" Margin="0,0,20,8" />
-                        <local:MyCheckBox x:Name="ChkWorldScoreboard" Text="计分板名称" Checked="True" Margin="0,0,20,8" />
-                    </WrapPanel>
-                    <Grid Margin="0,10,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="240" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="1*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="目标语言" VerticalAlignment="Center" Margin="0,0,20,0" />
-                        <local:MyComboBox Grid.Column="1" x:Name="ComboWorldLanguage">
-                            <local:MyComboBoxItem Content="简体中文（繁体转简体）" Tag="zh-Hans" IsSelected="True" />
-                            <local:MyComboBoxItem Content="繁体中文（简体转繁体）" Tag="zh-Hant" />
-                            <local:MyComboBoxItem Content="英语" Tag="en" />
-                            <local:MyComboBoxItem Content="日语" Tag="ja" />
-                            <local:MyComboBoxItem Content="韩语" Tag="ko" />
-                        </local:MyComboBox>
-                        <local:MyCheckBox Grid.Column="2" x:Name="ChkWorldInPlace" Text="原地修改（不生成副本）" Margin="20,0,0,0" />
-                    </Grid>
-                    <StackPanel Orientation="Horizontal" Margin="0,18,0,0">
-                        <local:MyButton x:Name="BtnScanWorld" Text="扫描预览" Width="140" Height="32" Padding="13,0" Click="BtnScanWorld_Click" />
-                        <local:MyButton x:Name="BtnTranslateWorld" Text="开始翻译" Width="140" Height="32" Padding="13,0" Margin="15,0,0,0" Click="BtnTranslateWorld_Click" />
-                        <local:MyButton x:Name="BtnCancelWorld" Text="取消" Width="100" Height="32" Padding="13,0" Margin="15,0,0,0"
-                                        Visibility="Collapsed" Click="BtnCancelWorld_Click" />
-                    </StackPanel>
-                    <ProgressBar x:Name="BarWorld" Height="4" Margin="0,16,0,0" Visibility="Collapsed"
-                                 Minimum="0" Maximum="1" Value="0" Foreground="{DynamicResource ColorBrush3}" />
-                    <TextBlock x:Name="LabWorldStatus" Margin="0,10,0,0" TextWrapping="Wrap" FontSize="12.5" LineHeight="17"
-                               Foreground="{DynamicResource ColorBrushGray3}" />
-                    <TextBox x:Name="TextWorldReport" Margin="0,10,0,0" Height="150" Padding="6,4" IsReadOnly="True"
-                             TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
-                             HorizontalScrollBarVisibility="Disabled" FontFamily="Consolas" FontSize="11.5"
-                             Visibility="Collapsed" />
                 </StackPanel>
             </local:MyCard>
         </StackPanel>
