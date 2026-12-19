@@ -96,6 +96,9 @@ namespace PCL
                 Logo = ModBase.Logo.IconButtonSave,
                 LogoScale = 0.85d,
                 IsScaleAnimationEnabled = false,
+                // 必须显式设为 Clickable：MyListItem 默认是 None，而 None 在按下时直接返回，
+                // 不会置 IsMouseDown，于是 Click 回调永远不会触发（表现为整行点不动）。
+                Type = MyListItem.CheckType.Clickable,
                 MinPaddingRight = 45,
                 Tag = world
             };
