@@ -13,9 +13,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '版本标签，如 v2.100.0.1-alpha.1'
+        description: '版本标签，如 v2.1010-1519-Windows'
         required: true
         type: string
+      dev_seq:
+        description: 'GitHub 发布序号（dev.1 的 1 / slush.2 的 2），发布时填；留空则制品名不带序号段'
+        required: false
+        type: string
+        default: ''
     # 平台通道只由 push tag 驱动（§0C.3）：workflow_dispatch 不提供平台参数，
     # 避免手填 tag 与 ref_name 不一致时解析出错。
 
@@ -198,10 +203,14 @@ jobs:
       id: pack
       shell: pwsh
       run: |
-        # 制品命名（2026-12-12 版本号体系改造）：
-        #   win-x64   → PCL-Next-<版本名>-<代号>.exe        ← 主附件，命名不可改（升级链依赖）
-        #   win-arm64 → PCL-Next-<版本名>-<代号>-arm64.exe  ← GitHub 附件名唯一，必须带 -arm64 后缀
-        # 版本名本身已含渠道位与构建号（2.1010-1205），不再重复拼构建号。
+        # 制品命名（2026-12-13 用户裁决，扩展完整发布名）：
+        #   win-x64   → PCL-Next-<版本名>-<dev.x>-<build号>-<日期>.exe
+        #   win-arm64 → PCL-Next-<版本名>-<dev.x>-<build号>-<日期>-arm64.exe
+        #   · <版本名>  2.1010-1519（tag 固化，含渠道位与构建号）
+        #   · <dev.x>   发布序号，发布时填：优先 workflow_dispatch 的 dev_seq 输入，
+        #              其次从 tag 的可选 -dev.N 段解析；两者都没有则留空（退回旧格式）
+        #   · <build号> PclBuildSmall 本机实时值（5.57），下面从产物 ProductVersion 解析
+        #   · <日期>    出件当天 yyyyMMdd
         # 注意：两个 exe 与 DownloadPolicy.ini 作为独立文件分别上传到 GitHub Release，不打包成 zip
         $version = (Select-String -Path "pcl-next\Modules\Base\ModBase.cs" -Pattern 'VersionBaseName\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
         $channel = '${{ steps.channel.outputs.channel }}'.ToLowerInvariant()
@@ -210,6 +219,16 @@ jobs:
           $rev = ([int](($version -split '\.')[1].Split('-')[0])) % 10
           "SP$rev"
         } else { $channel }
+
+        # 发布序号 dev.x：优先手动输入，其次从 tag 的 -dev.N / -<渠道>.N 段解析。
+        # 留空时不带序号段，保持与历史制品名兼容。
+        $devSeq = '${{ inputs.dev_seq }}'
+        if (-not $devSeq) {
+          $tagForSeq = '${{ github.ref_name }}'
+          $seqMatch = [regex]::Match($tagForSeq, '-(?<c>dev|slush|alpha|beta|rc)\.(?<n>\d+)')
+          if ($seqMatch.Success) { $devSeq = $seqMatch.Groups['n'].Value }
+        }
+        $datePart = (Get-Date).ToString('yyyyMMdd')
         $x64Dir = "pcl-next\publish\win-x64\${{ steps.channel.outputs.channel }}"
         $armDir = "pcl-next\publish\win-arm64\${{ steps.channel.outputs.channel }}"
         New-Item -ItemType Directory -Path "out" -Force | Out-Null
@@ -234,8 +253,14 @@ jobs:
           Write-Host "::error::双 RID 构建号不一致（x64=$buildSmall，arm64=$($mA.Groups['num'].Value)）——发布构建必须带 -p:PclNoBump=true"
           exit 1
         }
-        $name = "PCL-Next-$version-$suffix"
+        # 序号段：有 devSeq 时为 <代号>.<n>（Rc 用 stable），否则退回旧的后缀名
+        $seqSegment = if ($devSeq) {
+          if ($channel -eq 'rc') { "stable.$devSeq" } else { "$channel.$devSeq" }
+        } else { $suffix }
+        # 完整发布名：版本名-序号-build号-日期。buildSmall 形如 5.57，保留点便于辨认。
+        $name = "PCL-Next-$version-$seqSegment-$buildSmall-$datePart"
         $armName = "$name-arm64"
+        Write-Host "制品命名：$name.exe（x64） / $armName.exe（arm64）"
 
         # exe：重命名为带版本与代号的主程序（GitHub Release 主附件）
         Copy-Item "$x64Dir\pcl-next.exe" "out\$name.exe" -Force

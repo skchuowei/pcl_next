@@ -88,12 +88,19 @@
     <PclPowerShell Condition="'$(PclPowerShell)' == ''">powershell</PclPowerShell>
 
     <!--
-      产物目录里使用的版本段（2026-12-12 起）：版本名本身已含渠道位与构建号
-      （如 2.1010-1205），不再重复拼 -<构建号>，否则会变成 2.1010-1205-2.05。
-      构建号仍然完整出现在目录名里，「同一版本多次编译不再互相覆盖」的目标不变：
-      构建号只随提交变化。
+      产物目录里使用的版本段（2026-12-13 用户裁决，恢复双段）：
+      版本名（含渠道位与 tag 固化的构建号，如 2.1010-1519）+ 本机实时构建号
+      （PclBuildSmall，如 5.57）→ 目录段 2.1010-1519-5.57。
+
+      为什么要两段：版本名末尾的 519 是打 tag 时写死的，不随本地编译变化；
+      PclBuildSmall 每次编译 +0.01 递增，保证同一版本反复编译各有独立目录、互不覆盖。
+      2026-12-12 曾为去冗余去掉后段，现按用户裁决恢复；两段含义不同，不是重复。
+
+      缓存缺失（新克隆仓库）时 PclBuildSmall 为空，退化为纯版本名（不留尾部短横）；
+      下一次任一刷新路径写入缓存后自动带上后段。
     -->
-    <PclVersionDir>$(PclVersion)</PclVersionDir>
+    <PclVersionDir Condition="'$(PclBuildSmall)' != ''">$(PclVersion)-$(PclBuildSmall)</PclVersionDir>
+    <PclVersionDir Condition="'$(PclBuildSmall)' == ''">$(PclVersion)</PclVersionDir>
   </PropertyGroup>
 
   <!-- ── 2. 三段树路径片段（供各工程自行拼 OutputPath，见 AGENTS §0.1） ──── -->
@@ -177,7 +184,9 @@
   <Target Name="PclVersionDirGuard" BeforeTargets="BeforeBuild"
           Condition="'$(PclVersion)' != ''">
     <PropertyGroup>
-      <_PclExpectedVersionDir>$(PclVersion)</_PclExpectedVersionDir>
+      <!-- 版本段 = 版本名 + 本机实时构建号（缓存空时退化为纯版本名），与 PclVersionDir 定义同源 -->
+      <_PclExpectedVersionDir Condition="'$(PclBuildSmall)' != ''">$(PclVersion)-$(PclBuildSmall)</_PclExpectedVersionDir>
+      <_PclExpectedVersionDir Condition="'$(PclBuildSmall)' == ''">$(PclVersion)</_PclExpectedVersionDir>
     </PropertyGroup>
     <Error Condition="'$(PclVersionDir)' != '$(_PclExpectedVersionDir)'"
            Text="产物路径护栏：PclVersionDir 被命令行覆盖为「$(PclVersionDir)」，应为「$(_PclExpectedVersionDir)」。禁止用 -p:PclVersionDir 手工加 -fix / -blur 等后缀；版本段（含渠道位与构建号）必须由 scripts\Set-VersionInfo.ps1 / Get-BuildSmallVersion.ps1 推导（见 AGENTS §0.1 / §0.3.2）。" />

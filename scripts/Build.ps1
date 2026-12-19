@@ -111,11 +111,18 @@ if ([string]::IsNullOrWhiteSpace($OutPath)) {
 }
 $OutPath = $OutPath.TrimEnd('\', '/')
 
-# 防漂移断言：查询结果必须以 <开发代号>\<版本名>\<运行环境> 收尾（版本名已含渠道位与构建号）
+# 防漂移断言：查询结果必须以 <开发代号>\<版本名>-<build号>\<运行环境> 收尾。
+# 2026-12-13 起版本段恢复双段：版本名（含渠道位与 tag 固化号）+ 本机实时 build 号。
+# 期望尾部的 build 号必须与 Directory.Build.props 求值期读到的 PclBuildSmall 同源——
+# 直接向工程查询该属性，避免脚本自己重算缓存导致不一致。
+$PclBuildSmall = (& dotnet build $MainProj -getProperty:PclBuildSmall `
+        -p:Configuration=$Configuration -p:RuntimeIdentifier=$Rid -p:PclChannel=$Channel 2>$null |
+        Out-String).Trim()
+$VersionDir = if ($PclBuildSmall) { "$Version-$PclBuildSmall" } else { $Version }
 # Directory.Build.props 的三段树统一改用正斜杠（跨平台护栏：反斜杠在 Linux 上只是普通字符，
 # 会让 Exists() 判定失败）。因此比较前把实际路径的分隔符规范化，
 # 避免 Windows 端仅因 / 与 \ 的差异就误判「产物落错目录」。
-$ExpectedTail = "$Channel\$Version\$Rid"
+$ExpectedTail = "$Channel\$VersionDir\$Rid"
 $OutPathForCheck = $OutPath.Replace('/', '\')
 if (-not $OutPathForCheck.EndsWith($ExpectedTail, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "产物路径不符合三段树规范（AGENTS §0.1）：`n  实际：$OutPath`n  期望以：\$ExpectedTail 结尾`n请勿在工程体内手写 OutputPath，改用 `$(PclGuiTreeRoot)。"
