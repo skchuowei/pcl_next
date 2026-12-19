@@ -231,6 +231,8 @@ namespace PCL
                     this.PanBack.Visibility = Visibility.Visible;
                     this.PanEmpty.Visibility = Visibility.Collapsed;
                 }
+
+                PlaySwitchAnimation();
             }
 
             catch (Exception ex)
@@ -331,6 +333,39 @@ namespace PCL
             this.BtnEmptyDownload.Text = "下载服务端";
             this.BtnEmptyDownload.Visibility = ModDownloadPolicy.RestrictMcDownload ? Visibility.Collapsed : Visibility.Visible;
             _emptyDownloadPage = FormMain.PageSubType.DownloadServer;
+            PlaySwitchAnimation();
+        }
+
+        /// <summary>
+        /// 右页内容整体替换时的进场动画。切换文件夹、进出服务器目录、空状态互转都走这里。
+        /// 卡片本身不做「进入动画」（MyCard 在 PreviousSize 为 0 时有意跳过，交给页面级过渡），
+        /// 而版本选择页只是个左页 + 右页的小窗，不会触发 MyPageRight 的页面切换动画，
+        /// 所以内容一换就是硬切。这里补一段与页面进场同曲线的淡入 + 上浮。
+        /// </summary>
+        private void PlaySwitchAnimation()
+        {
+            var targets = new List<FrameworkElement>();
+            foreach (var child in this.PanMain.Children)
+            {
+                if (child is FrameworkElement element) targets.Add(element);
+            }
+            if (targets.Count == 0 && this.PanEmpty.Visibility == Visibility.Visible)
+                targets.Add(this.PanEmpty);
+            if (targets.Count == 0)
+                return;
+
+            var animList = new List<ModAnimation.AniData>();
+            int delay = 0;
+            foreach (var control in targets)
+            {
+                control.Opacity = 0d;
+                control.RenderTransform = new TranslateTransform(0d, -16d);
+                animList.Add(ModAnimation.AaOpacity(control, 1d, 180, delay, new ModAnimation.AniEaseOutFluent(ModAnimation.AniEasePower.Weak)));
+                animList.Add(ModAnimation.AaTranslateY(control, 6d, 320, delay, new ModAnimation.AniEaseOutFluent(ModAnimation.AniEasePower.Weak)));
+                animList.Add(ModAnimation.AaTranslateY(control, 10d, 480, delay, new ModAnimation.AniEaseOutBack(ModAnimation.AniEasePower.Weak)));
+                delay = Math.Min(delay + 25, 120); // 卡片多时错峰封顶，避免最后一张等太久
+            }
+            ModAnimation.AniStart(animList, "PageSelectRight Switch", true);
         }
 
         /// <summary>右侧切换为服务器列表（复用游戏列表的卡片视觉结构）。</summary>
@@ -352,6 +387,7 @@ namespace PCL
                                                 "请在下载页的「服务端」中下载一个服务端，或把已有的服务器文件夹放进该目录。";
                     this.BtnEmptyDownload.Text = "下载服务端";
                     this.BtnEmptyDownload.Visibility = ModDownloadPolicy.RestrictMcDownload ? Visibility.Collapsed : Visibility.Visible;
+                    PlaySwitchAnimation();
                     return;
                 }
 
@@ -373,6 +409,7 @@ namespace PCL
                 card.SetContentBuilder(servers, ServerToListItem);
                 card.BuildContent();
                 this.PanMain.Children.Add(card);
+                PlaySwitchAnimation();
             }
             catch (Exception ex)
             {
