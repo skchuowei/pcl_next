@@ -42,7 +42,15 @@
   扩展工程不声明 `PclUseTreePath`，产物不落 `bin-net10` 三段树，而是直接 `PublishDir` 到扩展 `tools\`。
 - 阻塞项：`ce` / `terracotta` 的邀请码解析与 Scaffolding 参数目前在 GUI 工程 `ModLinkInterop`
   里（依赖 `pcl-next` 宿主），尚未下沉到可 vendored 的联机内核；需先做一次「下沉」搬迁才能接入 NextLink。
-- 未做：图形界面壳（托盘窗口）、与 GUI 联机页的状态互通（两者各自维护会话文件）、扩展市场上架（未确认）。
+- 未做：图形界面壳（托盘窗口）、与 GUI 联机页的状态互通（两者各自维护会话文件）。
+
+### 2.1 扩展市场上架（2026-12-19 已落地）
+
+- 独立发布仓：`https://github.com/skchuowei/pclnext-ext-nextlink`（公开；根 `plugin.json` 与包内清单一致，`tools/` 随仓；`.pclnx` 只作 Release 附件不进库）；
+- Release：tag `v1.0.0`，唯一附件 `official.nextlink-1.0.0.pclnx`（7,140,345 字节，sha256 `80e5b196…c533d`，GitHub asset digest 一致）；
+- Topic：`pclnext-plugin`（另加 `pcl-next`、`easytier`）；
+- 手动触发 `pcl-next-market` 的 `build-index.yml` → `market/index.json` 已收录 `official.nextlink`（`generatedAt 2026-12-19T12:18:55Z`，与示例扩展共 2 条）；
+- 为让市场条目的 `tags` 有内容，`plugin.json` 增加了 `tags` 字段并把 `homepage` 指向发布仓（包已重打）。
 
 ## 3. 现状分析
 
