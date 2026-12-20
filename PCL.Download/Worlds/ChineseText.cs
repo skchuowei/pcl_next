@@ -21,7 +21,104 @@ public static partial class ChineseText
         WriteIndented = false
     };
 
-    public static bool ContainsHan(string? text) => !string.IsNullOrEmpty(text) && HanRun().IsMatch(text);
+    private static bool IsHan(char ch)
+        => ch is >= '\u3400' and <= '\u4DBF'
+            or >= '\u4E00' and <= '\u9FFF'
+            or >= '\uF900' and <= '\uFAFF';
+
+    /// <summary>
+    /// 读取从 <paramref name="index"/> 开始的「若干层反斜杠 + uXXXX」Unicode 转义
+    /// （数据包命令里的书页 JSON 常被 SNBT 再套一层写成 <c>\\u56de</c>）。
+    /// <paramref name="length"/> 包含全部反斜杠；<c>length - 5</c> 即反斜杠层数。
+    /// </summary>
+    private static bool TryReadUnicodeEscape(string text, int index, out char ch, out int length)
+    {
+        ch = '\0';
+        length = 0;
+        if (index >= text.Length || text[index] != '\\') return false;
+        var cursor = index;
+        while (cursor < text.Length && text[cursor] == '\\') cursor++;
+        if (cursor + 5 > text.Length || text[cursor] != 'u') return false;
+
+        var value = 0;
+        for (var i = 1; i <= 4; i++)
+        {
+            var c = text[cursor + i];
+            var digit = c switch
+            {
+                >= '0' and <= '9' => c - '0',
+                >= 'a' and <= 'f' => c - 'a' + 10,
+                >= 'A' and <= 'F' => c - 'A' + 10,
+                _ => -1
+            };
+            if (digit < 0) return false;
+            value = (value << 4) | digit;
+        }
+
+        ch = (char)value;
+        length = cursor + 5 - index;
+        return true;
+    }
+
+    /// <summary>把 <c>\uXXXX</c>（含多层反斜杠）解码成实际字符；非法转义原样保留。</summary>
+    private static string DecodeUnicodeEscapes(string text)
+    {
+        if (!text.Contains('\\')) return text;
+        var builder = new StringBuilder(text.Length);
+        var index = 0;
+        while (index < text.Length)
+        {
+            if (TryReadUnicodeEscape(text, index, out var ch, out var length))
+            {
+                builder.Append(ch);
+                index += length;
+            }
+            else
+            {
+                builder.Append(text[index++]);
+            }
+        }
+        return builder.ToString();
+    }
+
+    /// <summary>在含 Unicode 转义的上下文里输出译文：安全 ASCII 原样保留，其余按原反斜杠层数转义。</summary>
+    private static string EscapeUnicodeContext(string text, string backslashPrefix)
+    {
+        var builder = new StringBuilder(text.Length * (backslashPrefix.Length + 5));
+        foreach (var ch in text)
+        {
+            if (ch is >= ' ' and <= '~' && ch is not ('"' or '\'' or '\\'))
+            {
+                builder.Append(ch);
+            }
+            else
+            {
+                builder.Append(backslashPrefix).Append('u')
+                    .Append(((int)ch).ToString("x4", System.Globalization.CultureInfo.InvariantCulture));
+            }
+        }
+        return builder.ToString();
+    }
+
+    public static bool ContainsHan(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        if (HanRun().IsMatch(text)) return true;
+        // 数据包命令 / JSON 文本组件里常用 \uXXXX 写汉字，原文里看不到汉字字形，但同样是可翻译文本
+        for (var index = 0; index < text.Length;)
+        {
+            if (TryReadUnicodeEscape(text, index, out var ch, out var length))
+            {
+                if (IsHan(ch)) return true;
+                index += length;
+            }
+            else
+            {
+                index++;
+            }
+        }
+        return false;
+    }
 
     public static int CountHanRuns(string? text) => string.IsNullOrEmpty(text) ? 0 : HanRun().Matches(text).Count;
 
@@ -32,13 +129,14 @@ public static partial class ChineseText
     public static bool HasConvertibleHan(string? text, bool toTraditional)
     {
         if (string.IsNullOrEmpty(text)) return false;
+        var decoded = DecodeUnicodeEscapes(text);
         // 词汇级差异（伺服器 → 服务器）在单字表里看不出来，先按短语表查一遍
         foreach (var (traditional, simplified) in ChineseConversionTable.Phrases)
         {
             var key = toTraditional ? simplified : traditional;
-            if (text.Contains(key, StringComparison.Ordinal)) return true;
+            if (decoded.Contains(key, StringComparison.Ordinal)) return true;
         }
-        foreach (var ch in text)
+        foreach (var ch in decoded)
         {
             var convertible = toTraditional
                 ? ChineseConversionTable.TryGetSimplifiedToTraditional(ch, out _)
@@ -50,23 +148,50 @@ public static partial class ChineseText
 
     public delegate Task<string?> TranslateSegment(string text, CancellationToken cancellationToken);
 
-    /// <summary>逐段替换纯文本里的汉字片段。</summary>
+    /// <summary>逐段替换纯文本里的汉字片段（含 \uXXXX 转义写法，输出保持原来的反斜杠层数）。</summary>
     public static async Task<string> TranslatePlainAsync(string text, TranslateSegment translate, CancellationToken cancellationToken = default)
     {
         if (!ContainsHan(text)) return text;
 
-        var matches = HanRun().Matches(text);
         var builder = new StringBuilder(text.Length);
-        var last = 0;
-        foreach (Match match in matches)
+        var index = 0;
+        while (index < text.Length)
         {
+            var escaped = false;
+            string? escapePrefix = null;
+            var segment = new StringBuilder();
+            while (index < text.Length)
+            {
+                if (TryReadUnicodeEscape(text, index, out var decoded, out var length) && IsHan(decoded))
+                {
+                    escaped = true;
+                    escapePrefix ??= text.Substring(index, length - 5);
+                    segment.Append(decoded);
+                    index += length;
+                }
+                else if (IsHan(text[index]))
+                {
+                    segment.Append(text[index]);
+                    index++;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            if (segment.Length == 0)
+            {
+                builder.Append(text[index++]);
+                continue;
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
-            builder.Append(text, last, match.Index - last);
-            var translated = await translate(match.Value, cancellationToken).ConfigureAwait(false);
-            builder.Append(string.IsNullOrWhiteSpace(translated) ? match.Value : translated);
-            last = match.Index + match.Length;
+            var source = segment.ToString();
+            var translated = await translate(source, cancellationToken).ConfigureAwait(false);
+            var output = string.IsNullOrWhiteSpace(translated) ? source : translated!;
+            builder.Append(escaped ? EscapeUnicodeContext(output, escapePrefix!) : output);
         }
-        builder.Append(text, last, text.Length - last);
         return builder.ToString();
     }
 

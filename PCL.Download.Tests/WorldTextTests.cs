@@ -172,6 +172,47 @@ public class ChineseTextTests
     }
 
     [Fact]
+    public async Task JSON_Unicode转义汉字_也能识别并翻译()
+    {
+        const string json = """{"text":"\u56de\u61b6\u9304\u5668","color":"red","extra":[{"text":"\u4f7f\u7528\u8aaa\u660e\u66f8"}]}""";
+        var result = await ChineseText.TranslateJsonAsync(
+            json,
+            (text, _) => Task.FromResult<string?>($"<{text}>"));
+        Assert.Contains("\"color\":\"red\"", result);
+        Assert.Contains("<回憶錄器>", result);
+        Assert.Contains("<使用說明書>", result);
+    }
+
+    [Fact]
+    public async Task 纯文本_Unicode转义汉字_按原反斜杠层数转换()
+    {
+        var translator = new OfflineChineseTranslator("zh-Hans");
+        var single = await ChineseText.TranslatePlainAsync("""\u56de\u61b6\u9304\u5668""", translator.TranslateAsync);
+        Assert.Equal("""\u56de\u5fc6\u5f55\u5668""", single);
+        var nested = await ChineseText.TranslatePlainAsync("""\\u56de\\u61b6\\u9304\\u5668""", translator.TranslateAsync);
+        Assert.Equal("""\\u56de\\u5fc6\\u5f55\\u5668""", nested);
+    }
+
+    [Fact]
+    public void 可转换字形判定_识别Unicode转义()
+    {
+        Assert.True(ChineseText.HasConvertibleHan("""\u56de\u61b6\u9304\u5668""", toTraditional: false));
+        Assert.False(ChineseText.HasConvertibleHan("""\u56de\u5fc6\u5f55\u5668""", toTraditional: false));
+    }
+
+    [Fact]
+    public async Task 命令文本_嵌套转义书页_保持反斜杠层数并繁转简()
+    {
+        const string input = """item replace block 1992 1 1988 container.13 with written_book{pages:['["",{"text":"\\u56de\\u61b6\\u9304\\u5668\\n \\u0020"},{"text":"\\u8a18\\u61b6\\u788e\\u7247","color":"light_purple"}]'],title:"回憶錄器—使用說明書",author:""}""";
+        var translator = new OfflineChineseTranslator("zh-Hans");
+        var result = await ChineseText.TranslateCommandTextAsync(input, translator.TranslateAsync);
+        Assert.Contains("""\\u56de\\u5fc6\\u5f55\\u5668""", result);
+        Assert.Contains("""\\u8bb0\\u5fc6\\u788e\\u7247""", result);
+        Assert.Contains("""\\u0020""", result);
+        Assert.Contains("title:\"回忆录器—使用说明书\"", result);
+    }
+
+    [Fact]
     public async Task 命令文本_只翻引号内与注释_保留标识符与点击命令()
     {
         const string input =
@@ -539,6 +580,63 @@ public class WorldTextCoverageTests : IDisposable
             Assert.Equal("give @p spruce_sign{BlockEntityTag:{Text1:'{\"text\":\"鈴蘭 與 凋零玫瑰\"}'}}", commandBlock.GetString("Command"));
             Assert.Contains("[木桶的鑰匙]", commandBlock.GetString("LastOutput"));
         }
+    }
+
+    [Fact]
+    public async Task Translate_转义Unicode书页_成书与数据包命令都能转换()
+    {
+        var data = new NbtCompound();
+        data.Set("LevelName", new NbtString("世界"));
+        var player = new NbtCompound();
+        var inventory = new NbtList(NbtIO.TagCompound);
+        var book = new NbtCompound();
+        book.Set("id", new NbtString("minecraft:written_book"));
+        var bookTag = new NbtCompound();
+        bookTag.Set("title", new NbtString("回憶錄器—使用說明書"));
+        var pages = new NbtList(NbtIO.TagString);
+        pages.Items.Add(new NbtString("""{"extra":[{"text":"\u56de\u61b6\u9304\u5668"},{"text":"\u4f7f\u7528\u8aaa\u660e\u66f8","color":"light_purple"}],"text":""}"""));
+        bookTag.Set("pages", pages);
+        book.Set("tag", bookTag);
+        inventory.Items.Add(book);
+        player.Set("Inventory", inventory);
+        data.Set("Player", player);
+        var level = new NbtCompound();
+        level.Set("Data", data);
+        Directory.CreateDirectory(WorldPath);
+        NbtIO.WriteFile(Path.Combine(WorldPath, "level.dat"), level, gzip: true);
+
+        var functions = Path.Combine(WorldPath, "datapacks", "FO", "data", "tl", "functions");
+        Directory.CreateDirectory(functions);
+        const string command = """item replace block 1992 1 1988 container.13 with written_book{pages:['["",{"text":"\\u56de\\u61b6\\u9304\\u5668\\n \\u0020"},{"text":"\\u8a18\\u61b6\\u788e\\u7247","color":"light_purple"}]'],title:"回憶錄器—使用說明書",author:""}""";
+        File.WriteAllText(Path.Combine(functions, "reset.mcfunction"), command + "\n");
+
+        var categories = WorldTextCategories.Books | WorldTextCategories.DataPacks;
+        var scan = WorldTextScanner.Scan(WorldPath, new WorldTextOptions { Categories = categories });
+        Assert.Equal(2, scan.Counts.GetValueOrDefault(WorldTextCategory.Book));
+        Assert.Equal(1, scan.Counts.GetValueOrDefault(WorldTextCategory.DataPack));
+
+        var report = await WorldTextScanner.TranslateAsync(
+            WorldPath,
+            new WorldTextOptions { TargetLanguage = "zh-Hans", CopyWorld = false, Categories = categories },
+            TranslatorFactory.Create("zh-Hans"));
+        Assert.Equal(0, report.Failed);
+        Assert.Equal(3, report.Translated);
+
+        var levelAfter = NbtIO.ReadFile(Path.Combine(WorldPath, "level.dat"), gzip: true);
+        var dataAfter = (NbtCompound)levelAfter.Get("Data")!;
+        var playerAfter = (NbtCompound)dataAfter.Get("Player")!;
+        var bookAfter = (NbtCompound)((NbtList)playerAfter.Get("Inventory")!).Items[0];
+        var tagAfter = (NbtCompound)bookAfter.Get("tag")!;
+        Assert.Equal("回忆录器—使用说明书", tagAfter.GetString("title"));
+        var pageAfter = ((NbtString)((NbtList)tagAfter.Get("pages")!).Items[0]).Value;
+        Assert.Contains("回忆录器", pageAfter);
+        Assert.Contains("使用说明书", pageAfter);
+
+        var function = File.ReadAllText(Path.Combine(functions, "reset.mcfunction"));
+        Assert.Contains("""\\u56de\\u5fc6\\u5f55\\u5668""", function);
+        Assert.Contains("""\\u8bb0\\u5fc6\\u788e\\u7247""", function);
+        Assert.Contains("""\\u0020""", function);
+        Assert.Contains("title:\"回忆录器—使用说明书\"", function);
     }
 
     private void CreateRichWorld()
