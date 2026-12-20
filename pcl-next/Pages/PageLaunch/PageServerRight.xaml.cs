@@ -33,6 +33,9 @@ namespace PCL
         private bool _playerBusy;
         /// <summary>原文编辑框已加载的服务器路径：切换服务器时才重读，避免把用户正在编辑的内容覆盖掉。</summary>
         private string? _rawPropertiesServer;
+        /// <summary>RCON 控制台字段已加载的服务器路径：切换服务器时才重读。</summary>
+        private string? _rconServer;
+        private bool _rconBusy;
 
         private static readonly Brush LogErrorBrush = Frozen(Color.FromRgb(0xE0, 0x6C, 0x6C));
         private static readonly Brush LogWarnBrush = Frozen(Color.FromRgb(0xD9, 0xA4, 0x41));
@@ -94,6 +97,15 @@ namespace PCL
             BtnSaveSettings.Click += (_, _) => SaveSettings();
             BtnMoreSettings.Click += (_, _) => OpenMoreSettings();
 
+            BtnSaveAutomation.Click += (_, _) => SaveAutomation();
+            BtnSaveRcon.Click += (_, _) => SaveRconProperties();
+            BtnTestRcon.Click += async (_, _) => await RunRconAsync(testOnly: true);
+            BtnSendRcon.Click += async (_, _) => await RunRconAsync(testOnly: false);
+            TextRconCommand.KeyDown += (_, e) =>
+            {
+                if (e.Key == System.Windows.Input.Key.Enter) _ = RunRconAsync(testOnly: false);
+            };
+
             BtnOpenPlugins.Click += (_, _) => OpenFolder(_server?.Path + @"plugins\");
             BtnOpenMods.Click += (_, _) => OpenFolder(_server?.Path + @"mods\");
             BtnInstallPlugin.Click += (_, _) => InstallPlugin();
@@ -106,7 +118,7 @@ namespace PCL
             BtnOpenLogFolder.Click += (_, _) => OpenFolder(_server is null ? null : Path.Combine(_server.Path, "logs"));
 
             _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-            _timer.Tick += (_, _) => { UpdateRuntimeLabels(); UpdateStatus(); };
+            _timer.Tick += (_, _) => { UpdateRuntimeLabels(); UpdateStatus(); UpdateAutomationLabels(); };
             _timer.Start();
 
             Loaded += (_, _) => RefreshAll();
@@ -122,6 +134,12 @@ namespace PCL
                 if (_selectedTab == 5) RefreshLog();
             });
             ModServerRegistry.SelectionChanged += () => ModBase.RunInUi(RefreshAll);
+            ModServerAutomation.Changed += () => ModBase.RunInUi(() =>
+            {
+                if (_server is null) return;
+                UpdateAutomationLabels();
+                if (_selectedTab == 1) RefreshBackups();
+            });
         }
 
         public void SelectTab(int index)
@@ -278,6 +296,8 @@ namespace PCL
             RefreshPlayers();
             RefreshRawProperties();
             UpdateRuntimeLabels();
+            RefreshAutomationSettings();
+            RefreshRconFields();
             RefreshPlugins();
             RefreshLog();
             UpdateStatus();
@@ -333,6 +353,230 @@ namespace PCL
             LabLastStart.Text = metadata.LastStartedAt?.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss") ?? "从未启动";
             LabLastStop.Text = metadata.LastStoppedAt?.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss") ?? "—";
             if (running) LabRunTime.Text = FormatDuration(session);
+        }
+
+        private void RefreshAutomationSettings()
+        {
+            var server = _server;
+            if (server is null) return;
+            var metadata = server.Metadata;
+            ChkAutoBackup.Checked = metadata.AutoBackupEnabled;
+            TextAutoBackupMinutes.Text = Math.Max(5, metadata.AutoBackupIntervalMinutes).ToString();
+            ChkAutoRestart.Checked = metadata.AutoRestartEnabled;
+            TextAutoRestartMinutes.Text = Math.Max(5, metadata.AutoRestartIntervalMinutes).ToString();
+            UpdateAutomationLabels();
+        }
+
+        private void UpdateAutomationLabels()
+        {
+            var server = _server;
+            if (server is null) return;
+            var metadata = server.Metadata;
+            LabAutoBackupNext.Text = FormatAutomationNext("自动备份", metadata.AutoBackupEnabled,
+                metadata.LastAutoBackupAt, metadata.AutoBackupIntervalMinutes);
+            if (!metadata.AutoRestartEnabled)
+                LabAutoRestartNext.Text = "未启用";
+            else if (!ModServerRuntime.IsRunning(server))
+                LabAutoRestartNext.Text = "等待服务器由本启动器运行";
+            else
+                LabAutoRestartNext.Text = FormatAutomationNext("定时重启", true,
+                    metadata.LastAutoRestartAt, metadata.AutoRestartIntervalMinutes);
+        }
+
+        private static string FormatAutomationNext(string label, bool enabled, DateTimeOffset? last, int minutes)
+        {
+            if (!enabled) return "未启用";
+            if (last is null) return "等待开始计时";
+            var interval = TimeSpan.FromMinutes(Math.Max(5, minutes));
+            var remaining = last.Value + interval - DateTimeOffset.Now;
+            if (remaining <= TimeSpan.Zero) return $"{label}即将执行（等待下一次调度）";
+            var next = last.Value + interval;
+            return $"{label}下次约 {next.LocalDateTime:MM-dd HH:mm:ss}（剩余 {FormatDuration(remaining)}）";
+        }
+
+        private void SaveAutomation()
+        {
+            var server = _server;
+            if (server is null) return;
+            var metadata = server.Metadata;
+            var backupEnabled = ChkAutoBackup.Checked;
+            var restartEnabled = ChkAutoRestart.Checked;
+
+            var backupMinutes = metadata.AutoBackupIntervalMinutes;
+            if (backupEnabled &&
+                (!int.TryParse(TextAutoBackupMinutes.Text.Trim(), out backupMinutes) ||
+                 backupMinutes < 5 || backupMinutes > 525600))
+            {
+                ModMain.Hint("自动备份间隔必须是 5–525600 分钟之间的整数。", ModMain.HintType.Red);
+                return;
+            }
+            var restartMinutes = metadata.AutoRestartIntervalMinutes;
+            if (restartEnabled &&
+                (!int.TryParse(TextAutoRestartMinutes.Text.Trim(), out restartMinutes) ||
+                 restartMinutes < 5 || restartMinutes > 525600))
+            {
+                ModMain.Hint("定时重启间隔必须是 5–525600 分钟之间的整数。", ModMain.HintType.Red);
+                return;
+            }
+
+            var now = DateTimeOffset.Now;
+            if (backupEnabled && (!metadata.AutoBackupEnabled || metadata.LastAutoBackupAt is null))
+                metadata.LastAutoBackupAt = now;
+            if (restartEnabled && !metadata.AutoRestartEnabled)
+                // 运行中启用则从当前时刻计时；未运行则留空，等服务器启动后再起算完整周期。
+                metadata.LastAutoRestartAt = ModServerRuntime.IsRunning(server) ? now : null;
+            else if (restartEnabled && metadata.LastAutoRestartAt is null && ModServerRuntime.IsRunning(server))
+                metadata.LastAutoRestartAt = now;
+
+            metadata.AutoBackupEnabled = backupEnabled;
+            if (backupEnabled) metadata.AutoBackupIntervalMinutes = backupMinutes;
+            metadata.AutoRestartEnabled = restartEnabled;
+            if (restartEnabled) metadata.AutoRestartIntervalMinutes = restartMinutes;
+            server.Save();
+
+            RefreshAutomationSettings();
+            ModMain.Hint("自动任务设置已保存。", ModMain.HintType.Green);
+        }
+
+        private void RefreshRconFields(bool force = false)
+        {
+            var server = _server;
+            if (server is null) return;
+            if (!force && string.Equals(_rconServer, server.Path, StringComparison.OrdinalIgnoreCase)) return;
+            _rconServer = server.Path;
+            var properties = ServerPropertiesFile.Load(server.Path + ServerLayout.PropertiesFileName);
+            TextRconHost.Text = "127.0.0.1";
+            TextRconPort.Text = properties.GetInt("rcon.port", RconClient.DefaultPort).ToString();
+            TextRconPassword.Text = properties.Get("rcon.password") ?? "";
+            TextRconOutput.Text = "";
+            ApplyRconStatus(properties);
+        }
+
+        private void ApplyRconStatus(ServerPropertiesFile properties)
+        {
+            var enabled = properties.GetBool("enable-rcon", false);
+            var password = properties.Get("rcon.password") ?? "";
+            if (!enabled)
+            {
+                LabRconStatus.Text = "本服尚未启用 RCON（enable-rcon=false）。点击「写入本服 RCON 配置」并重启服务器后生效。";
+                return;
+            }
+            LabRconStatus.Text = string.IsNullOrEmpty(password)
+                ? "本服已启用 RCON，但 rcon.password 为空，服务端可能无法启动 RCON；请设置密码后写入配置并重启。"
+                : "本服已启用 RCON（enable-rcon=true）；修改配置后需要重启服务器生效。";
+        }
+
+        private void SaveRconProperties()
+        {
+            var server = _server;
+            if (server is null) return;
+            if (!int.TryParse(TextRconPort.Text.Trim(), out var port) || port < 1 || port > 65535)
+            {
+                ModMain.Hint("RCON 端口必须是 1–65535 之间的整数。", ModMain.HintType.Red);
+                return;
+            }
+            var password = TextRconPassword.Text;
+            if (string.IsNullOrWhiteSpace(password))
+            {
+                ModMain.Hint("RCON 密码不能为空。", ModMain.HintType.Red);
+                return;
+            }
+
+            try
+            {
+                var properties = ServerPropertiesFile.Load(server.Path + ServerLayout.PropertiesFileName);
+                properties.Set("enable-rcon", true);
+                properties.Set("rcon.port", port);
+                properties.Set("rcon.password", password);
+                properties.Save();
+
+                RefreshRawProperties(force: true);
+                var running = ModServerRuntime.IsRunning(server);
+                _rconServer = server.Path;
+                LabRconStatus.Text = running
+                    ? "RCON 配置已写入 server.properties，重启服务器后生效。"
+                    : "RCON 配置已写入 server.properties，下次启动服务器后生效。";
+                ModMain.Hint("RCON 配置已写入 server.properties。" + (running ? "服务器正在运行，请重启后生效。" : ""),
+                    ModMain.HintType.Green);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(ex, "写入 RCON 配置失败");
+                ModMain.Hint("写入 RCON 配置失败：" + ex.Message, ModMain.HintType.Red);
+            }
+        }
+
+        private async Task RunRconAsync(bool testOnly)
+        {
+            var server = _server;
+            if (server is null || _rconBusy) return;
+            var host = TextRconHost.Text.Trim();
+            if (string.IsNullOrWhiteSpace(host))
+            {
+                ModMain.Hint("请填写 RCON 服务器地址。", ModMain.HintType.Red);
+                return;
+            }
+            if (!int.TryParse(TextRconPort.Text.Trim(), out var port) || port < 1 || port > 65535)
+            {
+                ModMain.Hint("RCON 端口必须是 1–65535 之间的整数。", ModMain.HintType.Red);
+                return;
+            }
+            var password = TextRconPassword.Text;
+            if (string.IsNullOrWhiteSpace(password))
+            {
+                ModMain.Hint("RCON 密码不能为空。", ModMain.HintType.Red);
+                return;
+            }
+            var command = testOnly ? "list" : TextRconCommand.Text.Trim();
+            if (string.IsNullOrWhiteSpace(command))
+            {
+                ModMain.Hint("请输入要发送的 RCON 命令。", ModMain.HintType.Blue);
+                return;
+            }
+
+            _rconBusy = true;
+            BtnSendRcon.IsEnabled = false;
+            BtnTestRcon.IsEnabled = false;
+            AppendRconOutput($"> {command}" + (testOnly ? "（测试连接）" : ""));
+            try
+            {
+                var reply = await RconClient.ExecuteAsync(host, port, password, command, TimeSpan.FromSeconds(8));
+                AppendRconOutput(string.IsNullOrWhiteSpace(reply) ? "（命令已执行，无回显）" : reply);
+                if (testOnly)
+                    LabRconStatus.Text = $"RCON 连接测试成功（{host}:{port}）。";
+                else
+                    TextRconCommand.Text = "";
+            }
+            catch (UnauthorizedAccessException)
+            {
+                AppendRconOutput("错误：RCON 认证失败，请检查密码，并确认服务端已启用 RCON。");
+                if (testOnly) LabRconStatus.Text = "RCON 连接测试失败：认证失败。";
+            }
+            catch (TimeoutException ex)
+            {
+                AppendRconOutput("错误：" + ex.Message);
+                if (testOnly) LabRconStatus.Text = "RCON 连接测试失败：超时。";
+            }
+            catch (Exception ex)
+            {
+                AppendRconOutput("错误：" + ex.Message);
+                if (testOnly) LabRconStatus.Text = "RCON 连接测试失败：" + ex.Message;
+            }
+            finally
+            {
+                _rconBusy = false;
+                BtnSendRcon.IsEnabled = true;
+                BtnTestRcon.IsEnabled = true;
+            }
+        }
+
+        private void AppendRconOutput(string line)
+        {
+            var addition = string.IsNullOrEmpty(TextRconOutput.Text) ? line : Environment.NewLine + line;
+            var next = TextRconOutput.Text + addition;
+            if (next.Length > 12000) next = next[^12000..];
+            TextRconOutput.Text = next;
+            TextRconOutput.ScrollToEnd();
         }
 
         /// <summary>
@@ -1594,6 +1838,7 @@ namespace PCL
                 HintSettings.Text = "server.properties 原文已保存，重启服务器后生效。";
                 HintSettings.Theme = MyHint.Themes.Blue;
                 HintSettings.Visibility = Visibility.Visible;
+                _rconServer = null;
                 RefreshAll();
             }
             catch (Exception ex)

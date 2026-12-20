@@ -394,6 +394,15 @@ namespace PCL
                 {
                     Logger.Warn(ex, "启动官方补丁通道检查失败");
                 }
+                // 服务器自动任务（自动备份 / 定时重启）：后台调度，失败不得影响启动
+                try
+                {
+                    ModServerAutomation.Start();
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn(ex, "启动服务器自动任务调度失败");
+                }
                 // 计时
                 Logger.Info($"第一阶段加载用时：{ModBase.GetTimeMs() - ModBase.ApplicationStartTick} ms");
                 ModBase.ApplicationStartTick = ModBase.GetTimeMs();

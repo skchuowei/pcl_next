@@ -157,6 +157,13 @@ namespace PCL
         public DateTimeOffset? LastStoppedAt { get; set; }
         public long TotalRuntimeSeconds { get; set; }
         public int LaunchCount { get; set; }
+        // 自动任务（P3）：只增字段不改旧字段；时间均为上次成功/触发时间，用于推算下一次。
+        public bool AutoBackupEnabled { get; set; }
+        public int AutoBackupIntervalMinutes { get; set; } = 60;
+        public DateTimeOffset? LastAutoBackupAt { get; set; }
+        public bool AutoRestartEnabled { get; set; }
+        public int AutoRestartIntervalMinutes { get; set; } = 360;
+        public DateTimeOffset? LastAutoRestartAt { get; set; }
 
         private static readonly JsonSerializerOptions JsonOptions = new()
         {

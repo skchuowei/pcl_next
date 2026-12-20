@@ -291,6 +291,12 @@ namespace PCL
             }
         }
 
+        /// <summary>向控制台日志追加一条 PCL 系统提示（不受有无进程影响，供自动任务等后台功能使用）。</summary>
+        public static void PostSystemMessage(string message)
+        {
+            if (!string.IsNullOrWhiteSpace(message)) AppendLine("[PCL] " + message);
+        }
+
         private static void OnProcessExited(Process process, bool initialization)
         {
             ModServer? server;

@@ -103,6 +103,88 @@
                         </StackPanel>
                     </local:MyCard>
 
+                    <local:MyCard Title="自动任务" Margin="0,0,0,15">
+                        <StackPanel Margin="25,30,25,18">
+                            <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="12"
+                                       Text="自动任务由启动器在后台调度（每 30 秒检查一次）。自动备份会保存到服务器目录的 backups 文件夹；定时重启仅在服务器由本启动器运行中时生效。最小间隔 5 分钟，自动备份运行中会先暂停保存并在打包后恢复。" />
+                            <Grid Margin="0,14,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <local:MyCheckBox x:Name="ChkAutoBackup" Text="自动备份世界" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="20,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="每" VerticalAlignment="Center" />
+                                    <local:MyTextBox x:Name="TextAutoBackupMinutes" Width="70" Height="28" Margin="6,0" />
+                                    <TextBlock Text="分钟" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock x:Name="LabAutoBackupNext" Grid.Column="2" Margin="16,0,0,0" VerticalAlignment="Center"
+                                           Opacity="0.65" FontSize="12" TextTrimming="CharacterEllipsis" />
+
+                                <local:MyCheckBox x:Name="ChkAutoRestart" Grid.Row="1" Text="定时重启服务器" Margin="0,12,0,0" VerticalAlignment="Center" />
+                                <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Margin="20,12,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="每" VerticalAlignment="Center" />
+                                    <local:MyTextBox x:Name="TextAutoRestartMinutes" Width="70" Height="28" Margin="6,0" />
+                                    <TextBlock Text="分钟" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock x:Name="LabAutoRestartNext" Grid.Row="1" Grid.Column="2" Margin="16,12,0,0" VerticalAlignment="Center"
+                                           Opacity="0.65" FontSize="12" TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                            <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                                <local:MyButton x:Name="BtnSaveAutomation" Text="保存自动任务" Height="32" Padding="14,0" />
+                            </StackPanel>
+                        </StackPanel>
+                    </local:MyCard>
+
+                    <local:MyCard Title="RCON 远程控制台" Margin="0,0,0,15">
+                        <StackPanel Margin="25,30,25,18">
+                            <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="12"
+                                       Text="通过 Minecraft RCON 协议发送命令并读取回显，也可连接远程服务器。本服需先在 server.properties 中启用 enable-rcon=true（可点下方「写入本服 RCON 配置」），并重启服务器后生效。" />
+                            <Grid Margin="0,12,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="地址" VerticalAlignment="Center" Opacity="0.7" />
+                                <local:MyTextBox x:Name="TextRconHost" Grid.Column="1" Width="130" Height="30" Margin="8,0,0,0" />
+                                <TextBlock Grid.Column="2" Text="端口" VerticalAlignment="Center" Opacity="0.7" Margin="16,0,0,0" />
+                                <local:MyTextBox x:Name="TextRconPort" Grid.Column="3" Width="76" Height="30" Margin="8,0,0,0" />
+                                <TextBlock Grid.Column="4" Text="密码" VerticalAlignment="Center" Opacity="0.7" Margin="16,0,0,0" />
+                                <local:MyTextBox x:Name="TextRconPassword" Grid.Column="5" Width="150" Height="30" Margin="8,0,0,0" />
+                            </Grid>
+                            <WrapPanel Margin="0,10,0,0">
+                                <local:MyButton x:Name="BtnSaveRcon" Text="写入本服 RCON 配置" Height="30" Padding="12,0" />
+                                <local:MyButton x:Name="BtnTestRcon" Text="测试连接" Height="30" Padding="12,0" Margin="10,0,0,0" />
+                            </WrapPanel>
+                            <Grid Margin="0,10,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <local:MyTextBox x:Name="TextRconCommand" Height="30" />
+                                <local:MyButton x:Name="BtnSendRcon" Grid.Column="1" Text="发送 RCON 命令" Height="30" MinWidth="120" Margin="10,0,0,0" Padding="12,0" />
+                            </Grid>
+                            <TextBlock x:Name="LabRconStatus" Margin="0,8,0,0" Opacity="0.65" FontSize="12" TextWrapping="Wrap" />
+                            <Border Background="{DynamicResource ColorBrush7}" CornerRadius="6" Padding="8" Margin="0,10,0,0">
+                                <TextBox x:Name="TextRconOutput" Height="100" IsReadOnly="True" AcceptsReturn="True"
+                                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                         FontFamily="Consolas" FontSize="12" Background="Transparent" BorderThickness="0"
+                                         TextWrapping="NoWrap" />
+                            </Border>
+                        </StackPanel>
+                    </local:MyCard>
+
                     <local:MyHint x:Name="HintStart" Theme="Red" Visibility="Collapsed" />
                     <local:MyHint x:Name="HintDiagnosis" Theme="Yellow" HasBorder="True" Visibility="Collapsed" Margin="0,12,0,0" />
                 </StackPanel>
