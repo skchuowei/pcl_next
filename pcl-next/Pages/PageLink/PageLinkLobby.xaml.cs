@@ -450,6 +450,11 @@ namespace PCL
             int ping = ModLinkSession.HostPingMs;
             this.ItemPing.Title = host ? "本机" : ping >= 0 ? ping + " ms" : "未上报";
             this.ItemPing.Foreground = PingBrush(ping);
+            // 链路类型：全量走公共中继时带宽只有几百 KB/s，是「全程高延迟 + 瞬移回原地」的头号嫌疑
+            this.ItemPing.Info = ModLinkSession.LinkPathSummary;
+            this.ItemPing.ToolTip = host
+                ? "本机与其他成员的联机链路（直连最快；中继受公共节点带宽限制）"
+                : "与房主的延迟与链路（直连最快；中继受公共节点带宽限制）";
 
             this.ItemCopyInvite.Info = string.IsNullOrEmpty(invite) ? "" : invite;
             this.ItemCopyInvite.IsEnabled = !string.IsNullOrEmpty(invite);

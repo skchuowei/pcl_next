@@ -782,8 +782,14 @@ namespace PCL
             public string Ip { get; init; } = "";
             public string Hostname { get; init; } = "";
             public int PingMs { get; init; } = -1;
+            /// <summary>EasyTier 给出的路径代价：p2p（直连）/ relay(n)（经中继转发 n 跳）/ Local（本机）。</summary>
+            public string Cost { get; init; } = "";
             /// <summary>是否本机自身节点（成本为 Local）。</summary>
             public bool IsLocal { get; init; }
+            /// <summary>是否 P2P 直连（最快，不经公共中继的带宽限制）。</summary>
+            public bool IsDirect => Cost.StartsWith("p2p", StringComparison.OrdinalIgnoreCase);
+            /// <summary>是否经中继转发（relay(n)）。</summary>
+            public bool IsRelayed => Cost.StartsWith("relay", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>
@@ -810,6 +816,7 @@ namespace PCL
                     Ip = ip,
                     Hostname = item["hostname"]?.ToString() ?? "",
                     PingMs = ParseLatency(item),
+                    Cost = cost,
                     IsLocal = cost.Equals("Local", StringComparison.OrdinalIgnoreCase)
                 });
             }

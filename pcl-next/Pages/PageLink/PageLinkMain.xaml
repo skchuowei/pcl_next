@@ -376,7 +376,7 @@
                                 <local:MyCheckBox x:Name="CheckLatency" Height="22" Margin="5,0,0,0" VerticalAlignment="Center" Text="低延迟优先"
                                                   ToolTip="优先选择延迟最低的路径，而不是带宽最大的路径（latency-first）" />
                                 <local:MyCheckBox x:Name="CheckPunch" Grid.Column="1" Height="22" Margin="5,0,0,0" VerticalAlignment="Center" Text="允许端口打洞"
-                                                  ToolTip="取消勾选后统一走中继（disable-sys-hole-punching）。对称 NAT 下打洞容易失败时，可以试着关掉" />
+                                                  ToolTip="取消勾选后禁用对称 NAT 的 UDP 打洞（disable-sym-hole-punching）；对称 NAT 下打洞容易失败时，可以试着关掉" />
                                 <local:MyCheckBox x:Name="CheckIPv6" Grid.Row="1" Height="22" Margin="5,0,0,0" VerticalAlignment="Center" Text="启用 IPv6"
                                                   ToolTip="取消勾选后只使用 IPv4 连接对等节点（disable-ipv6）" />
                                 <local:MyCheckBox x:Name="CheckSecure" Grid.Row="1" Grid.Column="1" Height="22" Margin="5,0,0,0" VerticalAlignment="Center"

@@ -184,6 +184,12 @@ namespace PCL
         /// </summary>
         public static int NetworkNodeCount { get; private set; }
 
+        /// <summary>
+        /// 当前 EasyTier 链路的概况（大厅「延迟」行的 Info 用）：
+        /// 加入侧显示与房主「直连 / 中继」，房主侧显示「直连 N · 中继 M」；还没测到为空串。
+        /// </summary>
+        public static string LinkPathSummary { get; private set; } = "";
+
         /// <summary>本机是否为房主。</summary>
         public static bool IsHost => CurrentRole == Role.Host;
 
@@ -530,6 +536,7 @@ namespace PCL
             _target = null;
             _players = null;
             NetworkNodeCount = 0;
+            LinkPathSummary = "";
             RoomNumber = "";
             _roomTickStarted = false;
             StatusText = "未连接";
@@ -1106,12 +1113,17 @@ namespace PCL
                                     latency[node.Ip] = node.PingMs;
                             }
                             _scaffoldServer?.ApplyLatency(latency);
+                            SetLinkPath(SummarizeHostPath(nodes));
                             RefreshHostPlayers(nodes);
                         }
                         else
                         {
                             RefreshJoinerPlayers();
                             PollJoinerGameInfo();
+                            // 加入侧也查一次 peer 表：只看房主那条的 cost，判断本机到房主是直连还是中继
+                            List<ModLinkEasyTier.PeerNode> nodes =
+                                await ModLinkEasyTier.GetPeerNodesAsync(_rpcPort, ct).ConfigureAwait(false);
+                            SetLinkPath(SummarizeJoinerPath(nodes));
                         }
                         RaiseChanged();
                     }
@@ -1125,6 +1137,67 @@ namespace PCL
                     }
                 }
             }, CancellationToken.None);
+        }
+
+        /// <summary>更新链路概况；只在变化时写日志，避免每 5 秒一条刷屏。</summary>
+        private static void SetLinkPath(string summary)
+        {
+            summary ??= "";
+            if (summary == LinkPathSummary)
+                return;
+            LinkPathSummary = summary;
+            if (summary.Length > 0)
+                Logger.Info("联机：链路概况 " + summary);
+        }
+
+        /// <summary>房主侧：统计 overlay 里各远端成员到本机是直连（p2p）还是中继（relay(n)）。</summary>
+        internal static string SummarizeHostPath(IReadOnlyList<ModLinkEasyTier.PeerNode> nodes)
+        {
+            int direct = 0, relay = 0;
+            foreach (ModLinkEasyTier.PeerNode node in nodes ?? Array.Empty<ModLinkEasyTier.PeerNode>())
+            {
+                if (node.IsLocal || string.IsNullOrEmpty(node.Ip))
+                    continue;
+                if (node.IsDirect)
+                    direct++;
+                else if (node.IsRelayed)
+                    relay++;
+            }
+            return direct + relay == 0 ? "" : $"直连 {direct} · 中继 {relay}";
+        }
+
+        /// <summary>
+        /// 加入侧：看房主节点到本机的路径代价（按主机名前缀认房主）；
+        /// 互通大厅主机名不带前缀，找不到时退回第一个远端节点兜底。
+        /// </summary>
+        internal static string SummarizeJoinerPath(IReadOnlyList<ModLinkEasyTier.PeerNode> nodes)
+        {
+            if (nodes is null || nodes.Count == 0)
+                return "";
+            string hostPrefix = _target is not null && _target.Kind == LobbyKind.PclCeScaffold
+                ? ModLinkScaffold.HostnamePrefix
+                : ModLinkScaffold.PclNextHostnamePrefix;
+            ModLinkEasyTier.PeerNode hostNode = null;
+            ModLinkEasyTier.PeerNode fallback = null;
+            foreach (ModLinkEasyTier.PeerNode node in nodes)
+            {
+                if (node.IsLocal || string.IsNullOrEmpty(node.Ip))
+                    continue;
+                fallback ??= node;
+                if (node.Hostname.StartsWith(hostPrefix, StringComparison.Ordinal))
+                {
+                    hostNode = node;
+                    break;
+                }
+            }
+            ModLinkEasyTier.PeerNode target = hostNode ?? fallback;
+            if (target is null)
+                return "";
+            if (target.IsDirect)
+                return "直连";
+            if (target.IsRelayed)
+                return "中继";
+            return "";
         }
 
         /// <summary>加入侧上一次已经提示过的房主端口，避免每 5 秒重复弹提示。</summary>
@@ -1211,7 +1284,8 @@ namespace PCL
                     player.PingMs = state.HostPing;
             }
             // 诊断：网络层到底看到了几个远端节点，便于排查「协议没握手但人已上线」的情况。
-            Logger.Info($"联机：房间成员 {list.Count} 人（协议登记 {server.Players.Count}，网络层远端节点 {remoteNetworkNodes}）");
+            Logger.Info($"联机：房间成员 {list.Count} 人（协议登记 {server.Players.Count}，网络层远端节点 {remoteNetworkNodes}"
+                + (LinkPathSummary.Length > 0 ? "，" + LinkPathSummary : "") + "）");
             foreach (ModLinkScaffold.PlayerInfo entry in list)
                 Logger.Info($"联机：成员条目 {entry.Name}｜机器 {entry.MachineId}｜类型 {entry.Kind}｜地址 {entry.RemoteIp}");
             _players = SortPlayers(list);
@@ -1300,7 +1374,7 @@ namespace PCL
             return ushort.TryParse(direct.Substring(colon + 1), out ushort port) ? port : (ushort)0;
         }
 
-        private static List<string> BuildBaseArguments(LobbyTarget target, int rpcPort, int listenPort)
+        internal static List<string> BuildBaseArguments(LobbyTarget target, int rpcPort, int listenPort)
         {
             List<string> args = new List<string>
             {
@@ -1341,16 +1415,20 @@ namespace PCL
                 args.Add("--compression");
                 args.Add(target.Compression);
             }
-            // 兼容其它启动器时补上对方固定的数据流代理开关
+            // 数据面加速：所有大厅一律启用（不再只在互通目标 CompatFlags 时才加）。
+            // --multi-thread：多线程运行时；--enable-quic-proxy / --enable-kcp-proxy：把虚拟网内的 TCP 流
+            // 转成 QUIC（BBR）/ KCP 走 UDP，丢包链路上延迟与吞吐都明显好于 TCP-over-TCP（队头阻塞）。
+            // EasyTier 保证版本兼容：对端没开或不支持代理时会自动回退普通 TCP，不影响新旧版本与其它启动器互通。
+            args.Add("--multi-thread");
+            args.Add("--enable-quic-proxy");
+            args.Add("--enable-kcp-proxy");
+            // 兼容其它启动器时补上对方固定的数据流开关
             if (target.CompatFlags)
             {
-                args.Add("--enable-quic-proxy");
-                args.Add("--enable-kcp-proxy");
                 // PCL2-CE 的 Scaffolding 大厅走 no-tun + 端口白名单 + 端口转发，
                 // 不用用户态协议栈；加了 --use-smoltcp 反而会让 127.0.0.1 的转发建不起来
                 if (target.Kind != LobbyKind.PclCeScaffold)
                     args.Add("--use-smoltcp");
-                args.Add("--multi-thread");
             }
             // Scaffolding 大厅只走 P2P 数据通道（与对方一致）
             if (target.Kind == LobbyKind.PclCeScaffold)
@@ -1358,8 +1436,10 @@ namespace PCL
             if (Settings.Get<int>("LinkLatencyMode") == 1)
                 args.Add("--latency-first");
             // 联机设置：允许系统打洞 / 启用 IPv6（不勾选时才加对应的禁用开关）
+            // 注意参数名是 --disable-sym-hole-punching（对称 NAT 生日攻击打洞）：
+            // 曾拼成 --disable-sys-hole-punching，EasyTier 2.6.4 直接以退出码 2 结束，联机模块整个起不来。
             if (!Settings.Get<bool>("LinkTryPunchSym"))
-                args.Add("--disable-sys-hole-punching");
+                args.Add("--disable-sym-hole-punching");
             if (!Settings.Get<bool>("LinkEnableIPv6"))
                 args.Add("--disable-ipv6");
             string direct = _directPeer;
