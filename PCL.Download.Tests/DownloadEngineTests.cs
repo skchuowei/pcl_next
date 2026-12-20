@@ -937,11 +937,14 @@ public class DownloadEngineTests
             options);
 
         Assert.Equal(data, await File.ReadAllBytesAsync(target));
-        // 竞速落败方只应留下启动时的那一条请求，追加分块全部落在赢家上
+        // 竞速落败方只应留下启动时的那一条请求，追加分块全部落在赢家上。
+        // 注意不要断言「赢家请求数必然多于落败源」：整台机器满载时，赢家的首条请求可能
+        // 一次就覆盖到文件末尾（不再追加分块），两边计数会同时为 1——那仍然满足本用例的
+        // 不变量（落败源一条都没多拿），拿计数大小比较只会换来偶发红。
         Assert.True(slowFirst.Requests.Count <= 1,
             $"关闭多源并行后，竞速落败源仍被追加分块：{slowFirst.Requests.Count} 条请求");
-        Assert.True(fastSecond.Requests.Count > slowFirst.Requests.Count,
-            $"竞速赢家未独占追加分块：winner={fastSecond.Requests.Count}，loser={slowFirst.Requests.Count}");
+        Assert.True(fastSecond.Requests.Count >= 1,
+            "竞速赢家完全没有参与下载");
     }
 
     /// <summary>
