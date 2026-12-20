@@ -34,11 +34,16 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
-    # 流水线自己会改写这两个已跟踪文件（Inject API keys 注入密钥、Update Help 覆盖帮助包）。
-    # 声明给 scripts\Get-BuildSmallVersion.ps1 后，这两个路径的改动不再被算作「未提交改动」，
+    # 流水线自己会改写这三个已跟踪文件：
+    #   · Set version info → pcl-next/Modules/Base/ModBase.cs 注入 CommitHash / 版本常量
+    #   · Inject API keys  → ModSecret.cs 注入密钥
+    #   · Update Help      → Help.zip 覆盖帮助包
+    # 声明给 scripts\Get-BuildSmallVersion.ps1 后，这些路径的改动不再被算作「未提交改动」，
     # 发布件不再带 .dirty；多出任何其他改动仍判脏（2026-12-12，v2.1010-1519 实测误伤）。
+    # 2026-12-20：ModBase.cs 之前漏登记，v2.1010-1643 的 Release 因此在
+    # 「Verify clean tree」一步失败（CommitHash 与本地提交不同 → 工作树被判脏）。
     env:
-      PCL_BUILD_INJECTED_PATHS: 'pcl-next/Modules/ModSecret.cs;pcl-next/Resources/Help.zip'
+      PCL_BUILD_INJECTED_PATHS: 'pcl-next/Modules/Base/ModBase.cs;pcl-next/Modules/ModSecret.cs;pcl-next/Resources/Help.zip'
 
     steps:
 
@@ -196,8 +201,8 @@ jobs:
       if: always()
       shell: pwsh
       run: |
-        # 注入的密钥与帮助包只服务本次构建，收尾还原，别把脏树留给后续步骤。
-        & git checkout -- pcl-next/Modules/ModSecret.cs pcl-next/Resources/Help.zip
+        # 注入的版本常量、密钥与帮助包只服务本次构建，收尾还原，别把脏树留给后续步骤。
+        & git checkout -- pcl-next/Modules/Base/ModBase.cs pcl-next/Modules/ModSecret.cs pcl-next/Resources/Help.zip
 
     - name: Prepare artifacts (x64 + arm64 + ini as separate files, not bundled)
       id: pack
